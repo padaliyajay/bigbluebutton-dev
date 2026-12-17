@@ -1,74 +1,90 @@
 import styled from 'styled-components';
 import { smallOnly } from '/imports/ui/stylesheets/styled-components/breakpoints';
-import { smPaddingX, smPaddingY, barsPadding } from '/imports/ui/stylesheets/styled-components/general';
-import { colorWhite, colorBackground } from '/imports/ui/stylesheets/styled-components/palette';
+import { smPaddingX, barsPadding } from '/imports/ui/stylesheets/styled-components/general';
+import {
+  colorWhite,
+  btnDefaultBg,
+  btnDefaultColor,
+  defaultBorder,
+} from '/imports/ui/stylesheets/styled-components/palette';
 import Button from '/imports/ui/components/common/button/component';
 
 const ActionsBar = styled.div`
   display: flex;
   flex-direction: row;
   align-items: center;
+  height: 100%;
+
+  @media ${smallOnly} {
+    width: max-content;
+    margin-inline: auto;
+    gap: ${smPaddingX};
+  }
 `;
 
 const ActionsBarWrapper = styled.section`
   flex: 1;
   padding: ${barsPadding};
-  background-color: ${colorBackground};
   position: relative;
   order: 3;
 `;
 
-const Left = styled.div`
-  display: inherit;
-  flex: 0;
-  > *:not(span) {
-    @media ${smallOnly} {
-      margin: 0 ${smPaddingY};
-    }
-  }
+const ItemsGroup = `
+  display: flex;
+  align-items: center;
+  flex-grow: 1;
+  flex-shrink: 1;
+  gap: ${smPaddingX};
+
   @media ${smallOnly} {
-    bottom: ${smPaddingX};
-    left: ${smPaddingX};
-    right: auto;
-    [dir="rtl"] & {
-      left: auto;
-      right: ${smPaddingX};
-    }
+    display: contents;
   }
+`;
+
+const Left = styled.div`
+  ${ItemsGroup}
+  flex-basis: 0;
+  justify-content: flex-start;
 `;
 
 const Center = styled.div`
-  display: flex;
-  flex-direction: row;
-  gap: ${smPaddingX};
-  flex: 1;
+  ${ItemsGroup}
   justify-content: center;
-  > *:not(span):not(:last-child) {
-    @media ${smallOnly} {
-      margin: 0 ${smPaddingY};
-    }
-  }
 `;
 
 const Right = styled.div`
-  display: flex;
-  flex-direction: row;
-  justify-content: center;
+  ${ItemsGroup}
+  flex-basis: 0;
+  justify-content: flex-end;
   position: relative;
   [dir="rtl"] & {
     right: auto;
     left: ${smPaddingX};
   }
+  height: 100%;
+`;
+
+const PresentationButtonsWrapper = styled.div`
+  color: ${btnDefaultColor};
+  background-color: ${btnDefaultBg};
+  border-radius: 3rem;
+  display: flex;
+  gap: .2rem;
+  align-items: center;
+  height: 100%;
+
   @media ${smallOnly} {
-    right: 0;
-    left: 0;
-    display: contents;
-  }
-  > *:not(span) {
-    @media ${smallOnly} {
-      margin: 0 ${smPaddingY};
+    height: 2.5rem;
+
+    &:empty {
+      display: none;
     }
   }
+`;
+
+const Divider = styled.div`
+  border: .5px solid ${defaultBorder};
+  height: 50%;
 `;
 
 const RaiseHandButton = styled(Button)`
@@ -116,6 +132,12 @@ const Separator = styled.div`
 const Gap = styled.div`
   display: flex;
   gap: .5rem;
+
+  @media ${smallOnly} {
+    &:empty {
+      display: none;
+    }
+  }
 `;
 
 export default {
@@ -123,6 +145,8 @@ export default {
   Left,
   Center,
   Right,
+  PresentationButtonsWrapper,
+  Divider,
   RaiseHandButton,
   ButtonContainer,
   ReactionsDropdown,

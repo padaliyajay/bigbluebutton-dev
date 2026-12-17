@@ -23,6 +23,8 @@ select_permissions:
         - moderatorsCanUnmuteAudio
         - userCameraCap
         - webcamsOnlyForModerator
+        - multiUserWhiteboardEnabled
+        - requireUserConsentBeforeUnmuting
       filter:
         meetingId:
           _eq: X-Hasura-MeetingId
@@ -42,6 +44,8 @@ select_permissions:
         - moderatorsCanUnmuteAudio
         - userCameraCap
         - webcamsOnlyForModerator
+        - multiUserWhiteboardEnabled
+        - requireUserConsentBeforeUnmuting
       filter:
         meetingId:
           _eq: X-Hasura-MeetingId

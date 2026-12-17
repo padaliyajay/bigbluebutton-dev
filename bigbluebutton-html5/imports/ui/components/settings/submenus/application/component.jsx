@@ -1,14 +1,14 @@
 import React from 'react';
 import Button from '/imports/ui/components/common/button/component';
-import Toggle from '/imports/ui/components/common/switch/component';
+import SubMenusStyle from '../styles';
 import LocalesDropdown from '/imports/ui/components/common/locales-dropdown/component';
 import { defineMessages, injectIntl } from 'react-intl';
 import BaseMenu from '../base/component';
 import Styled from './styles';
-import VideoService from '/imports/ui/components/video-provider/service';
 import WakeLockService from '/imports/ui/components/wake-lock/service';
 import { ACTIONS } from '/imports/ui/components/layout/enums';
 import { getSettingsSingletonInstance } from '/imports/ui/services/settings';
+import Tooltip from '/imports/ui/components/common/tooltip/container';
 
 const MIN_FONTSIZE = 0;
 
@@ -20,10 +20,6 @@ const intlMessages = defineMessages({
   animationsLabel: {
     id: 'app.submenu.application.animationsLabel',
     description: 'animations label',
-  },
-  audioFilterLabel: {
-    id: 'app.submenu.application.audioFilterLabel',
-    description: 'audio filters label',
   },
   darkThemeLabel: {
     id: 'app.submenu.application.darkThemeLabel',
@@ -49,6 +45,10 @@ const intlMessages = defineMessages({
     id: 'app.submenu.application.decreaseFontBtnDesc',
     description: 'adds descriptive context to decrease font size button',
   },
+  exampleTextLabel: {
+    id: 'app.submenu.application.exampleTextLabel',
+    description: 'an example sentence to see the font size',
+  },
   languageLabel: {
     id: 'app.submenu.application.languageLabel',
     description: 'displayed label for changing application locale',
@@ -69,6 +69,10 @@ const intlMessages = defineMessages({
     id: 'app.submenu.application.paginationEnabledLabel',
     description: 'enable/disable video pagination',
   },
+  paginationModeratorOnlyTooltip: {
+    id: 'app.submenu.application.paginationModeratorOnlyTooltip',
+    description: 'why the video pagination switch is disabled for non-moderators',
+  },
   wbToolbarsAutoHideLabel: {
     id: 'app.submenu.application.wbToolbarsAutoHideLabel',
     description: 'enable/disable auto hiding of whitebord toolbars',
@@ -81,44 +85,12 @@ const intlMessages = defineMessages({
     id: 'app.submenu.application.layoutOptionLabel',
     description: 'layout options',
   },
-  pushLayoutLabel: {
-    id: 'app.submenu.application.pushLayoutLabel',
-    description: 'push layout togle',
-  },
-  customLayout: {
-    id: 'app.layout.style.custom',
-    description: 'label for custom layout style',
-  },
-  smartLayout: {
-    id: 'app.layout.style.smart',
-    description: 'label for smart layout style',
-  },
-  presentationFocusLayout: {
-    id: 'app.layout.style.presentationFocus',
-    description: 'label for presentationFocus layout style',
-  },
-  videoFocusLayout: {
-    id: 'app.layout.style.videoFocus',
-    description: 'label for videoFocus layout style',
-  },
-  presentationFocusPushLayout: {
-    id: 'app.layout.style.presentationFocusPush',
-    description: 'label for presentationFocus layout style (push to all)',
-  },
-  videoFocusPushLayout: {
-    id: 'app.layout.style.videoFocusPush',
-    description: 'label for videoFocus layout style (push to all)',
-  },
-  smartPushLayout: {
-    id: 'app.layout.style.smartPush',
-    description: 'label for smart layout style (push to all)',
-  },
-  customPushLayout: {
-    id: 'app.layout.style.customPush',
-    description: 'label for custom layout style (push to all)',
-  },
   disableLabel: {
     id: 'app.videoDock.webcamDisableLabelAllCams',
+  },
+  recordingIndicatorAutoCollapseLabel: {
+    id: 'app.submenu.application.recordingIndicatorAutoCollapseLabel',
+    description: 'recording button auto collapse label',
   },
   autoCloseReactionsBarLabel: {
     id: 'app.actionsBar.reactions.autoCloseReactionsBarLabel',
@@ -150,8 +122,6 @@ class ApplicationMenu extends BaseMenu {
         '18px',
         '20px',
       ],
-      audioFilterEnabled: ApplicationMenu.isAudioFilterEnabled(props
-        .settings.microphoneConstraints),
     };
   }
 
@@ -161,7 +131,7 @@ class ApplicationMenu extends BaseMenu {
 
   componentWillUnmount() {
     // fix Warning: Can't perform a React state update on an unmounted component
-    this.setState = () => {};
+    this.setState = () => { };
   }
 
   setInitialFontSize() {
@@ -179,49 +149,6 @@ class ApplicationMenu extends BaseMenu {
       isLargestFontSize: fontIndex >= (fontSizes.length - 1),
       fontSizes,
     });
-  }
-
-  static isAudioFilterEnabled(_constraints) {
-    if (typeof _constraints === 'undefined') return true;
-
-    const _isConstraintEnabled = (constraintValue) => {
-      switch (typeof constraintValue) {
-        case 'boolean':
-          return constraintValue;
-        case 'string':
-          return constraintValue === 'true';
-        case 'object':
-          return !!(constraintValue.exact || constraintValue.ideal);
-        default:
-          return false;
-      }
-    };
-
-    let isAnyFilterEnabled = true;
-
-    const constraints = _constraints && (typeof _constraints.advanced === 'object')
-      ? _constraints.advanced
-      : _constraints || {};
-
-    isAnyFilterEnabled = Object.values(constraints).find(
-      (constraintValue) => _isConstraintEnabled(constraintValue),
-    );
-
-    return isAnyFilterEnabled;
-  }
-
-  handleAudioFilterChange() {
-    const _audioFilterEnabled = !ApplicationMenu.isAudioFilterEnabled(this
-      .state.settings.microphoneConstraints);
-    const _newConstraints = {
-      autoGainControl: _audioFilterEnabled,
-      echoCancellation: _audioFilterEnabled,
-      noiseSuppression: _audioFilterEnabled,
-    };
-
-    const obj = this.state;
-    obj.settings.microphoneConstraints = _newConstraints;
-    this.handleUpdateSettings(this.state.settings, obj.settings);
   }
 
   handleUpdateFontSize(size) {
@@ -272,76 +199,70 @@ class ApplicationMenu extends BaseMenu {
     this.handleUpdateSettings('application', obj.settings);
   }
 
-  renderAudioFilters() {
-    let audioFilterOption = null;
+  renderPaginationToggle() {
+    const { paginationToggleEnabled } = this.props;
 
-    const SHOW_AUDIO_FILTERS = (window.meetingClientSettings.public.app
-      .showAudioFilters === undefined)
-      ? true
-      : window.meetingClientSettings.public.app.showAudioFilters;
+    if (!paginationToggleEnabled) return false;
 
-    if (SHOW_AUDIO_FILTERS) {
-      const { intl, showToggleLabel, displaySettingsStatus } = this.props;
-      const { settings } = this.state;
-      const audioFilterStatus = ApplicationMenu
-        .isAudioFilterEnabled(settings.microphoneConstraints);
+    const { intl, displaySettingsStatus, paginationToggleLocked } = this.props;
+    const { settings } = this.state;
+    const label = intl.formatMessage(intlMessages.paginationEnabledLabel);
+    const lockedReasonId = 'paginationToggleLockedReason';
+    const {
+      paginationEnabled: defaultPaginationEnabled,
+    } = window.meetingClientSettings.public.app.defaultSettings.application;
+    const checked = paginationToggleLocked
+      ? !!defaultPaginationEnabled
+      : settings.paginationEnabled;
 
-      audioFilterOption = (
+    // aria-disabled rather than disabled keeps the locked switch focusable, so keyboard
+    // users can reach it and hear why it is locked; Mui-disabled keeps the disabled look.
+    const toggle = (
+      <Styled.TooltipTarget>
+        <SubMenusStyle.MaterialSwitch
+          icons="false"
+          checked={checked}
+          classes={paginationToggleLocked ? { switchBase: 'Mui-disabled' } : undefined}
+          onChange={() => {
+            if (!paginationToggleLocked) this.handleToggle('paginationEnabled');
+          }}
+          inputProps={{
+            'aria-label': `${label} - ${displaySettingsStatus(checked, true)}`,
+            'data-test': 'paginationToggleBtn',
+            'aria-disabled': paginationToggleLocked || undefined,
+            'aria-describedby': paginationToggleLocked ? lockedReasonId : undefined,
+          }}
+        />
+        <Styled.Label style={{ marginLeft: '0.5rem' }}>
+          {label}
+        </Styled.Label>
+      </Styled.TooltipTarget>
+    );
+
+    if (!paginationToggleLocked) {
+      return (
         <Styled.Row>
-          <Styled.Col aria-hidden="true">
-            <Styled.FormElement>
-              <Styled.Label>
-                {intl.formatMessage(intlMessages.audioFilterLabel)}
-              </Styled.Label>
-            </Styled.FormElement>
-          </Styled.Col>
           <Styled.Col>
             <Styled.FormElementRight>
-              {displaySettingsStatus(audioFilterStatus)}
-              <Toggle
-                icons={false}
-                defaultChecked={this.state.audioFilterEnabled}
-                onChange={() => this.handleAudioFilterChange()}
-                ariaLabel={`${intl.formatMessage(intlMessages.audioFilterLabel)} - ${displaySettingsStatus(audioFilterStatus, true)}`}
-                showToggleLabel={showToggleLabel}
-              />
+              {toggle}
             </Styled.FormElementRight>
           </Styled.Col>
         </Styled.Row>
       );
     }
 
-    return audioFilterOption;
-  }
+    const lockedReason = intl.formatMessage(intlMessages.paginationModeratorOnlyTooltip);
 
-  renderPaginationToggle() {
-    const { paginationToggleEnabled } = this.props;
-
-    if (!paginationToggleEnabled) return false;
-
-    const { intl, showToggleLabel, displaySettingsStatus } = this.props;
-    const { settings } = this.state;
-
+    // The locked switch ignores pointer events, so the tooltip hangs off the wrapper, and
+    // focus does not bubble, so it listens for focusin from the switch inside.
     return (
       <Styled.Row>
-        <Styled.Col aria-hidden="true">
-          <Styled.FormElement>
-            {/* eslint-disable-next-line jsx-a11y/label-has-associated-control */}
-            <Styled.Label>
-              {intl.formatMessage(intlMessages.paginationEnabledLabel)}
-            </Styled.Label>
-          </Styled.FormElement>
-        </Styled.Col>
         <Styled.Col>
           <Styled.FormElementRight>
-            {displaySettingsStatus(settings.paginationEnabled)}
-            <Toggle
-              icons={false}
-              defaultChecked={settings.paginationEnabled}
-              onChange={() => this.handleToggle('paginationEnabled')}
-              ariaLabel={`${intl.formatMessage(intlMessages.paginationEnabledLabel)} - ${displaySettingsStatus(settings.paginationEnabled, true)}`}
-              showToggleLabel={showToggleLabel}
-            />
+            <Tooltip title={lockedReason} trigger="mouseenter focusin">
+              {toggle}
+            </Tooltip>
+            <span id={lockedReasonId} hidden>{lockedReason}</span>
           </Styled.FormElementRight>
         </Styled.Col>
       </Styled.Row>
@@ -349,7 +270,7 @@ class ApplicationMenu extends BaseMenu {
   }
 
   renderDarkThemeToggle() {
-    const { intl, showToggleLabel, displaySettingsStatus } = this.props;
+    const { intl, displaySettingsStatus } = this.props;
     const { settings } = this.state;
 
     const isDarkThemeEnabled = window.meetingClientSettings.public.app.darkTheme.enabled;
@@ -357,25 +278,18 @@ class ApplicationMenu extends BaseMenu {
 
     return (
       <Styled.Row>
-        <Styled.Col aria-hidden="true">
-          <Styled.FormElement>
-            {/* eslint-disable-next-line jsx-a11y/label-has-associated-control */}
-            <Styled.Label>
-              {intl.formatMessage(intlMessages.darkThemeLabel)}
-            </Styled.Label>
-          </Styled.FormElement>
-        </Styled.Col>
         <Styled.Col>
           <Styled.FormElementRight>
-            {displaySettingsStatus(settings.darkTheme)}
-            <Toggle
-              icons={false}
-              defaultChecked={settings.darkTheme}
+            <SubMenusStyle.MaterialSwitch
+              icons="false"
+              checked={settings.darkTheme}
               onChange={() => this.handleToggle('darkTheme')}
-              showToggleLabel={showToggleLabel}
-              ariaLabel={`${intl.formatMessage(intlMessages.darkThemeLabel)} - ${displaySettingsStatus(settings.darkTheme, true)}`}
-              data-test="darkModeToggleBtn"
+              aria-label={`${intl.formatMessage(intlMessages.darkThemeLabel)} - ${displaySettingsStatus(settings.darkTheme, true)}`}
+              inputProps={{ 'data-test': 'darkModeToggleBtn' }}
             />
+            <Styled.Label style={{ marginLeft: '0.5rem' }}>
+              {intl.formatMessage(intlMessages.darkThemeLabel)}
+            </Styled.Label>
           </Styled.FormElementRight>
         </Styled.Col>
       </Styled.Row>
@@ -385,48 +299,69 @@ class ApplicationMenu extends BaseMenu {
   renderWakeLockToggle() {
     if (!WakeLockService.isSupported()) return null;
 
-    const { intl, showToggleLabel, displaySettingsStatus } = this.props;
+    const { intl } = this.props;
     const { settings } = this.state;
 
     return (
       <Styled.Row>
         <Styled.Col>
-          <Styled.FormElement>
-            {/* eslint-disable-next-line jsx-a11y/label-has-associated-control */}
-            <Styled.Label>
+          <Styled.FormElementRight>
+            <SubMenusStyle.MaterialSwitch
+              icons="false"
+              checked={settings.wakeLock}
+              onChange={() => this.handleToggle('wakeLock')}
+              aria-label={intl.formatMessage(intlMessages.wakeLockEnabledLabel)}
+              inputProps={{ 'data-test': 'wakeLockToggleBtn' }}
+            />
+            <Styled.Label style={{ marginLeft: '0.5rem' }}>
               {intl.formatMessage(intlMessages.wakeLockEnabledLabel)}
             </Styled.Label>
-          </Styled.FormElement>
-        </Styled.Col>
-        <Styled.Col>
-          <Styled.FormElementRight>
-            {displaySettingsStatus(settings.wakeLock)}
-            <Toggle
-              icons={false}
-              defaultChecked={settings.wakeLock}
-              onChange={() => this.handleToggle('wakeLock')}
-              ariaLabel={intl.formatMessage(intlMessages.wakeLockEnabledLabel)}
-              showToggleLabel={showToggleLabel}
-            />
           </Styled.FormElementRight>
         </Styled.Col>
       </Styled.Row>
     );
   }
 
-  render() {
-    const {
-      allLocales,
-      intl,
-      showToggleLabel,
-      displaySettingsStatus,
-      isReactionsEnabled,
-    } = this.props;
-    const {
-      isLargestFontSize, isSmallestFontSize, settings,
-    } = this.state;
+  renderLanguageSelector() {
+    const { allLocales, intl } = this.props;
+    const { settings } = this.state;
 
-    // conversions can be found at http://pxtoem.com
+    const showSelect = allLocales && allLocales.length > 0;
+    const Settings = getSettingsSingletonInstance();
+    const animations = Settings?.application?.animations;
+
+    return (
+      <Styled.Row>
+        <Styled.Col>
+          <Styled.FormElementRight>
+            {showSelect ? (
+              <Styled.LocalesDropdownSelect>
+                <LocalesDropdown
+                  allLocales={allLocales}
+                  handleChange={(e) => this.handleSelectChange('locale', e)}
+                  value={settings.locale}
+                  dataTest="languageSelector"
+                  ariaLabel={intl.formatMessage(intlMessages.languageLabel)}
+                  selectMessage={intl.formatMessage(intlMessages.languageOptionLabel)}
+                />
+              </Styled.LocalesDropdownSelect>
+            ) : (
+              <Styled.SpinnerOverlay animations={animations}>
+                <Styled.Bounce1 animations={animations} />
+                <Styled.Bounce2 animations={animations} />
+                <div />
+              </Styled.SpinnerOverlay>
+            )}
+          </Styled.FormElementRight>
+        </Styled.Col>
+      </Styled.Row>
+    );
+  }
+
+  renderFontSizeControl() {
+    const { intl } = this.props;
+    const { isLargestFontSize, isSmallestFontSize, settings } = this.state;
+
     const pixelPercentage = {
       '12px': '75%',
       // 14px is actually 87.5%, rounding up to show more friendly value
@@ -437,223 +372,208 @@ class ApplicationMenu extends BaseMenu {
       '20px': '125%',
     };
 
-    const ariaValueLabel = intl.formatMessage(intlMessages.currentValue, { size: `${pixelPercentage[settings.fontSize]}` });
+    const ariaValueLabel = intl.formatMessage(intlMessages.currentValue, {
+      size: `${pixelPercentage[settings.fontSize]}`,
+    });
 
-    const showSelect = allLocales && allLocales.length > 0;
-    const Settings = getSettingsSingletonInstance();
-    const animations = Settings?.application?.animations;
+    return (
+      <Styled.Row style={{ alignItems: 'center' }}>
+        <Styled.Col style={{ justifyContent: 'flex-start' }}>
+          <Styled.ExampleText style={{ fontSize: settings.fontSize }}>
+            {intl.formatMessage(intlMessages.exampleTextLabel)}
+          </Styled.ExampleText>
+        </Styled.Col>
+
+        <Styled.Col style={{ justifyContent: 'flex-end' }}>
+          <Styled.PullContentRight>
+            <Styled.Col>
+              <Button
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  this.handleDecreaseFontSize();
+                }}
+                size="lg"
+                icon="text_decrease"
+                hideLabel
+                label={intl.formatMessage(intlMessages.decreaseFontBtnLabel)}
+                aria-label={`${intl.formatMessage(intlMessages.decreaseFontBtnLabel)}, ${ariaValueLabel}`}
+                disabled={isSmallestFontSize}
+                data-test="decreaseFontSize"
+              />
+            </Styled.Col>
+            <Styled.Col>
+              <Styled.BoldLabel>
+                {`${pixelPercentage[settings.fontSize]}`}
+              </Styled.BoldLabel>
+            </Styled.Col>
+            <Styled.Col>
+              <Button
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  this.handleIncreaseFontSize();
+                }}
+                size="lg"
+                icon="text_increase"
+                hideLabel
+                label={intl.formatMessage(intlMessages.increaseFontBtnLabel)}
+                aria-label={`${intl.formatMessage(intlMessages.increaseFontBtnLabel)}, ${ariaValueLabel}`}
+                disabled={isLargestFontSize}
+                data-test="increaseFontSize"
+              />
+            </Styled.Col>
+          </Styled.PullContentRight>
+        </Styled.Col>
+      </Styled.Row>
+    );
+  }
+
+  renderPushToTalkToggle() {
+    const { intl, displaySettingsStatus } = this.props;
+    const { settings } = this.state;
+
+    return (
+      <Styled.Row>
+        <Styled.Col>
+          <Styled.FormElementRight>
+            <SubMenusStyle.MaterialSwitch
+              icons="false"
+              checked={settings.pushToTalkEnabled}
+              onChange={() => this.handleToggle('pushToTalkEnabled')}
+              aria-label={`${intl.formatMessage(intlMessages.pushToTalkLabel)} - ${displaySettingsStatus(settings.pushToTalkEnabled, true)}`}
+              inputProps={{ 'data-test': 'pushToTalkToggleBtn' }}
+            />
+            <Styled.Label style={{ marginLeft: '0.5rem' }}>
+              {intl.formatMessage(intlMessages.pushToTalkLabel)}
+            </Styled.Label>
+          </Styled.FormElementRight>
+        </Styled.Col>
+      </Styled.Row>
+    );
+  }
+
+  render() {
+    const {
+      intl,
+      displaySettingsStatus,
+      isReactionsEnabled,
+    } = this.props;
+
+    const { settings } = this.state;
 
     return (
       <div>
-        <div>
-          <Styled.Title>
+        <Styled.AplicationContainer>
+          <Styled.ApplicationTitle>
             {intl.formatMessage(intlMessages.applicationSectionTitle)}
-          </Styled.Title>
-        </div>
-        <Styled.Form>
-          <Styled.Row>
-            <Styled.Col aria-hidden="true">
-              <Styled.FormElement>
-                {/* eslint-disable-next-line jsx-a11y/label-has-associated-control */}
-                <Styled.Label>
-                  {intl.formatMessage(intlMessages.animationsLabel)}
-                </Styled.Label>
-              </Styled.FormElement>
-            </Styled.Col>
-            <Styled.Col>
-              <Styled.FormElementRight>
-                {displaySettingsStatus(settings.animations)}
-                <Toggle
-                  icons={false}
-                  defaultChecked={settings.animations}
-                  onChange={() => this.handleToggle('animations')}
-                  ariaLabel={`${intl.formatMessage(intlMessages.animationsLabel)} - ${displaySettingsStatus(settings.animations, true)}`}
-                  showToggleLabel={showToggleLabel}
-                />
-              </Styled.FormElementRight>
-            </Styled.Col>
-          </Styled.Row>
-
-          {this.renderAudioFilters()}
-          <Styled.Row>
-            <Styled.Col aria-hidden="true">
-              <Styled.FormElement>
-                {/* eslint-disable-next-line jsx-a11y/label-has-associated-control */}
-                <Styled.Label>
-                  {intl.formatMessage(intlMessages.pushToTalkLabel)}
-                </Styled.Label>
-              </Styled.FormElement>
-            </Styled.Col>
-            <Styled.Col>
-              <Styled.FormElementRight>
-                {displaySettingsStatus(settings.pushToTalkEnabled)}
-                <Toggle
-                  icons={false}
-                  defaultChecked={settings.pushToTalkEnabled}
-                  onChange={() => this.handleToggle('pushToTalkEnabled')}
-                  ariaLabel={`${intl.formatMessage(intlMessages.pushToTalkLabel)} - ${displaySettingsStatus(settings.pushToTalkEnabled, true)}`}
-                  showToggleLabel={showToggleLabel}
-                />
-              </Styled.FormElementRight>
-            </Styled.Col>
-          </Styled.Row>
-          {this.renderPaginationToggle()}
-          {this.renderDarkThemeToggle()}
-          {this.renderWakeLockToggle()}
-
-          <Styled.Row>
-            <Styled.Col aria-hidden="true">
-              <Styled.FormElement>
-                {/* eslint-disable-next-line jsx-a11y/label-has-associated-control */}
-                <Styled.Label>
-                  {intl.formatMessage(intlMessages.wbToolbarsAutoHideLabel)}
-                </Styled.Label>
-              </Styled.FormElement>
-            </Styled.Col>
-            <Styled.Col>
-              <Styled.FormElementRight>
-                {displaySettingsStatus(settings.whiteboardToolbarAutoHide)}
-                <Toggle
-                  icons={false}
-                  defaultChecked={settings.whiteboardToolbarAutoHide}
-                  onChange={() => this.handleToggle('whiteboardToolbarAutoHide')}
-                  ariaLabel={`${intl.formatMessage(intlMessages.wbToolbarsAutoHideLabel)} - ${displaySettingsStatus(settings.whiteboardToolbarAutoHide, true)}`}
-                  showToggleLabel={showToggleLabel}
-                />
-              </Styled.FormElementRight>
-            </Styled.Col>
-          </Styled.Row>
-
-          <Styled.Row>
-            <Styled.Col aria-hidden="true">
-              <Styled.FormElement>
-                <Styled.Label>
-                  {intl.formatMessage(intlMessages.disableLabel)}
-                </Styled.Label>
-              </Styled.FormElement>
-            </Styled.Col>
-            <Styled.Col>
-              <Styled.FormElementRight>
-                {displaySettingsStatus(settings.selfViewDisable)}
-                <Toggle
-                  icons={false}
-                  defaultChecked={settings.selfViewDisable}
-                  onChange={() => this.handleToggle('selfViewDisable')}
-                  ariaLabel={`${intl.formatMessage(intlMessages.disableLabel)} - ${displaySettingsStatus(settings.selfViewDisable, false)}`}
-                  showToggleLabel={showToggleLabel}
-                />
-              </Styled.FormElementRight>
-            </Styled.Col>
-          </Styled.Row>
-
-          {isReactionsEnabled && (
+          </Styled.ApplicationTitle>
+          <Styled.Form>
             <Styled.Row>
-              <Styled.Col aria-hidden="true">
-                <Styled.FormElement>
-                  <Styled.Label>
-                    {intl.formatMessage(intlMessages.autoCloseReactionsBarLabel)}
-                  </Styled.Label>
-                </Styled.FormElement>
-              </Styled.Col>
               <Styled.Col>
                 <Styled.FormElementRight>
-                  {displaySettingsStatus(settings.autoCloseReactionsBar)}
-                  <Toggle
-                    icons={false}
-                    defaultChecked={settings.autoCloseReactionsBar}
-                    onChange={() => this.handleToggle('autoCloseReactionsBar')}
-                    ariaLabel={`${intl.formatMessage(intlMessages.autoCloseReactionsBarLabel)} - ${displaySettingsStatus(settings.autoCloseReactionsBar, false)}`}
-                    showToggleLabel={showToggleLabel}
+                  <SubMenusStyle.MaterialSwitch
+                    icons="false"
+                    checked={settings.animations}
+                    onChange={() => this.handleToggle('animations')}
+                    aria-label={`${intl.formatMessage(intlMessages.animationsLabel)} - ${displaySettingsStatus(settings.animations, true)}`}
+                    inputProps={{ 'data-test': 'animationsToggleBtn' }}
                   />
+                  <Styled.Label style={{ marginLeft: '0.5rem' }}>
+                    {intl.formatMessage(intlMessages.animationsLabel)}
+                  </Styled.Label>
                 </Styled.FormElementRight>
               </Styled.Col>
             </Styled.Row>
-          )}
 
-          <Styled.Row>
-            <Styled.Col>
-              <Styled.FormElement>
-                <Styled.Label aria-hidden>
-                  {intl.formatMessage(intlMessages.languageLabel)}
-                </Styled.Label>
-              </Styled.FormElement>
-            </Styled.Col>
-            <Styled.Col>
-              <Styled.FormElementRight>
-                {showSelect ? (
-                  <Styled.LocalesDropdownSelect>
-                    <LocalesDropdown
-                      allLocales={allLocales}
-                      handleChange={(e) => this.handleSelectChange('locale', e)}
-                      value={settings.locale}
-                      elementId="langSelector"
-                      ariaLabel={intl.formatMessage(intlMessages.languageLabel)}
-                      selectMessage={intl.formatMessage(intlMessages.languageOptionLabel)}
-                    />
-                  </Styled.LocalesDropdownSelect>
-                ) : (
-                  <Styled.SpinnerOverlay animations={animations}>
-                    <Styled.Bounce1 animations={animations} />
-                    <Styled.Bounce2 animations={animations} />
-                    <div />
-                  </Styled.SpinnerOverlay>
-                )}
-              </Styled.FormElementRight>
-            </Styled.Col>
-          </Styled.Row>
+            {this.renderPushToTalkToggle()}
+            {this.renderPaginationToggle()}
+            {this.renderDarkThemeToggle()}
+            {this.renderWakeLockToggle()}
 
-          <Styled.Separator />
-          <Styled.Row>
-            <Styled.Col>
-              <Styled.FormElement>
-                {/* eslint-disable-next-line jsx-a11y/label-has-associated-control */}
-                <Styled.Label>
-                  {intl.formatMessage(intlMessages.fontSizeControlLabel)}
-                </Styled.Label>
-              </Styled.FormElement>
-            </Styled.Col>
-            <Styled.Col>
-              <Styled.FormElementCenter aria-hidden>
-                {/* eslint-disable-next-line jsx-a11y/label-has-associated-control */}
-                <Styled.BoldLabel>
-                  {`${pixelPercentage[settings.fontSize]}`}
-                </Styled.BoldLabel>
-              </Styled.FormElementCenter>
-            </Styled.Col>
-            <Styled.Col>
-              <Styled.FormElementRight>
-                <Styled.PullContentRight>
-                  <Styled.Col>
-                    <Button
-                      onClick={() => this.handleDecreaseFontSize()}
-                      color="primary"
-                      icon="substract"
-                      circle
-                      hideLabel
-                      label={intl.formatMessage(intlMessages.decreaseFontBtnLabel)}
-                      aria-label={`${intl.formatMessage(intlMessages.decreaseFontBtnLabel)}, ${ariaValueLabel}`}
-                      disabled={isSmallestFontSize}
-                      data-test="decreaseFontSize"
+            <Styled.Row>
+              <Styled.Col>
+                <Styled.FormElementRight>
+                  <SubMenusStyle.MaterialSwitch
+                    icons="false"
+                    checked={settings.whiteboardToolbarAutoHide}
+                    onChange={() => this.handleToggle('whiteboardToolbarAutoHide')}
+                    aria-label={`${intl.formatMessage(intlMessages.wbToolbarsAutoHideLabel)} - ${displaySettingsStatus(settings.whiteboardToolbarAutoHide, true)}`}
+                    inputProps={{ 'data-test': 'whiteboardToolbarAutoHideToggleBtn' }}
+                  />
+                  <Styled.Label style={{ marginLeft: '0.5rem' }}>
+                    {intl.formatMessage(intlMessages.wbToolbarsAutoHideLabel)}
+                  </Styled.Label>
+                </Styled.FormElementRight>
+              </Styled.Col>
+            </Styled.Row>
+
+            <Styled.Row>
+              <Styled.Col>
+                <Styled.FormElementRight>
+                  <SubMenusStyle.MaterialSwitch
+                    icons="false"
+                    checked={!!settings.recordingIndicatorAutoCollapse}
+                    onChange={() => this.handleToggle('recordingIndicatorAutoCollapse')}
+                    aria-label={`${intl.formatMessage(intlMessages.recordingIndicatorAutoCollapseLabel)} - ${displaySettingsStatus(!!settings.recordingIndicatorAutoCollapse, true)}`}
+                    inputProps={{ 'data-test': 'recordingIndicatorAutoCollapseToggleBtn' }}
+                  />
+                  <Styled.Label style={{ marginLeft: '0.5rem' }}>
+                    {intl.formatMessage(intlMessages.recordingIndicatorAutoCollapseLabel)}
+                  </Styled.Label>
+                </Styled.FormElementRight>
+              </Styled.Col>
+            </Styled.Row>
+
+            <Styled.Row>
+              <Styled.Col>
+                <Styled.FormElementRight>
+                  <SubMenusStyle.MaterialSwitch
+                    icons="false"
+                    checked={settings.selfViewDisable}
+                    onChange={() => this.handleToggle('selfViewDisable')}
+                    aria-label={`${intl.formatMessage(intlMessages.disableLabel)} - ${displaySettingsStatus(settings.selfViewDisable, false)}`}
+                    inputProps={{ 'data-test': 'selfViewDisableToggleBtn' }}
+                  />
+                  <Styled.Label style={{ marginLeft: '0.5rem' }}>
+                    {intl.formatMessage(intlMessages.disableLabel)}
+                  </Styled.Label>
+                </Styled.FormElementRight>
+              </Styled.Col>
+            </Styled.Row>
+
+            {isReactionsEnabled && (
+              <Styled.Row>
+                <Styled.Col>
+                  <Styled.FormElementRight>
+                    <SubMenusStyle.MaterialSwitch
+                      icons="false"
+                      checked={settings.autoCloseReactionsBar}
+                      onChange={() => this.handleToggle('autoCloseReactionsBar')}
+                      aria-label={`${intl.formatMessage(intlMessages.autoCloseReactionsBarLabel)} - ${displaySettingsStatus(settings.autoCloseReactionsBar, false)}`}
+                      inputProps={{ 'data-test': 'autoCloseReactionsBarToggleBtn' }}
                     />
-                  </Styled.Col>
-                  <Styled.Col>
-                    <Button
-                      onClick={() => this.handleIncreaseFontSize()}
-                      color="primary"
-                      icon="add"
-                      circle
-                      hideLabel
-                      label={intl.formatMessage(intlMessages.increaseFontBtnLabel)}
-                      aria-label={`${intl.formatMessage(intlMessages.increaseFontBtnLabel)}, ${ariaValueLabel}`}
-                      disabled={isLargestFontSize}
-                      data-test="increaseFontSize"
-                    />
-                  </Styled.Col>
-                </Styled.PullContentRight>
-              </Styled.FormElementRight>
-            </Styled.Col>
-          </Styled.Row>
-        </Styled.Form>
+                    <Styled.Label style={{ marginLeft: '0.5rem' }}>
+                      {intl.formatMessage(intlMessages.autoCloseReactionsBarLabel)}
+                    </Styled.Label>
+                  </Styled.FormElementRight>
+                </Styled.Col>
+              </Styled.Row>
+            )}
+          </Styled.Form>
+        </Styled.AplicationContainer>
+
+        <Styled.LanguageContainer>
+          <Styled.Title>
+            {intl.formatMessage(intlMessages.languageLabel)}
+          </Styled.Title>
+          {this.renderLanguageSelector()}
+        </Styled.LanguageContainer>
+
+        <Styled.FontContainer>
+          <Styled.Title>
+            {intl.formatMessage(intlMessages.fontSizeControlLabel)}
+          </Styled.Title>
+          {this.renderFontSizeControl()}
+        </Styled.FontContainer>
       </div>
     );
   }

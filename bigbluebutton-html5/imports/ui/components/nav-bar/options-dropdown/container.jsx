@@ -9,17 +9,19 @@ import { USER_LEAVE_MEETING } from '/imports/ui/core/graphql/mutations/userMutat
 import { useMutation } from '@apollo/client';
 import useMeeting from '/imports/ui/core/hooks/useMeeting';
 import { useShortcut } from '/imports/ui/core/hooks/useShortcut';
+import useShortcutTooltip from '/imports/ui/core/hooks/useShortcutTooltip';
 import { useStorageKey } from '/imports/ui/services/storage/hooks';
 import Session from '/imports/ui/services/storage/in-memory';
-import { useIsLayoutsEnabled } from '/imports/ui/services/features';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
 import useToggleVoice from '/imports/ui/components/audio/audio-graphql/hooks/useToggleVoice';
 import useWhoIsUnmuted from '/imports/ui/core/hooks/useWhoIsUnmuted';
 import Auth from '/imports/ui/services/auth';
-import { SET_AWAY } from '/imports/ui/components/user-list/user-list-content/user-participants/user-list-participants/user-actions/mutations';
+import { SET_AWAY } from '/imports/ui/components/user-list/user-list-participants/list-item/mutations';
 import {
   muteAway,
 } from '/imports/ui/components/audio/audio-graphql/audio-controls/input-stream-live-selector/service';
+import connectionStatus from '/imports/ui/core/graphql/singletons/connectionStatus';
+import { useReactiveVar } from '@apollo/client';
 
 const { isIphone } = deviceInfo;
 const { isSafari, isValidSafariVersion } = browserInfo;
@@ -49,8 +51,8 @@ const OptionsDropdownContainer = (props) => {
     away: user.away,
   }));
   const voiceToggle = useToggleVoice();
-  const { data: unmutedUsers } = useWhoIsUnmuted();
-  const muted = !unmutedUsers[Auth.userID];
+  const { data: unmuted } = useWhoIsUnmuted(Auth.userID);
+  const muted = !unmuted;
 
   const away = currentUserData?.away;
 
@@ -70,9 +72,10 @@ const OptionsDropdownContainer = (props) => {
   };
 
   const openOptions = useShortcut('openOptions');
+  const withShortcut = useShortcutTooltip();
   const audioCaptionsActive = useStorageKey('audioCaptions') || false;
   const isDropdownOpen = useStorageKey('dropdownOpen');
-  const isLayoutsEnabled = useIsLayoutsEnabled();
+  const connected = useReactiveVar(connectionStatus.getConnectedStatusVar());
 
   return (
     <OptionsDropdown {...{
@@ -81,6 +84,7 @@ const OptionsDropdownContainer = (props) => {
       userLeaveMeeting,
       audioCaptionsEnabled,
       shortcuts: openOptions,
+      withShortcut,
       audioCaptionsActive,
       isDropdownOpen,
       handleToggleFullscreen: FullscreenService.toggleFullScreen,
@@ -88,9 +92,7 @@ const OptionsDropdownContainer = (props) => {
       isMobile: deviceInfo.isMobile,
       noIOSFullscreen,
       isBreakoutRoom: currentMeeting?.isBreakout,
-      // TODO: Replace/Remove
-      isMeteorConnected: true,
-      isLayoutsEnabled,
+      isConnected: connected,
       away,
       handleToggleAFK,
       ...props,

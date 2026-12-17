@@ -13,23 +13,24 @@ export interface Public {
   app: App
   externalVideoPlayer: ExternalVideoPlayer
   kurento: Kurento
-  syncUsersWithConnectionManager: SyncUsersWithConnectionManager
   poll: Poll
   captions: Captions
   timer: Timer
   chat: Chat
+  multiFunctionalMode: MultiFunctionalMode
   userReaction: UserReaction
   notes: Notes
   layout: Layout
-  pads: Pads
+  sidebarNavigation: SidebarNavigation
+  sharedNotes: SharedNotes
   media: Media
   stats: Stats
   presentation: Presentation
   user: User
+  userList: UserList
   whiteboard: Whiteboard
   clientLog: ClientLog
   virtualBackgrounds: VirtualBackgrounds
-  minBrowserVersions: MinBrowserVersions
 }
 export interface Locales {
   locale: string
@@ -38,7 +39,6 @@ export interface Locales {
 export interface App {
   mobileFontSize: string
   desktopFontSize: string
-  audioChatNotification: boolean
   autoJoin: boolean
   listenOnlyMode: boolean
   forceListenOnly: boolean
@@ -46,7 +46,6 @@ export interface App {
   skipCheckOnJoin: boolean
   enableDynamicAudioDeviceSelection: boolean
   clientTitle: string
-  appName: string
   bbbServerVersion: string
   displayBbbServerVersion: boolean
   copyright: string
@@ -64,10 +63,8 @@ export interface App {
   wakeLock: WakeLock
   allowDefaultLogoutUrl: boolean
   skipMeetingEnded: boolean
-  dynamicGuestPolicy: boolean
   enableGuestLobbyMessage: boolean
-  guestPolicyExtraAllowOptions: boolean
-  alwaysShowWaitingRoomUI: boolean
+  showGuestLobbyWaitingQueuePosition: boolean
   enableLimitOfViewersInWebcam: boolean
   enableMultipleCameras: boolean
   enableCameraAsContent: boolean
@@ -76,36 +73,37 @@ export interface App {
   enableCameraBrightness: boolean
   mirrorOwnWebcam: boolean
   viewersInWebcam: number
-  ipv4FallbackDomain: string
   allowLogout: boolean
   allowFullscreen: boolean
   preloadNextSlides: number
   warnAboutUnsavedContentOnMeetingEnd: boolean
   audioCaptions: AudioCaptions
   mutedAlert: MutedAlert
-  remainingTimeThreshold: number
+  appsGallery: AppsGallery
+  remainingTimeThresholdInMinutes: number
   remainingTimeAlertThresholdArray: number[]
   enableDebugWindow: boolean
   breakouts: Breakouts
   showAllAvailableLocales: boolean
   showAudioFilters: boolean
+  audioFilterStorage: 'session' | 'local'
   reactionsButton: ReactionsButton
   emojiRain: EmojiRain
   enableNetworkStats: boolean
   enableCopyNetworkStatsButton: boolean
   userSettingsStorage: 'local' | 'session'
   defaultSettings: DefaultSettings
+  showShortcutsInTooltips: boolean
   shortcuts: Shortcuts
   branding: Branding
   connectionTimeout: number
   showHelpButton: boolean
-  effectiveConnection: string[]
   fallbackOnEmptyLocaleString: boolean
-  disableWebsocketFallback: boolean
   maxMutationPayloadSize: number
   enableApolloDevTools: boolean
   terminateAndRetryConnection: number
   timeoutBeforeRedirectOnMeetingEnd: number | null
+  showConnectionErrors: number[]
 }
 
 export interface BbbTabletApp {
@@ -116,6 +114,7 @@ export interface BbbTabletApp {
 
 export interface DarkTheme {
   enabled: boolean
+  autoDetectFromSystem: boolean
 }
 
 export interface WakeLock {
@@ -127,7 +126,19 @@ export interface AudioCaptions {
   enabled: boolean
   mobile: boolean
   provider: string
+  speechProcessing: 'cloud' | 'local' | 'auto'
+  showInSidebarNavigation: boolean
+  microphoneAlert: MicrophoneAlert
   language: Language
+}
+
+export interface MicrophoneAlert {
+  enabled: boolean
+  helpLink: string
+  threshold: number
+  speakingThreshold: number
+  duration: number
+  interval: number
 }
 
 export interface Language {
@@ -144,6 +155,10 @@ export interface MutedAlert {
   duration: number
 }
 
+export interface AppsGallery {
+  maxPinnedApps: number
+}
+
 export interface Breakouts {
   allowUserChooseRoomByDefault: boolean
   offerRecordingForBreakouts: boolean
@@ -151,8 +166,11 @@ export interface Breakouts {
   captureWhiteboardByDefault: boolean
   captureSharedNotesByDefault: boolean
   sendInvitationToAssignedModeratorsByDefault: boolean
+  inheritLockSettingsByDefault: boolean
+  breakoutRoomMinimum: number
   breakoutRoomLimit: number
   allowPresentationManagementInBreakouts: boolean
+  lockBreakoutRecordingSetting: boolean
 }
 
 export interface RaiseHandActionButton {
@@ -166,7 +184,6 @@ export interface ReactionsButton {
 
 export interface EmojiRain {
   enabled: boolean
-  intervalEmojis: number
   numberOfEmojis: number
   emojiSize: number
 }
@@ -184,7 +201,6 @@ export interface DefaultSettings {
 }
 
 export interface Application {
-  selectedLayout: string
   animations: boolean
   chatAudioAlerts: boolean
   chatPushAlerts: boolean
@@ -199,6 +215,8 @@ export interface Application {
   wakeLock: boolean
   paginationEnabled: boolean
   whiteboardToolbarAutoHide: boolean
+  recordingIndicatorAutoCollapse: boolean
+  selfViewDisable: boolean
   pushToTalkEnabled: boolean
   autoCloseReactionsBar: boolean
   darkTheme: boolean
@@ -209,6 +227,7 @@ export interface Application {
 export interface Audio {
   inputDeviceId: string
   outputDeviceId: string
+  processingMode: 'voiceIsolation' | 'advanced' | 'standard' | 'original'
 }
 
 export interface DataSaving {
@@ -217,78 +236,22 @@ export interface DataSaving {
 }
 
 export interface Shortcuts {
-  openOptions: OpenOptions
-  toggleUserList: ToggleUserList
-  openLeaveMenu: OpenLeaveMenu
-  toggleMute: ToggleMute
-  joinAudio: JoinAudio
-  leaveAudio: LeaveAudio
-  togglePublicChat: TogglePublicChat
-  hidePrivateChat: HidePrivateChat
-  closePrivateChat: ClosePrivateChat
-  raiseHand: RaiseHand
-  openActions: OpenActions
-  openDebugWindow: OpenDebugWindow
+  openOptions: ShortcutSetting
+  toggleUserList: ShortcutSetting
+  openLeaveMenu: ShortcutSetting
+  toggleMute: ShortcutSetting
+  joinAudio: ShortcutSetting
+  leaveAudio: ShortcutSetting
+  togglePublicChat: ShortcutSetting
+  hidePrivateChat: ShortcutSetting
+  closePrivateChat: ShortcutSetting
+  raiseHand: ShortcutSetting
+  openActions: ShortcutSetting
+  openDebugWindow: ShortcutSetting
 }
 
-export interface OpenOptions {
+export interface ShortcutSetting {
   accesskey: string
-  descId: string
-}
-
-export interface ToggleUserList {
-  accesskey: string
-  descId: string
-}
-
-export interface OpenLeaveMenu {
-  accesskey: string
-  descId: string
-}
-
-export interface ToggleMute {
-  accesskey: string
-  descId: string
-}
-
-export interface JoinAudio {
-  accesskey: string
-  descId: string
-}
-
-export interface LeaveAudio {
-  accesskey: string
-  descId: string
-}
-
-export interface TogglePublicChat {
-  accesskey: string
-  descId: string
-}
-
-export interface HidePrivateChat {
-  accesskey: string
-  descId: string
-}
-
-export interface ClosePrivateChat {
-  accesskey: string
-  descId: string
-}
-
-export interface RaiseHand {
-  accesskey: string
-  descId: string
-}
-
-export interface OpenActions {
-  accesskey: string
-  descId: string
-}
-
-export interface OpenDebugWindow {
-  accesskey: string
-  descId: string
 }
 
 export interface Branding {
@@ -323,7 +286,7 @@ export interface Kurento {
 }
 
 export interface CameraWsOptions {
-  wsConnectionTimeout: number
+  connectionTimeout: number
   maxRetries: number
   debug: boolean
   heartbeat: Heartbeat
@@ -390,14 +353,17 @@ export interface CameraProfile {
 }
 
 export interface Constraints2 {
-  width: number
-  height: number
-  frameRate?: number
+  width?: ConstrainULong
+  height?: ConstrainULong
+  frameRate?: ConstrainDouble
 }
 
 export interface CameraSortingModes {
   defaultSorting: string
   paginationSorting: string
+  showAudioOnlyOnFirstPage: boolean
+  maxAudioOnlyUsers: number
+  partitionPrivilegedStreams: boolean
 }
 
 export interface CameraQualityThresholds {
@@ -415,9 +381,11 @@ export interface Threshold {
 
 export interface Pagination {
   paginationToggleEnabled: boolean
+  paginationToggleModeratorOnly?: boolean
   pageChangeDebounceTime: number
   desktopPageSizes: DesktopPageSizes
   mobilePageSizes: MobilePageSizes
+  gridEnabled?: boolean
   desktopGridSizes: DesktopGridSizes
   mobileGridSizes: MobileGridSizes
 }
@@ -457,11 +425,6 @@ export interface DesktopPageSizes2 {
   viewer: number
 }
 
-export interface SyncUsersWithConnectionManager {
-  enabled: boolean
-  syncInterval: number
-}
-
 export interface Poll {
   enabled: boolean
   allowCustomResponseInput: boolean
@@ -476,16 +439,12 @@ export interface Poll {
 }
 
 export interface Captions {
-  enabled: boolean
-  id: string
-  dictation: boolean
   background: string
+  maxTextLength: number
   font: Font
   lines: number
   time: number
   locales: Locales[]
-  defaultPad: string
-  showButton: boolean
   lineLimit: number
   captionLimit: number
 }
@@ -496,16 +455,7 @@ export interface Font {
   size: string
 }
 
-export interface Timer {
-  enabled: boolean
-  alarm: boolean
-  music: Music
-  interval: Interval
-  time: number
-  tabIndicator: boolean
-}
-
-export interface Music {
+export interface TimerMusic {
   enabled: boolean
   volume: number
   track1: string
@@ -513,21 +463,23 @@ export interface Music {
   track3: string
 }
 
-export interface Interval {
-  clock: number
-  offset: number
+export interface Timer {
+  enabled: boolean
+  time: number
+  music: TimerMusic
+  maxHours: number
+  presets: number[]
+  quickAddButtons: number[]
+  serverSyncTimeInterval: number
 }
 
 export interface Chat {
   enabled: boolean
   itemsPerPage: number
-  timeBetweenFetchs: number
   enableSaveAndCopyPublicChat: boolean
-  bufferChatInsertsMs: number
   startClosed: boolean
   min_message_length: number
   max_message_length: number
-  grouping_messages_window: number
   type_system: string
   type_public: string
   type_private: string
@@ -545,8 +497,12 @@ export interface Chat {
   autoConvertEmoji: boolean
   emojiPicker: EmojiPicker
   disableEmojis: string[]
-  allowedElements: string[]
+  markdownImageAllowed: boolean
   toolbar: string[]
+}
+
+export interface MultiFunctionalMode {
+  enabled: boolean;
 }
 
 export interface SystemMessagesKeys {
@@ -589,13 +545,28 @@ export interface Notes {
 export interface Layout {
   hidePresentationOnJoin: boolean
   showParticipantsOnLogin: boolean
-  showPushLayoutButton: boolean
-  showPushLayoutToggle: boolean
   showScreenshareQuickSwapButton: boolean
+  showLeaveSessionLabel: boolean
 }
 
-export interface Pads {
-  url: string
+export interface SidebarNavigationButtons {
+  top: string[]
+  center: string[]
+  bottom: string[]
+}
+
+export interface SidebarNavigation {
+  appsToLabelAsNew: string[]
+  buttons: SidebarNavigationButtons
+}
+
+export interface SharedNotes {
+  serverHostname: string
+  maxDocumentChars: number
+  maxLengthForContentUpdate: number
+  staticFormattingToolbar: boolean
+  importMarkdownEnabled: boolean
+  exportMarkdownEnabled: boolean
 }
 
 export interface Media {
@@ -607,26 +578,12 @@ export interface Media {
   forceRelay: boolean
   forceRelayOnFirefox: boolean
   mediaTag: string
-  callTransferTimeout: number
-  callHangupTimeout: number
-  callHangupMaximumRetries: number
   echoTestNumber: string
   listenOnlyCallTimeout: number
   transparentListenOnly: boolean
   fullAudioOffering: boolean
   listenOnlyOffering: boolean
-  iceGatheringTimeout: number
-  audioConnectionTimeout: number
-  audioReconnectionDelay: number
-  audioReconnectionAttempts: number
-  sipjsHackViaWs: boolean
-  sipjsAllowMdns: boolean
-  sip_ws_host: string
   toggleMuteThrottleTime: number
-  websocketKeepAliveInterval: number
-  websocketKeepAliveDebounce: number
-  traceSip: boolean
-  sdpSemantics: string
   localEchoTest: LocalEchoTest
   networkPriorities: MediaNetworkPriorities
   muteAudioOutputWhenAway: boolean
@@ -634,10 +591,10 @@ export interface Media {
 }
 
 export interface LiveKitPresetConfig {
-  width: number
-  height: number
-  maxBitrate: number
-  maxFramerate: number
+  width?: number
+  height?: number
+  maxBitrate?: number
+  maxFramerate?: number
   priority?: RTCPriorityType
 }
 
@@ -649,21 +606,53 @@ export interface LiveKitCameraSettings {
 export interface LiveKitScreenShareSettings {
   publishOptions?: TrackPublishOptions
   presets?: LiveKitPresetConfig[]
+  constraints?: Constraints
 }
 
 export interface LiveKitAudioSettings {
   publishOptions?: TrackPublishOptions
   unpublishOnMute?: boolean
+  unpublishAfterMuteMs?: number
+  useLiveKitAudioState?: boolean
 }
+
+export type LastNAudioConfig = {
+  enabled: boolean;
+  audibleSize: number;
+  standbySize: number;
+  speechHoldMs: number;
+  minAudibleMs: number;
+  standbyGraceMs: number;
+};
+
+export type SelectiveSubscriptionConfig = {
+  enabled: boolean;
+  audioSubscriptionPoolSize: number;
+  muteDebounceMs: number;
+  lastN?: LastNAudioConfig;
+};
 
 export interface LiveKitSettings {
   url?: string
-  selectiveSubscription?: boolean
+  selectiveSubscription?: SelectiveSubscriptionConfig
   logLevel?: LogLevel
+  sdkLogBridge?: boolean
   roomOptions?: Partial<InternalRoomOptions>
+  reconnectOnFatalFailures?: boolean
+  negotiationProbe?: boolean
+  forceRelay?: boolean
+  forceRelayOnFirefox?: boolean
   audio?: LiveKitAudioSettings
   camera?: LiveKitCameraSettings
   screenshare?: LiveKitScreenShareSettings
+}
+
+export interface AudioWasmProcessingSettings {
+  enabled: boolean
+  provider?: 'bbba' | 'workadventureDtln'
+  intensity?: number
+  // See: https://developer.mozilla.org/en-US/docs/Web/API/MediaTrackConstraints
+  constraints?: Record<string, unknown>
 }
 
 export interface Audio2 {
@@ -671,10 +660,14 @@ export interface Audio2 {
   defaultListenOnlyBridge: string
   retryThroughRelay: boolean
   allowAudioJoinCancel: boolean
+  audioWasmProcessing?: AudioWasmProcessingSettings
+  // See: https://developer.mozilla.org/en-US/docs/Web/API/MediaTrackConstraints
+  microphoneConstraints?: Record<string, unknown>
 }
 
 export interface Screenshare2 {
   showButtonForNonPresenters: boolean
+  enableOnMobile: boolean
 }
 
 export interface LocalEchoTest {
@@ -699,13 +692,25 @@ export interface Delay {
 export interface Stats {
   enabled: boolean
   interval: number
+  probes: number
   timeout: number
-  log: boolean
+  logMediaStats: LogMediaStats
   notification: Notification
   loss: number[]
   rtt: number[]
   level: string[]
-  help: string
+}
+
+export interface LogMediaStats {
+  enabled: boolean;
+  additionalStatsTypes: StatsTypes;
+}
+
+export interface StatsTypes {
+  common?: string[];
+  audio?: string[];
+  video?: string[];
+  screenshare?: string[];
 }
 
 export interface Notification {
@@ -717,7 +722,6 @@ export interface Presentation {
   allowDownloadOriginal: boolean
   allowDownloadWithAnnotations: boolean
   allowSnapshotOfCurrentSlide: boolean
-  panZoomThrottle: number
   restoreOnUpdate: boolean
   uploadEndpoint: string
   fileUploadConstraintsHint: boolean
@@ -741,11 +745,21 @@ export interface User {
   label: Label
 }
 
+interface Search {
+  enabled: boolean
+}
+
+export interface UserList {
+  searchBar: Search
+}
+
 export interface Label {
+  presenter: boolean;
   moderator: boolean
   mobile: boolean
   guest: boolean
   sharingWebcam: boolean
+  bot: boolean
 }
 
 export interface Whiteboard {
@@ -755,10 +769,14 @@ export interface Whiteboard {
   maxStickyNoteLength: number
   maxNumberOfAnnotations: number
   maxNumberOfActiveUsers: number
+  maxHistoryStackSize: number
+  slideSwapDecodeTimeoutMs: number
+  wheelZoomRequiresCtrl: boolean
   lockToolbarTools: boolean
   annotations: Annotations
   allowInfiniteWhiteboard: boolean
   allowInfiniteWhiteboardInBreakouts: boolean
+  allowInfiniteWhiteboardPanForViewers: boolean
   styles: Styles
   toolbar: Toolbar
 }
@@ -834,18 +852,13 @@ export interface VirtualBackgrounds {
 export interface Private {
   analytics: Analytics
   app: App2
-  prometheus: Prometheus
 }
 
-export interface Analytics {
-  includeChat: boolean
-}
+export type Analytics = Record<string, never>
 
 export interface App2 {
   host: string
   localesUrl: string
-  pencilChunkLength: number
-  loadSlidesFromHttpAlways: boolean
 }
 
 export interface Metrics {
@@ -858,25 +871,6 @@ export interface Metrics {
 export interface Channels {
   toAkkaApps: string
   toThirdParty: string
-}
-
-export interface mobileBrowsers {
-  safari: string
-  chrome: string
-}
-
-export interface MinBrowserVersions {
-  safari: string
-  chrome: string
-  firefox: string
-  edge: string
-  mobile: mobileBrowsers
-}
-
-export interface Prometheus {
-  enabled: boolean
-  path: string
-  collectDefaultMetrics: boolean
 }
 
 export default MeetingClientSettings;

@@ -36,6 +36,14 @@ module BigBlueButton
     # processed.
     class WorkerNoRecordHalt < WorkerHalt; end
 
+    # Queues a job for klass, with the time it was queued in queued_at
+    # (milliseconds since the epoch). bbb-web's getRecordingProcessingInfo
+    # reads it to tell how long the oldest queued work has waited.
+    def self.enqueue(klass, opts)
+      queued_at = Process.clock_gettime(Process::CLOCK_REALTIME, :millisecond)
+      ::Resque.enqueue(klass, opts.merge(queued_at: queued_at))
+    end
+
     class BaseWorker
       @queue = 'rap:base'
 
@@ -118,6 +126,17 @@ module BigBlueButton
         end
       end
 
+      def disabled_recording_formats
+        return @disabled_recording_formats unless @disabled_recording_formats.nil?
+
+        events_xml = File.join(@recording_dir, 'raw', @meeting_id, 'events.xml')
+        events = File.open(events_xml, 'r') { |io| Nokogiri::XML(io) }
+        @disabled_recording_formats = BigBlueButton::Events.disabled_recording_formats(events)
+      rescue StandardError => e
+        @logger.warn("Failed to read bbb-disable-recording-formats metadata: #{e.message}")
+        @disabled_recording_formats = []
+      end
+
       def schedule_next_step
         @logger.info("Scheduling next step for #{@step_name}")
 
@@ -140,11 +159,17 @@ module BigBlueButton
         else
           next_step.each do |step|
             step_name, step_format = step.split(':') # e.g. 'process:presentation'
+
+            if !step_format.nil? && disabled_recording_formats.include?(step_format.downcase)
+              @logger.info("Skipping #{step}: disabled by meta_bbb-disable-recording-formats")
+              next
+            end
+
             opts['format_name'] = step_format unless step_format.nil?
 
             @logger.info("Enqueueing #{step_name} worker with #{opts.inspect}")
             klass = Object.const_get("BigBlueButton::Resque::#{step_name.capitalize}Worker")
-            ::Resque.enqueue(klass, opts)
+            BigBlueButton::Resque.enqueue(klass, opts)
           end
         end
       end
@@ -164,7 +189,7 @@ module BigBlueButton
         @full_id = if @break_timestamp.nil?
                      @meeting_id
                    else
-                     "#{@meeting_id}-#{break_timestamp}"
+                     "#{@meeting_id}-#{@break_timestamp}"
                    end
 
         @logger = BigBlueButton.logger

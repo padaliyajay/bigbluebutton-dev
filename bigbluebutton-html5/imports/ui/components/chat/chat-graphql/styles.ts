@@ -1,7 +1,11 @@
 import styled from 'styled-components';
+import {
+  Separator as BaseSeparator,
+} from '/imports/ui/components/sidebar-content/styles';
+import { contentSidebarPadding, smPaddingX, smPaddingY } from '/imports/ui/stylesheets/styled-components/general';
+import { CircularProgress } from '@mui/material';
 import { colorWhite, colorPrimary } from '/imports/ui/stylesheets/styled-components/palette';
 import { smallOnly } from '/imports/ui/stylesheets/styled-components/breakpoints';
-import { smPaddingX, smPaddingY } from '/imports/ui/stylesheets/styled-components/general';
 
 interface ChatProps {
   isChrome: boolean;
@@ -66,13 +70,41 @@ export const Chat = styled.div<ChatProps>`
   }
 `;
 
-const ChatContent = styled.div`
-  height: 100%;
-  display: contents;
-`;
-
 const ChatMessages = styled.div`
   user-select: text;
 `;
 
-export default { Chat, ChatMessages, ChatContent };
+const Separator = styled(BaseSeparator)``;
+
+const ButtonsWrapper = styled.div`
+  display: flex;
+  justifyContent: space-between;
+`;
+
+const LoadingWrapper = styled.div`
+  justify-content: center;
+  display: flex;
+  flex-grow: 1;
+`;
+
+const CircularProgressContainer = styled(CircularProgress)`
+  align-self: center;
+`;
+
+const ContentWrapper = styled.div`
+  padding: ${contentSidebarPadding} ${contentSidebarPadding} 0;
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  gap: ${contentSidebarPadding};
+  overflow: hidden;
+`;
+
+export default {
+  ChatMessages,
+  Separator,
+  ButtonsWrapper,
+  LoadingWrapper,
+  CircularProgressContainer,
+  ContentWrapper,
+};

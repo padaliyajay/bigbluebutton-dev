@@ -1,22 +1,20 @@
 import styled, { css, keyframes } from 'styled-components';
 import {
-  mdPaddingX,
   borderSize,
-  borderSizeSmall,
   borderRadius,
-  jumboPaddingY,
   smPaddingX,
   smPaddingY,
+  contentSidebarPadding,
+  contentSidebarBottomScrollPadding,
 } from '/imports/ui/stylesheets/styled-components/general';
 import {
+  colorBorder,
   colorPrimary,
   colorGray,
   colorDanger,
   userListBg,
   colorWhite,
-  colorGrayLighter,
-  colorGrayLightest,
-  colorBlueLight,
+  colorBlueAux,
   listItemBgHover,
   colorText,
 } from '/imports/ui/stylesheets/styled-components/palette';
@@ -28,6 +26,30 @@ import {
 import { ScrollboxVertical } from '/imports/ui/stylesheets/styled-components/scrollable';
 import Button from '/imports/ui/components/common/button/component';
 import TextareaAutosize from 'react-autosize-textarea';
+import { BBButton } from '@bigbluebutton/bbb-ui-components-react';
+import {
+  Separator as BaseSeparator,
+  PanelContent as BasePanelContent,
+} from '/imports/ui/components/sidebar-content/styles';
+
+const Separator = styled(BaseSeparator)``;
+
+const PanelContent = styled(BasePanelContent)``;
+
+// A bottom bar's button, used with labelOverflow="ellipsis". The pair drops to one per
+// line before the buttons get narrow enough to truncate. Only for rows: in a column the
+// 10rem basis becomes a height.
+const BottomBarButton = styled(BBButton)`
+  flex: 1 1 10rem;
+`;
+
+// A room card's button, used with labelOverflow="wrap". A card can be as narrow as
+// 7.5rem, so a word that doesn't fit is hyphenated where the browser can. The button
+// fills its card's spare height, so the buttons of one row of cards match.
+const CardButton = styled(BBButton)`
+  flex-grow: 1;
+  hyphens: auto;
+`;
 
 const BreakoutActions = styled.div`
   display: flex;
@@ -67,7 +89,7 @@ const BreakoutItems = styled.div`
   margin-bottom: 1rem;
 `;
 
-const Content = styled.div`
+const BreakoutRoomList = styled.div`
   display: flex;
   flex-direction: row;
   justify-content: space-between;
@@ -172,19 +194,9 @@ const BreakoutScrollableList = styled(ScrollboxVertical)`
   background: none;
 `;
 
-type DurationContainerProps = {
-  centeredText: boolean;
-};
-
-const DurationContainer = styled.div<DurationContainerProps>`
-  ${({ centeredText }) => centeredText && `
-    text-align: center;
-  `}
-
+const DurationContainer = styled.div`
+  text-align: center;
   border-radius: ${borderRadius};
-  margin-bottom: ${jumboPaddingY};
-  padding: 10px;
-  box-shadow: 0 0 1px 1px ${colorGrayLightest};
 `;
 
 const SetTimeContainer = styled.div`
@@ -193,7 +205,7 @@ const SetTimeContainer = styled.div`
 
 const SetDurationInput = styled.input`
   flex: 1;
-  border: 1px solid ${colorGrayLighter};
+  border: 1px solid ${colorBorder};
   width: 50%;
   text-align: center;
   padding: .25rem;
@@ -208,7 +220,7 @@ const SetDurationInput = styled.input`
 
   &:focus {
     border-radius: ${borderSize};
-    box-shadow: 0 0 0 ${borderSize} ${colorBlueLight}, inset 0 0 0 1px ${colorPrimary};
+    box-shadow: 0 0 0 ${borderSize} ${colorPrimary}, inset 0 0 0 1px ${colorPrimary};
   }
 
   &:disabled,
@@ -235,28 +247,20 @@ const Duration = styled.span`
   align-self: center;
 `;
 
-const Panel = styled(ScrollboxVertical)`
+const Content = styled(ScrollboxVertical)`
   background: linear-gradient(${colorWhite} 30%, rgba(255,255,255,0)),
     linear-gradient(rgba(255,255,255,0), ${colorWhite} 70%) 0 100%,
     radial-gradient(farthest-side at 50% 0, rgba(0,0,0,.2), rgba(0,0,0,0)),
     radial-gradient(farthest-side at 50% 100%, rgba(0,0,0,.2), rgba(0,0,0,0)) 0 100%;
 
   background-color: #fff;
-  padding: ${mdPaddingX};
+  padding: ${contentSidebarPadding} ${contentSidebarPadding} ${contentSidebarBottomScrollPadding};
   display: flex;
   flex-grow: 1;
   flex-direction: column;
   overflow: hidden;
   height: 100%;
-`;
-
-const Separator = styled.div`
-  position: relative;
-  width: 100%;
-  height: 10px;
-  height: ${borderSizeSmall};
-  background-color: ${colorGrayLighter};
-  margin: 30px 0px;
+  gap: ${contentSidebarPadding};
 `;
 
 const FlexRow = styled.div`
@@ -294,7 +298,7 @@ const Input = styled(TextareaAutosize)`
   line-height: 1;
   min-height: 2.5rem;
   max-height: 10rem;
-  border: 1px solid ${colorGrayLighter};
+  border: 1px solid ${colorBorder};
 
   &:disabled,
   &[disabled] {
@@ -305,7 +309,7 @@ const Input = styled(TextareaAutosize)`
 
   &:focus {
     border-radius: ${borderSize};
-    box-shadow: 0 0 0 ${borderSize} ${colorBlueLight}, inset 0 0 0 1px ${colorPrimary};
+    box-shadow: 0 0 0 ${borderSize} ${colorPrimary}, inset 0 0 0 1px ${colorPrimary};
   }
 
   &:hover,
@@ -342,13 +346,47 @@ const ErrorMessage = styled.div`
   max-height: .93rem;
 `;
 
+const NotAssignedWrapper = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  background-color: ${colorBlueAux};
+  border-radius: 0.5rem;
+  padding: 1rem 1.5rem;
+  flex-grow: 1;
+
+  & > i {
+    font-size: 3rem;
+    color: ${colorPrimary};
+  }
+`;
+
+const NotAssignedMessage = styled.p`
+  font-size: ${fontSizeBase};
+  color: ${colorText};
+  margin: 0;
+  text-align: center;
+`;
+
+const NotAssignedHelpText = styled.p`
+  text-align: left;
+  margin-top: 1rem;
+  font-size: ${fontSizeBase};
+  color: ${colorText};
+`;
+
 export default {
+  Separator,
+  PanelContent,
+  BottomBarButton,
+  CardButton,
   BreakoutActions,
   AlreadyConnected,
   JoinButton,
   AudioButton,
   BreakoutItems,
-  Content,
+  BreakoutRoomList,
   BreakoutRoomListNameLabel,
   UsersAssignedNumberLabel,
   ConnectingAnimation,
@@ -361,8 +399,7 @@ export default {
   WithError,
   EndButton,
   Duration,
-  Panel,
-  Separator,
+  Content,
   FlexRow,
   Form,
   Wrapper,
@@ -370,4 +407,7 @@ export default {
   SendButton,
   ErrorMessage,
   BreakoutsList,
+  NotAssignedWrapper,
+  NotAssignedMessage,
+  NotAssignedHelpText,
 };

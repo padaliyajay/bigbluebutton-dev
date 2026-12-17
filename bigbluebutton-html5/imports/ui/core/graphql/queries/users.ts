@@ -1,4 +1,5 @@
 import { gql } from '@apollo/client';
+import type { User } from '/imports/ui/Types/user';
 
 export interface UsersCountSubscriptionResponse {
   user_aggregate: {
@@ -9,20 +10,22 @@ export interface UsersCountSubscriptionResponse {
 }
 
 export const USER_LIST_SUBSCRIPTION = gql`
-subscription UserListSubscription($offset: Int!, $limit: Int!) {
-  user(limit:$limit, offset: $offset, 
+subscription UserListSubscription($offset: Int!, $limit: Int!, $where: user_bool_exp) {
+  user(limit:$limit, offset: $offset,
+                where: $where,
                 order_by: [
+                  { bot: asc },
                   {presenter: desc},
                   {role: asc},
-                  {raiseHandTime: asc_nulls_last},
                   {isDialIn: desc},
-                  {hasDrawPermissionOnCurrentPage: desc},
+                  {whiteboardWriteAccess: desc},
                   {nameSortable: asc},
                   {registeredAt: asc},
                   {userId: asc}
                 ]) {
     isDialIn
     userId
+    meetingId
     extId
     name
     isModerator
@@ -38,8 +41,8 @@ subscription UserListSubscription($offset: Int!, $limit: Int!) {
     locked
     authed
     mobile
-    bot
     guest
+    bot
     clientType
     disconnected
     loggedOut
@@ -53,16 +56,12 @@ subscription UserListSubscription($offset: Int!, $limit: Int!) {
     cameras {
       streamId
     }
-    presPagesWritable {
-      isCurrentPage
-      pageId
-      userId
-    }
+    whiteboardWriteAccess
     lastBreakoutRoom {
       isDefaultName
       sequence
       shortName
-      currentlyInRoom
+      isUserCurrentlyInRoom
     }
     userLockSettings {
       disablePublicChat
@@ -80,17 +79,11 @@ export const USER_AGGREGATE_COUNT_SUBSCRIPTION = gql`
   }
 `;
 
-export const GET_USER_IDS = gql`
-  query Users {
+export const GET_USER_NAMES = gql`
+  query GetUserNames {
     user(where: { bot: { _eq: false } } ) {
       userId
-    }
-  }
-`;
-
-export const GET_USER_NAMES = gql`
-  query Users {
-    user(where: { bot: { _eq: false } } ) {
+      meetingId
       name
       nameSortable
       firstNameSortable
@@ -98,3 +91,54 @@ export const GET_USER_NAMES = gql`
     }
   }
 `;
+
+export type RaisedHandUser = Pick<
+User,
+| 'meetingId'
+| 'userId'
+| 'name'
+| 'color'
+| 'presenter'
+| 'isModerator'
+| 'raiseHand'
+| 'whiteboardWriteAccess'
+| 'locked'
+> & {
+  raiseHandTime?: string;
+  voice?: {
+    joined: boolean;
+    listenOnly: boolean;
+    deafened: boolean;
+  };
+};
+
+export interface RaisedHandUsersSubscriptionResponse {
+  user: RaisedHandUser[];
+}
+
+export const RAISED_HAND_USERS = gql`
+subscription RaisedHandUsers {
+  user(
+    where: {
+      raiseHand: {_eq: true}
+    },
+    order_by: [
+      {raiseHandTime: asc_nulls_last},
+    ]) {
+    meetingId
+    userId
+    name
+    color
+    presenter
+    isModerator
+    raiseHand
+    raiseHandTime
+    whiteboardWriteAccess
+    voice {
+      joined
+      listenOnly
+      deafened
+    }
+    locked
+  }
+}`;

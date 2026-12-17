@@ -55,19 +55,19 @@ cd ..
 
 cd bigbluebutton-web
 # Build new version of bbb-web
-gradle clean
-gradle resolveDeps
-grails assemble
+./gradlew clean
+./gradlew resolveDeps
+./gradlew assemble
 
 # Build presentation checker
 if [ -d pres-checker ]; then
   cd pres-checker
-    gradle clean
-    gradle resolveDeps
-    gradle jar
+    ../gradlew clean
+    ../gradlew resolveDeps
+    ../gradlew jar
     mkdir -p "$STAGING"/usr/share/prescheck/lib
     cp lib/* "$STAGING"/usr/share/prescheck/lib
-    cp build/libs/bbb-pres-check-0.0.1.jar "$STAGING"/usr/share/prescheck/lib
+    cp build/libs/bbb-pres-check-*.jar "$STAGING"/usr/share/prescheck/lib
     cp run.sh "$STAGING"/usr/share/prescheck/prescheck.sh
     chmod +x "$STAGING"/usr/share/prescheck/prescheck.sh
   cd ..

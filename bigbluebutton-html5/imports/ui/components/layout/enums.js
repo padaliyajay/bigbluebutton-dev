@@ -1,8 +1,5 @@
 export const LAYOUT_TYPE = {
-  CUSTOM_LAYOUT: 'custom',
-  SMART_LAYOUT: 'smart',
-  PRESENTATION_FOCUS: 'presentationFocus',
-  VIDEO_FOCUS: 'videoFocus',
+  UNIFIED_LAYOUT: 'unified',
   CAMERAS_ONLY: 'camerasOnly',
   PRESENTATION_ONLY: 'presentationOnly',
   PARTICIPANTS_AND_CHAT_ONLY: 'participantsAndChatOnly',
@@ -16,6 +13,11 @@ export const DEVICE_TYPE = {
   TABLET_LANDSCAPE: 'tablet_landscape',
   TABLET: 'tablet',
   DESKTOP: 'desktop',
+};
+
+export const DEVICE_ORIENTATION = {
+  PORTRAIT: 'portrait',
+  LANDSCAPE: 'landscape',
 };
 
 export const SMALL_VIEWPORT_BREAKPOINT = 640;
@@ -37,6 +39,7 @@ export const HIDDEN_LAYOUTS = [
   LAYOUT_TYPE.PARTICIPANTS_AND_CHAT_ONLY,
   LAYOUT_TYPE.MEDIA_ONLY,
   LAYOUT_TYPE.PLUGINS_ONLY,
+  LAYOUT_TYPE.UNIFIED_LAYOUT,
 ];
 
 export const LAYOUT_ELEMENTS = {
@@ -64,8 +67,8 @@ export const ACTIONS = {
 
   SET_LAYOUT_INPUT: 'setLayoutInput',
 
-  SET_SIDEBAR_NAVIGATION_PANEL: 'setSidebarNavigationPanel',
   SET_SIDEBAR_CONTENT_PANEL: 'setSidebarcontentPanel',
+  SET_SIDEBAR_CONTENT_AUXILIARY_PANEL: 'setSidebarcontentAuxiliaryPanel',
 
   SET_ID_CHAT_OPEN: 'setIdChatOpen',
 
@@ -84,9 +87,11 @@ export const ACTIONS = {
 
   SET_SIDEBAR_NAVIGATION_IS_OPEN: 'setSidebarNavigationIsOpen',
   SET_SIDEBAR_NAVIGATION_SIZE: 'setSidebarNavigationSize',
+  REGISTER_SIDEBAR_APP: 'registerSidebarApp',
+  UNREGISTER_SIDEBAR_APP: 'unregisterSidebarApp',
+  SET_SIDEBAR_NAVIGATION_PIN_APP: 'setSidebarNavigationPinApp',
+  SET_SIDEBAR_NAVIGATION_NOTIFICATION_APP: 'setSidebarNavigationNotificationApp',
   SET_SIDEBAR_NAVIGATION_OUTPUT: 'setSidebarNavigationOutput',
-  SET_SIDEBAR_NAVIGATION_IS_RESIZABLE: 'setSidebarNavigationIsResizable',
-  SET_SIDEBAR_NAVIGATION_RESIZABLE_EDGE: 'setSidebarNavigationResizableEdge',
 
   SET_SIDEBAR_CONTENT_IS_OPEN: 'setSidebarContentIsOpen',
   SET_SIDEBAR_CONTENT_SIZE: 'setSidebarContentSize',
@@ -94,6 +99,12 @@ export const ACTIONS = {
   SET_SIDEBAR_CONTENT_OUTPUT: 'setSidebarContentOutput',
   SET_SIDEBAR_CONTENT_IS_RESIZABLE: 'setSidebarContentIsResizable',
   SET_SIDEBAR_CONTENT_RESIZABLE_EDGE: 'setSidebarContentResizableEdge',
+
+  SET_SIDEBAR_CONTENT_AUXILIARY_IS_OPEN: 'setSidebarContentAuxiliaryIsOpen',
+  SET_SIDEBAR_CONTENT_AUXILIARY_SIZE: 'setSidebarContentAuxiliarySize',
+  SET_SIDEBAR_CONTENT_AUXILIARY_OUTPUT: 'setSidebarContentAuxiliaryOutput',
+  SET_SIDEBAR_CONTENT_AUXILIARY_IS_RESIZABLE: 'setSidebarContentAuxiliaryIsResizable',
+  SET_SIDEBAR_CONTENT_AUXILIARY_RESIZABLE_EDGE: 'setSidebarContentAuxiliaryResizableEdge',
 
   SET_MEDIA_AREA_SIZE: 'setMediaAreaSize',
 
@@ -111,6 +122,7 @@ export const ACTIONS = {
   SET_DROP_AREAS: 'setDropAreas',
 
   SET_PRESENTATION_IS_OPEN: 'setPresentationIsOpen',
+  SET_PRESENTATION_CONTENT_UPDATED: 'setPresentationContentUpdated',
   SET_PRESENTATION_CURRENT_SLIDE_SIZE: 'setPresentationCurrentSlideSize',
   SET_PRESENTATION_NUM_CURRENT_SLIDE: 'setPresentationNumCurrentSlide',
   SET_PRESENTATION_SLIDES_LENGTH: 'setPresentationSlidesLength',
@@ -135,6 +147,8 @@ export const ACTIONS = {
   SET_SHARED_NOTES_OUTPUT: 'setSharedNotesOutput',
   SET_NOTES_IS_PINNED: 'setNotesIsPinned',
 
+  SET_CAPTIONS_OUTPUT: 'setCaptionsOutput',
+
   SET_PILE_CONTENT_FOR_PRESENTATION_AREA: 'setPileContentForPresentationArea',
 };
 
@@ -147,14 +161,19 @@ export const PRESENTATION_AREA = {
 };
 
 export const PANELS = {
+  PROFILE: 'profile',
   USERLIST: 'userlist',
   CHAT: 'chat',
-  POLL: 'poll',
-  CAPTIONS: 'captions',
-  BREAKOUT: 'breakoutroom',
   SHARED_NOTES: 'shared-notes',
+  APPS_GALLERY: 'apps-gallery',
+  POLL: 'poll',
+  BREAKOUT: 'breakoutroom',
+  LEARNING_DASHBOARD: 'learning-dashboard',
+  SETTINGS: 'settings',
+  CAPTIONS: 'captions',
   TIMER: 'timer',
-  WAITING_USERS: 'waiting-users',
   GENERIC_CONTENT_SIDEKICK: 'generic-content-sidekick',
+  WAITING_USERS: 'waiting-users',
+  AUDIO_CAPTIONS: 'audio-captions',
   NONE: 'none',
 };

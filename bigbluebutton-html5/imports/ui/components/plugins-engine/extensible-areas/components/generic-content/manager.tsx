@@ -1,15 +1,27 @@
-import { useEffect, useState, useContext } from 'react';
+import {
+  useEffect,
+  useState,
+  useContext,
+  useCallback,
+} from 'react';
 import * as PluginSdk from 'bigbluebutton-html-plugin-sdk';
+import { GenericContentType } from 'bigbluebutton-html-plugin-sdk/dist/cjs/extensible-areas/generic-content-item/enums';
 
 import {
   ExtensibleAreaComponentManagerProps, ExtensibleArea,
   ExtensibleAreaComponentManager,
 } from '../../types';
 import { PluginsContext } from '../../../../components-data/plugin-context/context';
+import { layoutDispatch } from '/imports/ui/components/layout/context';
+import { ACTIONS, PANELS } from '/imports/ui/components/layout/enums';
+import { shouldPinAppsGalleryItem } from '/imports/ui/components/apps-gallery/service';
+import { removeGenericContentBadge } from '/imports/ui/core/local-states/useGenericContentBadges';
+import { removeGenericContentMenuName } from '/imports/ui/core/local-states/useGenericContentMenuNames';
 
 const GenericContentPluginStateContainer = ((
   props: ExtensibleAreaComponentManagerProps,
 ) => {
+  const layoutContextDispatch = layoutDispatch();
   const {
     uuid,
     generateItemWithId,
@@ -25,7 +37,56 @@ const GenericContentPluginStateContainer = ((
     setPluginsExtensibleAreasAggregatedState,
   } = useContext(PluginsContext);
 
+  const { pluginName } = pluginApi;
+
+  const excludeById = useCallback(
+    (arr1: PluginSdk.GenericContentInterface[], arr2: PluginSdk.GenericContentInterface[]) => {
+      const idsSet = new Set(arr2.map((item) => item.id));
+      return arr1.filter((item) => !idsSet.has(item.id));
+    },
+    [],
+  );
+
+  const genericContentSidekickId = useCallback(
+    (id: string) => (
+      PANELS.GENERIC_CONTENT_SIDEKICK + id
+    ),
+    [],
+  );
+
+  const filterSidekick = useCallback(
+    (genericContentItems: PluginSdk.GenericContentInterface[]) => (
+      genericContentItems.filter((gci) => gci.type === GenericContentType.SIDEKICK_AREA)
+    ),
+    [],
+  );
+
+  const unregisterExcludedSidekickContentsFromApps = useCallback(
+    (
+      currentGenericContentItems: PluginSdk.GenericContentInterface[],
+      newGenericContentItems: PluginSdk.GenericContentInterface[],
+    ) => {
+      const currentGenericSidekickContentItems = filterSidekick(currentGenericContentItems);
+      const newGenericSidekickContentItems = filterSidekick(newGenericContentItems);
+      if (currentGenericSidekickContentItems.length === 0) return;
+      const excluded = excludeById(
+        currentGenericSidekickContentItems,
+        newGenericSidekickContentItems,
+      );
+      excluded.forEach((gs) => {
+        layoutContextDispatch({
+          type: ACTIONS.UNREGISTER_SIDEBAR_APP,
+          id: genericContentSidekickId(gs.id),
+        });
+        removeGenericContentBadge(gs.id);
+        removeGenericContentMenuName(gs.id);
+      });
+    },
+    [],
+  );
+
   useEffect(() => {
+    if (pluginName === undefined) return;
     // Change this plugin provided toolbar items
     extensibleAreaMap[uuid].genericContentItems = genericContentItems;
 
@@ -40,11 +101,49 @@ const GenericContentPluginStateContainer = ((
         ...previousState,
         genericContentItems: aggregatedGenericContentItems,
       }));
-  }, [genericContentItems, setPluginsExtensibleAreasAggregatedState]);
+    const genericContentSidekickArea = filterSidekick(genericContentItems) as PluginSdk.GenericContentSidekickArea[];
+
+    genericContentSidekickArea.forEach((genericContentItem) => {
+      layoutContextDispatch({
+        type: ACTIONS.REGISTER_SIDEBAR_APP,
+        value: {
+          id: genericContentSidekickId(genericContentItem.id),
+          name: genericContentItem.name,
+          icon: genericContentItem.buttonIcon,
+          contentFunction: genericContentItem.contentFunction,
+          dataTest: genericContentItem.dataTest,
+          uuid,
+          pluginName,
+        },
+      });
+      if (shouldPinAppsGalleryItem(pluginName, genericContentItem.id)) {
+        layoutContextDispatch({
+          type: ACTIONS.SET_SIDEBAR_NAVIGATION_PIN_APP,
+          value: {
+            id: genericContentSidekickId(genericContentItem.id),
+            pin: true,
+            isPluginDefault: true,
+          },
+        });
+      }
+    });
+    // If multiple sidekick items are registered with open: true, only the last one is opened.
+    const lastOpenSidekick = genericContentSidekickArea.slice().reverse().find((gci) => gci.open);
+    if (lastOpenSidekick) {
+      layoutContextDispatch({
+        type: ACTIONS.SET_SIDEBAR_CONTENT_PANEL,
+        value: genericContentSidekickId(lastOpenSidekick.id),
+      });
+      layoutContextDispatch({ type: ACTIONS.SET_SIDEBAR_CONTENT_IS_OPEN, value: true });
+    }
+  }, [genericContentItems, setPluginsExtensibleAreasAggregatedState, pluginName]);
 
   pluginApi.setGenericContentItems = (items: PluginSdk.GenericContentInterface[]) => {
     const itemsWithId = items.map(generateItemWithId) as PluginSdk.GenericContentInterface[];
-    setGenericContentItems(itemsWithId);
+    setGenericContentItems((currentGenericContentItems) => {
+      unregisterExcludedSidekickContentsFromApps(currentGenericContentItems, items);
+      return itemsWithId;
+    });
     return itemsWithId.map((i) => i.id);
   };
   return null;

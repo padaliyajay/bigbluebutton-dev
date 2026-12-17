@@ -2,20 +2,24 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { User } from '/imports/ui/Types/user';
+import deviceInfo from '/imports/utils/deviceInfo';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
 import { useShortcut } from '/imports/ui/core/hooks/useShortcut';
+import useShortcutTooltip from '/imports/ui/core/hooks/useShortcutTooltip';
 import { useMutation, useReactiveVar } from '@apollo/client';
 import { defineMessages, useIntl } from 'react-intl';
 import Button from '/imports/ui/components/common/button/component';
 import AudioModalContainer from '../../audio-modal/container';
 import AudioManager from '/imports/ui/services/audio-manager';
-import { joinListenOnly } from './service';
+import { rejoinAudioWhileConnected } from './service';
 import Styled from './styles';
 import InputStreamLiveSelectorContainer from './input-stream-live-selector/component';
 import { UPDATE_ECHO_TEST_RUNNING } from './queries';
-import { SET_LISTEN_ONLY_INPUT_DEVICE } from '/imports/ui/components/user-list/user-list-content/user-participants/user-list-participants/user-actions/mutations';
+import { SET_LISTEN_ONLY_INPUT_DEVICE } from '/imports/ui/components/user-list/user-list-participants/list-item/mutations';
 import connectionStatus from '/imports/ui/core/graphql/singletons/connectionStatus';
 import useIsAudioConnected from '/imports/ui/components/audio/audio-graphql/hooks/useIsAudioConnected';
+import { listItemBgHover } from '/imports/ui/stylesheets/styled-components/palette';
+import { useModalRegistration } from '/imports/ui/core/singletons/modalController';
 
 const intlMessages = defineMessages({
   joinAudio: {
@@ -63,21 +67,40 @@ const AudioControls: React.FC<AudioControlsProps> = ({
 }) => {
   const intl = useIntl();
   const joinAudioShortcut = useShortcut('joinAudio');
+  const withShortcut = useShortcutTooltip();
   const echoTestIntervalRef = React.useRef<ReturnType<typeof setTimeout>>();
 
-  const [isAudioModalOpen, setIsAudioModalOpen] = React.useState(false);
+  const {
+    open: openAudioModal,
+    close: closeAudioModal,
+    isOpen: isAudioModalOpen,
+  } = useModalRegistration({
+    id: 'AudioModal',
+    priority: 'low',
+  });
+
   const [audioModalContent, setAudioModalContent] = React.useState<string | null>(null);
   const [audioModalProps, setAudioModalProps] = React.useState<{ unmuteOnExit?: boolean } | null>(null);
 
   const [setListenOnlyInputDevice] = useMutation(SET_LISTEN_ONLY_INPUT_DEVICE);
 
+  const setIsAudioModalOpen = useCallback((value: boolean) => {
+    if (value) {
+      openAudioModal();
+    } else {
+      closeAudioModal();
+    }
+  }, [openAudioModal, closeAudioModal]);
+
   const handleJoinAudio = useCallback((connected: boolean) => {
     if (connected) {
-      joinListenOnly();
+      rejoinAudioWhileConnected().catch(() => {
+        // Nothing to bubble up here, audio-manager already does it.
+      });
     } else {
       setIsAudioModalOpen(true);
     }
-  }, []);
+  }, [setIsAudioModalOpen]);
 
   const openAudioSettings = useCallback((props: { unmuteOnExit?: boolean } = {}) => {
     setAudioModalContent('settings');
@@ -89,23 +112,27 @@ const AudioControls: React.FC<AudioControlsProps> = ({
     const joinAudioLabel = away ? intlMessages.joinAudioAndSetActive : intlMessages.joinAudio;
 
     return (
-      // eslint-disable-next-line jsx-a11y/no-access-key
-      <Button
-        onClick={() => handleJoinAudio(isConnected)}
-        disabled={disabled}
-        hideLabel
-        aria-label={intl.formatMessage(joinAudioLabel)}
-        label={intl.formatMessage(joinAudioLabel)}
-        data-test="joinAudio"
-        color="default"
-        icon="no_audio"
-        size="lg"
-        circle
-        accessKey={joinAudioShortcut}
-        loading={isConnecting}
-      />
+      <Styled.Container>
+        {/* eslint-disable-next-line jsx-a11y/no-access-key */}
+        <Button
+          onClick={() => handleJoinAudio(isConnected)}
+          disabled={disabled}
+          hideLabel
+          aria-label={intl.formatMessage(joinAudioLabel)}
+          label={intl.formatMessage(joinAudioLabel)}
+          tooltipLabel={withShortcut(intl.formatMessage(joinAudioLabel), joinAudioShortcut)}
+          data-test="joinAudio"
+          color="default"
+          icon="no_audio"
+          size={deviceInfo.isMobile ? 'md' : 'lg'}
+          circle
+          accessKey={joinAudioShortcut}
+          loading={isConnecting}
+          hoverColor={listItemBgHover}
+        />
+      </Styled.Container>
     );
-  }, [isConnected, disabled, joinAudioShortcut, away, intl.locale]);
+  }, [isConnected, disabled, joinAudioShortcut, away, intl.locale, withShortcut]);
 
   useEffect(() => {
     if (isEchoTest) {
@@ -135,18 +162,21 @@ const AudioControls: React.FC<AudioControlsProps> = ({
   }, []);
 
   return (
-    <Styled.Container>
+    <>
       {!inAudio ? joinButton : <InputStreamLiveSelectorContainer openAudioSettings={openAudioSettings} />}
-      {isAudioModalOpen && (
-        <AudioModalContainer
-          priority="low"
-          setIsOpen={setIsOpen}
-          isOpen={isAudioModalOpen}
-          content={audioModalContent}
-          unmuteOnExit={audioModalProps?.unmuteOnExit}
-        />
-      )}
-    </Styled.Container>
+      {/* Below wrapper is to prevent the modal's anchor from affecting actions bar buttons spacing */}
+      <div style={{ position: 'absolute' }}>
+        {isAudioModalOpen && (
+          <AudioModalContainer
+            priority="low"
+            setIsOpen={setIsOpen}
+            isOpen={isAudioModalOpen}
+            content={audioModalContent}
+            unmuteOnExit={audioModalProps?.unmuteOnExit}
+          />
+        )}
+      </div>
+    </>
   );
 };
 

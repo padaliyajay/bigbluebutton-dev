@@ -22,33 +22,32 @@ import com.google.gson.Gson
 import grails.web.context.ServletContextHolder
 import groovy.json.JsonBuilder
 import groovy.xml.MarkupBuilder
+import groovy.xml.XmlSlurper
 import org.apache.commons.codec.binary.Base64
-import org.apache.commons.codec.digest.DigestUtils
 import org.apache.commons.io.FilenameUtils
-import org.apache.commons.lang.RandomStringUtils
-import org.apache.commons.lang.StringUtils
+import org.apache.commons.lang3.StringUtils
 import org.bigbluebutton.api.*
 import org.bigbluebutton.api.domain.GuestPolicy
 import org.bigbluebutton.api.domain.Meeting
 import org.bigbluebutton.api.domain.UserSession
-import org.bigbluebutton.api.service.ValidationService
+import org.bigbluebutton.api.service.DownloadResult
 import org.bigbluebutton.api.service.ServiceUtils
+import org.bigbluebutton.api.service.ValidationService
 import org.bigbluebutton.api.util.ParamsUtil
+import org.bigbluebutton.api.util.RequestRateLimiter
 import org.bigbluebutton.api.util.ResponseBuilder
 import org.bigbluebutton.presentation.PresentationUrlDownloadService
+import org.bigbluebutton.presentation.SupportedFileTypes
 import org.bigbluebutton.presentation.UploadedPresentation
-import org.bigbluebutton.presentation.SupportedFileTypes;
 import org.bigbluebutton.web.services.PresentationService
+import org.bigbluebutton.web.services.turn.RemoteIceCandidate
+import org.bigbluebutton.web.services.turn.StunServer
 import org.bigbluebutton.web.services.turn.StunTurnService
 import org.bigbluebutton.web.services.turn.TurnEntry
-import org.bigbluebutton.web.services.turn.StunServer
-import org.bigbluebutton.web.services.turn.RemoteIceCandidate
-import org.codehaus.groovy.util.ListHashMap
 import org.json.JSONArray
 
-
-import javax.servlet.ServletRequest
-import javax.servlet.http.HttpServletRequest
+import jakarta.servlet.ServletRequest
+import jakarta.servlet.http.HttpServletRequest
 
 class ApiController {
   private static final String CONTROLLER_NAME = 'ApiController'
@@ -56,28 +55,48 @@ class ApiController {
   protected static final String RESP_CODE_FAILED = 'FAILED'
   private static final String ROLE_MODERATOR = "MODERATOR"
   private static final String ROLE_ATTENDEE = "VIEWER"
+  private static final String MODULE_PRESENTATION = "presentation"
+  private static final String PARAM_PRE_UPLOADED_PRESENTATION = "preUploadedPresentation"
+  private static final String PARAM_PRE_UPLOADED_PRESENTATION_NAME = "preUploadedPresentationName"
+  private static final String PARAM_PRE_UPLOADED_PRESENTATION_OVERRIDE_DEFAULT = "preUploadedPresentationOverrideDefault"
+  private static final String ERROR_MALFORMED_XML = "malformedXml"
+  private static final String ERROR_MALFORMED_XML_MESSAGE = "The request body contains malformed XML."
+  private static final String ERROR_INVALID_PRESENTATION_URL = "invalidPresentationUrl"
+  private static final String ERROR_INVALID_PRESENTATION_URL_MESSAGE = "Presentation URL is malformed."
+
+  // Outcomes of prepareDocuments
+  private static final String DOCUMENTS_READY = "ready"
+  private static final String DOCUMENTS_DISABLED = "disabled"
+  private static final String DOCUMENTS_INVALID_FILENAME = "invalidFilename"
+
+  // SUCCESS messageKey of create and insertDocument when documents beyond maxPresentationsPerRequest were dropped
+  private static final String MSG_KEY_DOCUMENTS_DROPPED = "documentsDropped"
+
+  private static final String URL_ENCODING = "UTF-8"
   protected static Boolean REDIRECT_RESPONSE = true
 
   MeetingService meetingService;
   PresentationService presentationService
   ParamsProcessorUtil paramsProcessorUtil
   PresentationUrlDownloadService presDownloadService
+  RequestRateLimiter insertDocumentRateLimiter
   StunTurnService stunTurnService
   ResponseBuilder responseBuilder = initResponseBuilder()
   ValidationService validationService
 
 
-  def initResponseBuilder = {
+  private ResponseBuilder initResponseBuilder() {
     String protocol = this.getClass().getResource("").getProtocol();
     if (Objects.equals(protocol, "jar")) {
       // Application running inside a JAR file
-      responseBuilder = new ResponseBuilder(getClass().getClassLoader(), "/WEB-INF/freemarker")
+      return new ResponseBuilder(getClass().getClassLoader(), "/WEB-INF/freemarker")
     } else if (Objects.equals(protocol, "file")) {
       // Application unzipped and running outside a JAR file
       String templateLoc = ServletContextHolder.servletContext.getRealPath("/WEB-INF/freemarker")
       // We should never have a null `templateLoc`
-      responseBuilder = new ResponseBuilder(new File(templateLoc))
+      return new ResponseBuilder(new File(templateLoc))
     }
+    return null
   }
 
   /* general methods */
@@ -106,6 +125,16 @@ class ApiController {
     } else {
       withFormat {
         xml {
+          render(text: responseBuilder.buildMeetingVersion(
+                  paramsProcessorUtil.getApiVersion(),
+                  paramsProcessorUtil.getBbbVersion(),
+                  paramsProcessorUtil.getGraphqlWebsocketUrl(),
+                  paramsProcessorUtil.getHtml5PluginSdkVersion(),
+                  paramsProcessorUtil.getGraphqlApiUrl(),
+                  RESP_CODE_SUCCESS),
+                  contentType: "text/xml")
+        }
+        '*' {
           render(text: responseBuilder.buildMeetingVersion(
                   paramsProcessorUtil.getApiVersion(),
                   paramsProcessorUtil.getBbbVersion(),
@@ -192,23 +221,69 @@ class ApiController {
     String requestBody = request.inputStream == null ? null : request.inputStream.text
     requestBody = StringUtils.isEmpty(requestBody) ? null : requestBody
 
-    def xmlModules = processRequestXmlModules(requestBody)
+    def xmlModules = processValidatedRequestXmlModules(requestBody)
+    if (xmlModules == null) return
 
-    // Set Client Settings Override
+    // Set Client Settings Override:
+    // clientSettingsOverrideJsonUrl (GET) takes precedence and is already resolved in processCreateParams.
+    // Fall back to clientSettingsOverride from the POST body only when the URL param did not supply a value.
     if(xmlModules.containsKey("clientSettingsOverride")) {
       if(paramsProcessorUtil.getAllowOverrideClientSettingsOnCreateCall()) {
-        newMeeting.setOverrideClientSettings(xmlModules.get("clientSettingsOverride").text())
+        if(StringUtils.isEmpty(newMeeting.getOverrideClientSettings())) {
+          newMeeting.setOverrideClientSettings(xmlModules.get("clientSettingsOverride").text())
+          log.info("Module `clientSettingsOverride` in POST body loaded.")
+          println(xmlModules.get("clientSettingsOverride").text())
+        } else {
+          log.info("Module `clientSettingsOverride` in POST body ignored because `clientSettingsOverrideJsonUrl` took precedence.")
+        }
       } else {
-        log.warn("Module `clientSettingsOverride` provided but this options is disabled by `allowOverrideClientSettingsOnCreateCall=false` config.");
+        log.warn("Module `clientSettingsOverride` provided but this option is disabled by `allowOverrideClientSettingsOnCreateCall=false` config.");
       }
+    }
+
+    if(xmlModules.containsKey("sharedNotesInitialContentJson")) {
+      newMeeting.setSharedNotesInitialContentJsonFromPayload(xmlModules.get("sharedNotesInitialContentJson").text())
+    }
+
+    if(xmlModules.containsKey("sharedNotesInitialContentMarkdown")) {
+      newMeeting.setSharedNotesInitialContentMarkdownFromPayload(xmlModules.get("sharedNotesInitialContentMarkdown").text())
     }
 
     ApiErrors errors = new ApiErrors()
 
+    // Strict client-settings override validation (test/staging only, off by default): reject the
+    // create call when the override (POST body or clientSettingsOverrideJsonUrl) contains
+    // unknown/malformed keys. The meeting is not created and nothing is passed to akka-apps.
+    if (paramsProcessorUtil.getClientSettingsOverrideStrictValidation()
+        && StringUtils.isNotEmpty(newMeeting.getOverrideClientSettings())) {
+      List<String> overrideIssues = paramsProcessorUtil.validateClientSettingsOverride(newMeeting.getOverrideClientSettings())
+      if (!overrideIssues.isEmpty()) {
+        log.warn("Rejecting create for meetingID [{}]: client settings override has issues {}", params.meetingID, overrideIssues)
+        errors.clientSettingsOverrideError(overrideIssues.join("; "))
+        respondWithErrors(errors)
+        return
+      }
+    }
+
     if (meetingService.createMeeting(newMeeting)) {
       // See if the request came with pre-uploading of presentation.
-      uploadDocuments(xmlModules, newMeeting, false);  //
-      respondWithConference(newMeeting, null, null)
+      // The meeting is already created and running, so a failure in the
+      // synchronous portion of the upload handling must not turn a successful
+      // creation into a 500 — log it and still respond with success (the actual
+      // download/processing runs async and reports its own failures).
+      def documents = null
+      try {
+        documents = prepareDocuments(xmlModules, newMeeting, false)
+        documents.tasks.each { it() }
+      } catch (Exception e) {
+        log.error("Failed to handle pre-uploaded presentations for meeting [${newMeeting.getInternalId()}]", e)
+      }
+
+      if (documents != null && documents.dropped > 0) {
+        respondWithConference(newMeeting, MSG_KEY_DOCUMENTS_DROPPED, droppedDocumentsMessage(documents))
+      } else {
+        respondWithConference(newMeeting, null, null)
+      }
     } else {
       // Translate the external meeting id into an internal meeting id.
       String internalMeetingId = paramsProcessorUtil.convertToInternalMeetingId(params.meetingID);
@@ -240,8 +315,7 @@ class ApiController {
         return
       } else {
         Meeting existingTelVoice = meetingService.getNotEndedMeetingWithTelVoice(newMeeting.getTelVoice());
-        Meeting existingWebVoice = meetingService.getNotEndedMeetingWithWebVoice(newMeeting.getWebVoice());
-        if (existingTelVoice != null || existingWebVoice != null) {
+        if (existingTelVoice != null) {
           log.error "VoiceBridge already in use by another meeting (different meetingId)"
           errors.nonUniqueVoiceBridgeError()
           respondWithErrors(errors)
@@ -271,7 +345,11 @@ class ApiController {
 
     boolean redirectClient = REDIRECT_RESPONSE
     if(!(validationResponse == null)) {
-      invalid(validationResponse.getKey(), validationResponse.getValue(), redirectClient, errorRedirectUrl);
+      if (validationResponse.getKey() == "checksumError") {
+        invalid(validationResponse.getKey(), validationResponse.getValue(), redirectClient, "", false);
+      } else {
+        invalid(validationResponse.getKey(), validationResponse.getValue(), redirectClient, errorRedirectUrl);
+      }
       return
     }
 
@@ -369,6 +447,10 @@ class ApiController {
               render(text: responseBuilder.buildError("Params required", "You must enter a valid password",
                       RESP_CODE_FAILED), contentType: "text/xml")
             }
+            '*' {
+              render(text: responseBuilder.buildError("Params required", "You must enter a valid password",
+                      RESP_CODE_FAILED), contentType: "text/xml")
+            }
           }
           return
         }
@@ -378,6 +460,10 @@ class ApiController {
         response.addHeader("Cache-Control", "no-cache")
         withFormat {
           xml {
+            render(text: responseBuilder.buildError("Params required", "You must send the 'role' parameter, since " +
+                    "this meeting doesn't have any password.", RESP_CODE_FAILED), contentType: "text/xml")
+          }
+         '*' {
             render(text: responseBuilder.buildError("Params required", "You must send the 'role' parameter, since " +
                     "this meeting doesn't have any password.", RESP_CODE_FAILED), contentType: "text/xml")
           }
@@ -392,22 +478,26 @@ class ApiController {
       withFormat {
         xml {
           render(text: responseBuilder.buildError("Params required", "You must either send the valid role of the user, or " +
-                  "the password, sould the meeting has one.", RESP_CODE_FAILED), contentType: "text/xml")
+                  "the password, should the meeting have one.", RESP_CODE_FAILED), contentType: "text/xml")
+        }
+        '*' {
+          render(text: responseBuilder.buildError("Params required", "You must either send the valid role of the user, or " +
+                  "the password, should the meeting have one.", RESP_CODE_FAILED), contentType: "text/xml")
         }
       }
       return
     }
 
-    // We preprend "w_" to our internal meeting Id to indicate that this is a web user.
+    // We prepend "w_" to our internal meeting Id to indicate that this is a web user.
     // For users joining using the phone, we will prepend "v_" so it will be easier
     // to distinguish users who doesn't have a web client. (ralam june 12, 2017)
-    String internalUserID = "w_" + RandomStringUtils.randomAlphanumeric(12).toLowerCase()
+    String internalUserID = "w_" + Util.randomAlphanumeric(12).toLowerCase()
 
-    String authToken = RandomStringUtils.randomAlphanumeric(12).toLowerCase()
+    String authToken = Util.randomAlphanumeric(12).toLowerCase()
 
     log.debug "Auth token: " + authToken
 
-    String sessionToken = RandomStringUtils.randomAlphanumeric(16).toLowerCase()
+    String sessionToken = Util.randomAlphanumeric(16).toLowerCase()
 
     log.debug "Session token: " + sessionToken
 
@@ -434,6 +524,22 @@ class ApiController {
     //Return a Map with the user custom data
     Map<String, String> userCustomData = meetingService.getUserCustomData(meeting, externUserID, params);
 
+    // Build joinRequestMetadata with client request info (IP, User-Agent, Referer, sessionToken)
+    // This is static metadata from the initial join request, not dynamic user state
+    String clientIp = paramsProcessorUtil.extractClientIp(
+        request.getHeader("X-Forwarded-For"),
+        request.getHeader("X-Real-IP"),
+        request.getRemoteAddr()
+    )
+    String userAgent = paramsProcessorUtil.sanitizeHeader(request.getHeader('User-Agent'), 512)
+    String referer = paramsProcessorUtil.sanitizeHeader(request.getHeader('Referer'), 1024)
+
+    Map<String, String> joinRequestMetadata = new HashMap<>()
+    joinRequestMetadata.put("ipAddress", clientIp)
+    joinRequestMetadata.put("userAgent", userAgent)
+    joinRequestMetadata.put("referer", referer)
+    joinRequestMetadata.put("sessionToken", sessionToken)
+
     //Currently, it's associated with the externalUserID
     meetingService.addUserCustomData(meeting.getInternalId(), externUserID, userCustomData);
 
@@ -451,7 +557,6 @@ class ApiController {
     us.conference = meeting.getInternalId()
     us.room = meeting.getInternalId()
     us.voicebridge = meeting.getTelVoice()
-    us.webvoiceconf = meeting.getWebVoice()
     us.mode = "LIVE"
     us.record = meeting.isRecord()
     us.welcome = meeting.getWelcomeMessage()
@@ -461,7 +566,6 @@ class ApiController {
     us.guestStatus = guestStatusVal
     us.logoutUrl = logoutUrl
     us.defaultLayout = meeting.getMeetingLayout()
-    us.leftGuestLobby = false
 
     if (!StringUtils.isEmpty(params.defaultLayout)) {
       us.defaultLayout = params.defaultLayout;
@@ -532,9 +636,9 @@ class ApiController {
         us.authed,
         guestStatusVal,
         us.excludeFromDashboard,
-        us.leftGuestLobby,
         us.enforceLayout,
         us.logoutUrl,
+        joinRequestMetadata,
         meeting.getUserCustomData(us.externUserID)
     )
 
@@ -589,13 +693,22 @@ class ApiController {
         xml {
           render(text: responseBuilder.buildJoinMeeting(us, session[sessionToken], guestStatusVal, destUrl, msgKey, msgValue, RESP_CODE_SUCCESS), contentType: "text/xml")
         }
+        '*' {
+          render(text: responseBuilder.buildJoinMeeting(us, session[sessionToken], guestStatusVal, destUrl, msgKey, msgValue, RESP_CODE_SUCCESS), contentType: "text/xml")
+        }
       }
     }
   }
 
-  def handleJoinExistingUser(String existingUserID) {
+  private handleJoinExistingUser(String existingUserID) {
     Meeting meeting = ServiceUtils.findMeetingFromMeetingID(params.meetingID);
     UserSession existingUserSession = meetingService.getUserSessionWithUserId(existingUserID)
+
+    if (existingUserSession == null) {
+      invalid("userNotFound", "No active session found for the provided user ID.", false)
+      return
+    }
+
 
     //check if exists the param redirect
     boolean redirectClient = REDIRECT_RESPONSE
@@ -607,7 +720,7 @@ class ApiController {
       } catch (Exception ignored) {}
     }
 
-    String sessionToken = RandomStringUtils.randomAlphanumeric(16).toLowerCase()
+    String sessionToken = Util.randomAlphanumeric(16).toLowerCase()
     log.debug "Session token: " + sessionToken
 
     UserSession us = new UserSession();
@@ -624,7 +737,6 @@ class ApiController {
     us.conference = meeting.getInternalId()
     us.room = meeting.getInternalId()
     us.voicebridge = meeting.getTelVoice()
-    us.webvoiceconf = meeting.getWebVoice()
     us.mode = "LIVE"
     us.record = meeting.isRecord()
     us.welcome = meeting.getWelcomeMessage()
@@ -633,7 +745,6 @@ class ApiController {
     us.guestStatus = existingUserSession.guestStatus
     us.logoutUrl = meeting.getLogoutUrl()
     us.defaultLayout = meeting.getMeetingLayout()
-    us.leftGuestLobby = false
     us.avatarURL = existingUserSession.avatarURL
     us.excludeFromDashboard = existingUserSession.excludeFromDashboard
 
@@ -713,13 +824,16 @@ class ApiController {
       response.addHeader("Cache-Control", "no-cache")
       withFormat {
         xml {
-          render(text: responseBuilder.buildJoinMeeting(us, session[sessionToken], guestStatusVal, destUrl, msgKey, msgValue, RESP_CODE_SUCCESS), contentType: "text/xml")
+          render(text: responseBuilder.buildJoinMeeting(us, session[sessionToken], us.guestStatus, destUrl, msgKey, msgValue, RESP_CODE_SUCCESS), contentType: "text/xml")
+        }
+        '*' {
+          render(text: responseBuilder.buildJoinMeeting(us, session[sessionToken], us.guestStatus, destUrl, msgKey, msgValue, RESP_CODE_SUCCESS), contentType: "text/xml")
         }
       }
     }
   }
 
-  String handleCreateUserClientUrl(String sessionToken, UserSession session) {
+  private String handleCreateUserClientUrl(String sessionToken, UserSession session) {
     String clientUrl = paramsProcessorUtil.getDefaultHTML5ClientUrl()
     String redirectUrl = clientUrl
     if (!StringUtils.isEmpty(session.getEnforceLayout())) {
@@ -757,6 +871,11 @@ class ApiController {
       xml {
         render(contentType: "text/xml") {
           render(text: responseBuilder.buildIsMeetingRunning(isRunning, RESP_CODE_SUCCESS), contentType: "text/xml")
+        }
+      }
+      '*' {
+        render(contentType: "text/xml") {
+            render(text: responseBuilder.buildIsMeetingRunning(isRunning, RESP_CODE_SUCCESS), contentType: "text/xml")
         }
       }
     }
@@ -802,6 +921,11 @@ class ApiController {
           render(text: responseBuilder.buildEndRunning("sentEndMeetingRequest", "A request to end the meeting was sent.  Please wait a few seconds, and then use the getMeetingInfo or isMeetingRunning API calls to verify that it was ended.", RESP_CODE_SUCCESS), contentType: "text/xml")
         }
       }
+      '*' {
+        render(contentType: "text/xml") {
+            render(text: responseBuilder.buildEndRunning("sentEndMeetingRequest", "A request to end the meeting was sent.  Please wait a few seconds, and then use the getMeetingInfo or isMeetingRunning API calls to verify that it was ended.", RESP_CODE_SUCCESS), contentType: "text/xml")
+        }
+      }
     }
   }
 
@@ -827,6 +951,9 @@ class ApiController {
 
     withFormat {
       xml {
+        render(text: responseBuilder.buildGetMeetingInfoResponse(meeting, RESP_CODE_SUCCESS), contentType: "text/xml")
+      }
+      '*' {
         render(text: responseBuilder.buildGetMeetingInfoResponse(meeting, RESP_CODE_SUCCESS), contentType: "text/xml")
       }
     }
@@ -857,12 +984,18 @@ class ApiController {
         xml {
           render(text: responseBuilder.buildGetMeetingsResponse(mtgs, "noMeetings", "no meetings were found on this server", RESP_CODE_SUCCESS), contentType: "text/xml")
         }
+        '*' {
+          render(text: responseBuilder.buildGetMeetingsResponse(mtgs, "noMeetings", "no meetings were found on this server", RESP_CODE_SUCCESS), contentType: "text/xml")
+        }
       }
     } else {
       response.addHeader("Cache-Control", "no-cache")
 
       withFormat {
         xml {
+          render(text: responseBuilder.buildGetMeetingsResponse(mtgs, null, null, RESP_CODE_SUCCESS), contentType: "text/xml")
+        }
+        '*' {
           render(text: responseBuilder.buildGetMeetingsResponse(mtgs, null, null, RESP_CODE_SUCCESS), contentType: "text/xml")
         }
       }
@@ -892,7 +1025,10 @@ class ApiController {
       response.addHeader("Cache-Control", "no-cache")
       withFormat {
         xml {
-          render(text: responseBuilder.buildGetSessionsResponse(sssns, "noSessions", "no sessions were found on this serverr", RESP_CODE_SUCCESS), contentType: "text/xml")
+          render(text: responseBuilder.buildGetSessionsResponse(sssns, "noSessions", "no sessions were found on this server", RESP_CODE_SUCCESS), contentType: "text/xml")
+        }
+        '*' {
+          render(text: responseBuilder.buildGetSessionsResponse(sssns, "noSessions", "no sessions were found on this server", RESP_CODE_SUCCESS), contentType: "text/xml")
         }
       }
     } else {
@@ -901,6 +1037,11 @@ class ApiController {
         xml {
           render(contentType: "text/xml") {
             render(text: responseBuilder.buildGetSessionsResponse(sssns, null, null, RESP_CODE_SUCCESS), contentType: "text/xml")
+          }
+        }
+        '*' {
+          render(contentType: "text/xml") {
+              render(text: responseBuilder.buildGetSessionsResponse(sssns, null, null, RESP_CODE_SUCCESS), contentType: "text/xml")
           }
         }
       }
@@ -1045,6 +1186,10 @@ class ApiController {
         // No need to use the response builder here until we have a more complex response
         render(text: "<response><returncode>$RESP_CODE_SUCCESS</returncode></response>", contentType: "text/xml")
       }
+      '*' {
+        // No need to use the response builder here until we have a more complex response
+        render(text: "<response><returncode>$RESP_CODE_SUCCESS</returncode></response>", contentType: "text/xml")
+      }
     }
   }
 
@@ -1070,34 +1215,48 @@ class ApiController {
     Meeting meeting = ServiceUtils.findMeetingFromMeetingID(params.meetingID);
 
     if (meeting != null) {
+      // Keyed by the internal meeting ID, which is guaranteed unique. A meeting over the limit
+      // is turned away before the request body is read; otherwise a request is counted below,
+      // only once it is known to upload documents.
+      String internalMeetingId = meeting.getInternalId()
+      if (insertDocumentRateLimiter.isLimited(internalMeetingId, System.currentTimeMillis())) {
+        respondWithInsertDocumentRateLimited(externalMeetingId, internalMeetingId)
+        return
+      }
+
       String requestBody = request.inputStream == null ? null : request.inputStream.text
       requestBody = StringUtils.isEmpty(requestBody) ? null : requestBody
 
-      def xmlModules = processRequestXmlModules(requestBody)
-      if (uploadDocuments(xmlModules, meeting, true)) {
-        withFormat {
-          xml {
-            render(text: responseBuilder.buildInsertDocumentResponse("Presentation is being uploaded", RESP_CODE_SUCCESS)
-                    , contentType: "text/xml")
-          }
-        }
-      } else if (meetingService.isMeetingWithDisabledPresentation(meeting.getInternalId())) {
-        withFormat {
-          xml {
-            render(text: responseBuilder.buildInsertDocumentResponse("Presentation feature is disabled, ignoring.",
-                    RESP_CODE_FAILED), contentType: "text/xml")
-          }
+      // The XML body, the presentation URLs and the filenames are all validated before
+      // anything is downloaded, so an invalid request is reported as a failure instead of a
+      // misleading SUCCESS, and does not count against the rate limit.
+      def xmlModules = processValidatedRequestXmlModules(requestBody)
+      if (xmlModules == null) return
+      def documents = prepareDocuments(xmlModules, meeting, true)
+
+      if (documents.status == DOCUMENTS_DISABLED) {
+        respondWithInsertDocument(RESP_CODE_FAILED, "presentationDisabled",
+                "Presentation feature is disabled, ignoring.")
+      } else if (documents.status == DOCUMENTS_INVALID_FILENAME) {
+        respondWithInsertDocument(RESP_CODE_FAILED, "invalidFilename",
+                "One or more documents could not be uploaded due to an invalid filename.")
+      } else if (documents.tasks.isEmpty()) {
+        respondWithInsertDocument(RESP_CODE_FAILED, "noDocuments",
+                "Request body must contain a presentation module with at least one document.")
+      } else if (!insertDocumentRateLimiter.allow(internalMeetingId, System.currentTimeMillis())) {
+        respondWithInsertDocumentRateLimited(externalMeetingId, internalMeetingId)
+      } else {
+        documents.tasks.each { it() }
+        if (documents.dropped > 0) {
+          respondWithInsertDocument(RESP_CODE_SUCCESS, MSG_KEY_DOCUMENTS_DROPPED, droppedDocumentsMessage(documents))
+        } else {
+          respondWithInsertDocument(RESP_CODE_SUCCESS, null, "Presentation is being uploaded")
         }
       }
-    }else {
+    } else {
       log.warn("Meeting with externalID ${externalMeetingId} doesn't exist.")
-      withFormat {
-        xml {
-          render(text: responseBuilder.buildInsertDocumentResponse(
-                  "Meeting with id [${externalMeetingId}] not found.", RESP_CODE_FAILED),
-                  contentType: "text/xml")
-        }
-      }
+      respondWithInsertDocument(RESP_CODE_FAILED, "notFound",
+              "Meeting with id [${externalMeetingId}] not found.")
     }
   }
 
@@ -1133,6 +1292,10 @@ class ApiController {
     meetingService.sendChatMessage(meeting.internalId, userName, chatMessage);
     withFormat {
       xml {
+        render(text: responseBuilder.buildSendChatMessageResponse("Message successfully sent", RESP_CODE_SUCCESS)
+                , contentType: "text/xml")
+      }
+      '*' {
         render(text: responseBuilder.buildSendChatMessageResponse("Message successfully sent", RESP_CODE_SUCCESS)
                 , contentType: "text/xml")
       }
@@ -1185,94 +1348,103 @@ class ApiController {
         reject = true
         respMessage = "Meeting not found"
       }
+    }
 
-      if (reject) {
-        response.addHeader("Cache-Control", "no-cache")
-        withFormat {
-          json {
-            def builder = new JsonBuilder()
-            builder.response {
-              returncode RESP_CODE_FAILED
-              message respMessage
-              sessionToken
-            }
-            render(contentType: "application/json", text: builder.toPrettyString())
-          }
-        }
-      } else {
-        Map<String, Object> logData = new HashMap<String, Object>();
-        logData.put("meetingid", us.meetingID);
-        logData.put("extMeetingid", us.externMeetingID);
-        logData.put("name", us.fullname);
-        logData.put("userid", us.internalUserId);
-        logData.put("sessionToken", sessionToken);
-        logData.put("logCode", "getJoinUrl");
-        logData.put("description", "Request join URL");
-        Gson gson = new Gson();
-        String logStr = gson.toJson(logData);
+    if (reject) {
+      def builder = new JsonBuilder()
+      builder.response {
+        returncode RESP_CODE_FAILED
+        message respMessage
+        sessionToken
+      }
+      String responseText = builder.toPrettyString()
 
-        log.info(" --analytics-- data=" + logStr);
+      response.addHeader("Cache-Control", "no-cache")
+      withFormat {
+        json { render(contentType: "application/json", text: responseText) }
+        '*' { render(contentType: "application/json", text: responseText) }
+      }
+    } else {
+      Map<String, Object> logData = new HashMap<String, Object>();
+      logData.put("meetingid", us.meetingID);
+      logData.put("extMeetingid", us.externMeetingID);
+      logData.put("name", us.fullname);
+      logData.put("userid", us.internalUserId);
+      logData.put("sessionToken", sessionToken);
+      logData.put("logCode", "getJoinUrl");
+      logData.put("description", "Request join URL");
+      Gson gson = new Gson();
+      String logStr = gson.toJson(logData);
 
-        String method = 'join'
-        String externalMeetingId = validationService.encodeString(meeting.getExternalId())
-        String fullName = validationService.encodeString(us.fullname)
-        ListHashMap<String, String> queryParameters = new ListHashMap<>();
-        queryParameters.put("fullName", fullName);
-        queryParameters.put("meetingID", externalMeetingId);
-        queryParameters.put("role", us.role.equals(ROLE_MODERATOR) ? ROLE_MODERATOR : ROLE_ATTENDEE);
-        queryParameters.put("redirect", "true");
-        queryParameters.put("existingUserID", us.getInternalUserId());
+      log.info(" --analytics-- data=" + logStr);
 
-        // replaceSession: If this link is intended to replace the previous session of the user
-        if (!StringUtils.isEmpty(params.replaceSession) && Boolean.parseBoolean(params.replaceSession)) {
-          queryParameters.put("replaceSessionToken", sessionToken);
-        }
+      String method = 'join'
+      String externalMeetingId = meeting.getExternalId()
+      String fullName = us.fullname
+      LinkedHashMap<String, String> queryParameters = new LinkedHashMap<>();
+      queryParameters.put("fullName", fullName);
+      queryParameters.put("meetingID", externalMeetingId);
+      queryParameters.put("role", us.role.equals(ROLE_MODERATOR) ? ROLE_MODERATOR : ROLE_ATTENDEE);
+      queryParameters.put("redirect", "true");
+      queryParameters.put("existingUserID", us.getInternalUserId());
 
-        if (!StringUtils.isEmpty(params.sessionName)) {
-          queryParameters.put("sessionName", params.sessionName);
-        }
+      // replaceSession: If this link is intended to replace the previous session of the user
+      if (!StringUtils.isEmpty(params.replaceSession) && Boolean.parseBoolean(params.replaceSession)) {
+        queryParameters.put("replaceSessionToken", sessionToken);
+      }
 
-        List<String> userdataBlocklistForViewers=Arrays.asList(paramsProcessorUtil.getGetJoinUrlUserdataBlocklist().split(","));
+      if (!StringUtils.isEmpty(params.sessionName)) {
+        queryParameters.put("sessionName", params.sessionName);
+      }
 
-        boolean isModerator = us.role?.equals(ROLE_MODERATOR);
-        boolean blockAllUserdataForViewers = userdataBlocklistForViewers.any { it.equalsIgnoreCase("all") };
+      List<String> userdataBlocklistForViewers=Arrays.asList(paramsProcessorUtil.getGetJoinUrlUserdataBlocklist().split(",")).collect { it.trim() };
 
-        request.getParameterMap()
-                .findAll { key, value ->
-                  // always allow `enforceLayout`
-                  if (key == "enforceLayout") return true
+      boolean isModerator = us.role?.equals(ROLE_MODERATOR);
+      boolean blockAllUserdataForViewers = userdataBlocklistForViewers.any { it.equalsIgnoreCase("all") };
 
-                  // For prefix userdata-
-                  if (key.startsWith("userdata-")) {
-                    if (isModerator && !meeting.isBreakout()) return true
-                    if (blockAllUserdataForViewers) return false
-                    return !userdataBlocklistForViewers.contains(key - "userdata-")
+      request.getParameterMap()
+              .findAll { key, value ->
+                // always allow `enforceLayout`
+                if (key == "enforceLayout") return true
+
+                // For prefix userdata-
+                if (key.startsWith("userdata-")) {
+                  String userdataName = key - "userdata-"
+                  if (!userdataName.matches(/[A-Za-z0-9_.]+/)) {
+                    log.warn("Ignoring malformed userdata parameter in getJoinUrl request: [{}]", ParamsUtil.sanitizeString(key))
+                    return false
                   }
 
-                  return false
+                  if (isModerator && !meeting.isBreakout()) return true
+                  if (blockAllUserdataForViewers) return false
+                  return !userdataBlocklistForViewers.any { it.equalsIgnoreCase(userdataName) }
                 }
-                .findAll { key, value -> !StringUtils.isEmpty(value[-1]) }
-                .each { key, value -> queryParameters.put(key, value[-1]) }
 
-        String httpQueryString = "";
-        for(String parameterName : queryParameters.keySet()) {
-          httpQueryString += ( queryParameters.isEmpty() ? "?" : "&" ) + parameterName + "=" + validationService.encodeString(queryParameters.get(parameterName));
-        }
+                return false
+              }
+              .findAll { key, value -> !StringUtils.isEmpty(value[-1]) }
+              .each { key, value -> queryParameters.put(key, value[-1]) }
 
-        String checksum = DigestUtils.sha1Hex(method + httpQueryString + validationService.getSecuritySalt())
-        String defaultServerUrl = paramsProcessorUtil.defaultServerUrl
-        response.addHeader("Cache-Control", "no-cache")
-        withFormat {
-          json {
-            def builder = new JsonBuilder()
-            builder.response {
-              returncode RESP_CODE_SUCCESS
-              message "Join URL provided successfully."
-              url "${defaultServerUrl}/bigbluebutton/api/${method}?${httpQueryString}&checksum=${checksum}"
-            }
-            render(contentType: "application/json", text: builder.toPrettyString())
-          }
-        }
+      String httpQueryString = "";
+      for(String parameterName : queryParameters.keySet()) {
+        httpQueryString += ( queryParameters.isEmpty() ? "?" : "&" ) + validationService.encodeString(parameterName) + "=" + validationService.encodeString(queryParameters.get(parameterName));
+      }
+
+      String checksum = validationService.calculateChecksum(method + httpQueryString + validationService.getSecuritySalt())
+      String defaultServerUrl = paramsProcessorUtil.defaultServerUrl
+
+      def builder = new JsonBuilder()
+      builder.response {
+        returncode RESP_CODE_SUCCESS
+        message "Join URL provided successfully."
+        url "${defaultServerUrl}/bigbluebutton/api/${method}?${httpQueryString}&checksum=${checksum}"
+      }
+      String responseText = builder.toPrettyString()
+
+      response.addHeader("Cache-Control", "no-cache")
+      withFormat {
+        json { render(contentType: "application/json", text: responseText) }
+        '*' { render(contentType: "application/json", text: responseText) }
       }
     }
   }
@@ -1390,12 +1562,21 @@ class ApiController {
     }
   }
 
-  def uploadDocuments(xmlModules, conf, isFromInsertAPI) {
-    if (conf.getDisabledFeatures().contains("presentation")) {
+  // The original-file download setting also governs a download requested by a
+  // document in create/insertDocument.
+  private static boolean documentDownloadable(Meeting conf, boolean requested) {
+    return requested && !conf.getDisabledFeatures().contains("downloadPresentationOriginalFile")
+  }
+
+  // Validates the request's documents on the request thread, while failures are still tied to
+  // the request. Returns [status, tasks, requested, dropped]: running tasks submits the accepted
+  // documents for download and processing, which the caller does only once it accepts the request.
+  private Map prepareDocuments(xmlModules, conf, isFromInsertAPI) {
+    if (conf.getDisabledFeatures().contains(MODULE_PRESENTATION)) {
       log.warn("Presentation feature is disabled.")
-      return false
+      return [status: DOCUMENTS_DISABLED, tasks: [], requested: 0, dropped: 0]
     }
-    log.debug("ApiController#uploadDocuments(${conf.getInternalId()})");
+    log.debug("ApiController#prepareDocuments(${conf.getInternalId()})");
 
     //sanitizeInput
     params.each {
@@ -1404,7 +1585,7 @@ class ApiController {
 
     Boolean preUploadedPresentationOverrideDefault = true
     if (!isFromInsertAPI) {
-      String[] po = request.getParameterMap().get("preUploadedPresentationOverrideDefault")
+      String[] po = request.getParameterMap().get(PARAM_PRE_UPLOADED_PRESENTATION_OVERRIDE_DEFAULT)
       if (po == null) preUploadedPresentationOverrideDefault = presentationService.preUploadedPresentationOverrideDefault.toBoolean()
       else preUploadedPresentationOverrideDefault = po[0].toBoolean()
     }
@@ -1417,8 +1598,8 @@ class ApiController {
     Boolean hasPresentationUrlInParameter = false
 
 
-    String[] pu = request.getParameterMap().get("preUploadedPresentation")
-    String[] puName = request.getParameterMap().get("preUploadedPresentationName")
+    String[] pu = request.getParameterMap().get(PARAM_PRE_UPLOADED_PRESENTATION)
+    String[] puName = request.getParameterMap().get(PARAM_PRE_UPLOADED_PRESENTATION_NAME)
     if (pu != null) {
       String preUploadedPresentation = pu[0]
       hasPresentationUrlInParameter = true
@@ -1449,10 +1630,10 @@ class ApiController {
     // This part of the code is responsible for organize the presentations in a certain order
     // It selects the one that has the current=true, and put it in the 0th place.
     // Afterwards, the 0th presentation is going to be uploaded first, which spares processing time
-    if (!xmlModules.containsKey("presentation")) {
+    if (!xmlModules.containsKey(MODULE_PRESENTATION)) {
       if (isFromInsertAPI) {
         log.warn("Insert Document API called without a payload - ignoring")
-        return;
+        return [status: DOCUMENTS_READY, tasks: [], requested: 0, dropped: 0]
       }
 
      if (hasPresentationUrlInParameter) {
@@ -1465,8 +1646,8 @@ class ApiController {
     } else {
       Boolean hasCurrent = hasPresentationUrlInParameter;
       Boolean hasPresentationModule = false;
-      if (xmlModules.containsKey("presentation")) {
-        def modulePresentation = xmlModules.get("presentation")
+      if (xmlModules.containsKey(MODULE_PRESENTATION)) {
+        def modulePresentation = xmlModules.get(MODULE_PRESENTATION)
         hasPresentationModule = true
         for (document in modulePresentation.children()) {
           if (!StringUtils.isEmpty(document.@current.toString()) && java.lang.Boolean.parseBoolean(
@@ -1497,6 +1678,30 @@ class ApiController {
       presentationListHasCurrent = hasCurrent;
     }
 
+    // The default presentation is added by the server, not by the request, so it is neither
+    // counted against maxPresentationsPerRequest nor dropped.
+    def isRequestedDocument = { !(it instanceof Map && it.name == "default") }
+    int requested = listOfPresentation.count(isRequestedDocument)
+    int dropped = 0
+    int maxPresentations = paramsProcessorUtil.getMaxPresentationsPerRequest()
+    if (maxPresentations > 0 && requested > maxPresentations) {
+      dropped = requested - maxPresentations
+      log.warn("Presentation count {} exceeds maxPresentationsPerRequest {} for meeting {} " +
+               "(isFromInsertAPI={}); processing first {} and dropping {}.",
+               requested, maxPresentations, conf.getInternalId(),
+               isFromInsertAPI, maxPresentations, dropped)
+      int kept = 0
+      listOfPresentation = listOfPresentation.findAll { !isRequestedDocument(it) || kept++ < maxPresentations }
+    }
+
+    // Filenames are validated synchronously (on the request thread) while the
+    // request is still in scope; the slow download/processing is only submitted
+    // afterwards, by the caller. Collect the submissions so that, for
+    // insertDocument, an invalid filename can be reported as a failed response
+    // instead of being silently skipped.
+    def pendingPresentationTasks = []
+    boolean invalidFilenameFound = false
+
     listOfPresentation.eachWithIndex { document, index ->
       def Boolean isCurrent = false;
       def Boolean isRemovable = true;
@@ -1509,9 +1714,23 @@ class ApiController {
           if (document.current) {
             isDefaultPresentation = true
           }
-          downloadAndProcessDocument(presentationService.defaultUploadedPresentation, conf.getInternalId(),
-                  document.current /* default presentation */, '', false,
-                  true, isDefaultPresentation, isPreUploadedPresentationFromParameter);
+
+          // Validate the filename on the request thread; only then run the slow
+          // download and processing async for fast API responses
+          def defaultPresentationUrl = presentationService.defaultUploadedPresentation
+          def defaultPresFilename = resolvePresentationFilename(defaultPresentationUrl, '', false)
+          if (defaultPresFilename == null) {
+            log.error("Skipping default presentation: could not derive a valid filename from [${defaultPresentationUrl}]")
+            invalidFilenameFound = true
+          } else {
+            pendingPresentationTasks << {
+              presentationService.submitPresentationTask(conf.getInternalId(), "default presentation") {
+                downloadAndProcessDocument(defaultPresentationUrl, conf.getInternalId(),
+                        document.current /* default presentation */, defaultPresFilename, false,
+                        true, isDefaultPresentation, isPreUploadedPresentationFromParameter);
+              }
+            }
+          }
         } else {
           log.error "Default presentation could not be read, it is (" + presentationService.defaultUploadedPresentation + ")", "error"
         }
@@ -1525,7 +1744,11 @@ class ApiController {
           isRemovable = java.lang.Boolean.parseBoolean(document.@removable.toString());
         }
         if (!StringUtils.isEmpty(document.@downloadable.toString())) {
-          isDownloadable = java.lang.Boolean.parseBoolean(document.@downloadable.toString());
+          boolean downloadRequested = java.lang.Boolean.parseBoolean(document.@downloadable.toString())
+          isDownloadable = documentDownloadable(conf, downloadRequested)
+          if (downloadRequested && !isDownloadable) {
+            log.warn "Ignoring downloadable=true: downloadPresentationOriginalFile is disabled for meeting ${conf.getInternalId()}"
+          }
         }
         // The array has already been processed to let the first be the current. (This way it is
         // ensured that only one document is current)
@@ -1545,22 +1768,59 @@ class ApiController {
             log.debug("user provided filename: [${document.@filename}]");
             fileName = document.@filename.toString();
           }
-          downloadAndProcessDocument(document.@url.toString(), conf.getInternalId(), isCurrent /* default presentation */,
-                  fileName, isDownloadable, isRemovable, isDefaultPresentation, isPreUploadedPresentationFromParameter);
+
+          // Validate the filename on the request thread, where failures are still
+          // tied to the request; only then run the slow download and processing async
+          def documentUrl = document.@url.toString()
+          def presOrigFilename = resolvePresentationFilename(documentUrl, fileName, isPreUploadedPresentationFromParameter)
+          if (presOrigFilename == null) {
+            log.error("Skipping presentation [${documentUrl}]: could not derive a valid filename")
+            invalidFilenameFound = true
+          } else {
+            pendingPresentationTasks << {
+              presentationService.submitPresentationTask(conf.getInternalId(), documentUrl) {
+                downloadAndProcessDocument(documentUrl, conf.getInternalId(), isCurrent /* default presentation */,
+                        presOrigFilename, isDownloadable, isRemovable, isDefaultPresentation, isPreUploadedPresentationFromParameter);
+              }
+            }
+          }
         } else if (!StringUtils.isEmpty(document.@name.toString())) {
-          def b64 = new Base64()
-          def decodedBytes = b64.decode(document.text().getBytes())
-          processDocumentFromRawBytes(decodedBytes, document.@name.toString(),
-                  conf.getInternalId(), isCurrent, isDownloadable, isRemovable/* default presentation */, isDefaultPresentation);
+          // Validate the document name on the request thread; only then run the
+          // slow processing async
+          def documentName = resolvePresentationFilename(null, document.@name.toString(), false)
+          if (documentName == null) {
+            log.error("Skipping raw-bytes presentation: invalid document name [${document.@name}]")
+            invalidFilenameFound = true
+          } else {
+            pendingPresentationTasks << {
+              // Decoded only once the request is accepted.
+              def b64 = new Base64()
+              def decodedBytes = b64.decode(document.text().getBytes())
+              presentationService.submitPresentationTask(conf.getInternalId(), documentName) {
+                processDocumentFromRawBytes(decodedBytes, documentName,
+                        conf.getInternalId(), isCurrent, isDownloadable, isRemovable/* default presentation */, isDefaultPresentation);
+              }
+            }
+          }
         } else {
           log.debug("presentation module config found, but it did not contain url or name attributes");
         }
       }
     }
-    return true
+
+    // For insertDocument, reject the whole request if any document had an invalid
+    // filename so the caller reports a failure rather than a misleading SUCCESS.
+    // For create, invalid documents are just skipped (logged above) and meeting
+    // creation still proceeds with the valid ones.
+    if (isFromInsertAPI && invalidFilenameFound) {
+      log.warn("insertDocument rejected for meeting [${conf.getInternalId()}]: one or more documents had an invalid filename")
+      return [status: DOCUMENTS_INVALID_FILENAME, tasks: [], requested: requested, dropped: dropped]
+    }
+
+    return [status: DOCUMENTS_READY, tasks: pendingPresentationTasks, requested: requested, dropped: dropped]
   }
 
-  def processRequestXmlModules(String requestBody) {
+  private Map processRequestXmlModules(String requestBody) {
     def xmlModules = [:]
 
     if (requestBody != null && requestBody != "") {
@@ -1574,10 +1834,83 @@ class ApiController {
     return xmlModules
   }
 
-  def processDocumentFromRawBytes(bytes, presOrigFilename, meetingId, current, isDownloadable, isRemovable,
+  private Map processValidatedRequestXmlModules(String requestBody) {
+    Map xmlModules = processRequestXmlModulesSafely(requestBody)
+    if (xmlModules == null) return null
+
+    return validatePresentationUploadUrls(xmlModules) ? xmlModules : null
+  }
+
+  private Map processRequestXmlModulesSafely(String requestBody) {
+    try {
+      return processRequestXmlModules(requestBody)
+    } catch (org.xml.sax.SAXException e) {
+      log.warn("Malformed XML request body: {}", e.getMessage())
+      invalid(ERROR_MALFORMED_XML, ERROR_MALFORMED_XML_MESSAGE)
+      return null
+    }
+  }
+
+  private Boolean validatePresentationUploadUrls(Map xmlModules) {
+    if (!validatePresentationUploadUrl(getFirstRequestParameter(PARAM_PRE_UPLOADED_PRESENTATION))) return false
+
+    if (xmlModules.containsKey(MODULE_PRESENTATION)) {
+      def modulePresentation = xmlModules.get(MODULE_PRESENTATION)
+      for (document in modulePresentation.children()) {
+        if (!validatePresentationUploadUrl(document.@url.toString())) return false
+      }
+    }
+
+    return true
+  }
+
+  private Boolean validatePresentationUploadUrl(String url) {
+    if (StringUtils.isEmpty(url) || isPresentationUrlSyntaxValid(url)) return true
+
+    invalid(ERROR_INVALID_PRESENTATION_URL, ERROR_INVALID_PRESENTATION_URL_MESSAGE)
+    return false
+  }
+
+  private String getFirstRequestParameter(String name) {
+    String[] values = request.getParameterMap().get(name)
+    return values == null || values.length == 0 ? null : values[0]
+  }
+
+  private Boolean isPresentationUrlSyntaxValid(String url) {
+    try {
+      new URI(url)
+      URLDecoder.decode(url, URL_ENCODING)
+      return true
+    } catch (URISyntaxException e) {
+      log.warn("Malformed presentation URL [{}]: {}", url, e.getMessage())
+    } catch (IllegalArgumentException e) {
+      log.warn("Malformed presentation URL [{}]: {}", url, e.getMessage())
+    } catch (UnsupportedEncodingException e) {
+      log.error("Could not validate presentation URL because UTF-8 is not supported", e)
+    }
+
+    return false
+  }
+
+  private String decodePresentationUrlFilename(String address) {
+    try {
+      def urlParts = address.tokenize("/")
+      if (urlParts.isEmpty()) return ""
+      return URLDecoder.decode(urlParts[-1], URL_ENCODING)
+    } catch (IllegalArgumentException e) {
+      log.warn("Could not decode presentation file name from URL [{}]: {}", address, e.getMessage())
+    } catch (UnsupportedEncodingException e) {
+      log.error("Couldn't decode the uploaded file name.", e)
+    }
+
+    return null
+  }
+
+  private processDocumentFromRawBytes(bytes, presOrigFilename, meetingId, current, isDownloadable, isRemovable,
                                   isDefaultPresentation) {
     def uploadFailed = false
     def uploadFailReasons = new ArrayList<String>()
+    long maxFileSize = paramsProcessorUtil.getMaxPresentationFileUpload()
 
     // Gets the name minus the path from a full fileName.
     // a/b/c.txt --> c.txt
@@ -1590,6 +1923,20 @@ class ApiController {
         log.debug("Upload failed. Invalid filename " + presOrigFilename)
       uploadFailReasons.add("invalid_filename")
       uploadFailed = true
+    } else if (bytes != null && bytes.length > maxFileSize) {
+      log.warn("Upload failed. File too large: ${bytes.length} bytes exceeds max ${maxFileSize} bytes for meeting=[${meetingId}], filename=[${presOrigFilename}]")
+      presId = Util.generatePresentationId(presFilename)
+      uploadFailReasons.add("file_too_large")
+      uploadFailed = true
+      // Reported for create's documents as for insertDocument's: either way the caller already got
+      // SUCCESS, and only this tells the presenter why the document is missing. Once the meeting has
+      // started, as a conversion is: akka-apps drops it for a meeting it hasn't made yet.
+      def refusedId = presId, refusedName = presFilename, refusedSize = bytes.length
+      presentationService.whenMeetingStarted(meetingId) {
+        meetingService.sendPresentationUploadMaxFilesizeMessage(
+                refusedId, "DEFAULT_PRESENTATION_POD", meetingId, refusedName,
+                "preupload-raw-authz-token", refusedSize, (int) Math.min(maxFileSize, Integer.MAX_VALUE))
+      }
     } else {
       String presentationDir = presentationService.getPresentationDir()
       presId = Util.generatePresentationId(presFilename)
@@ -1626,28 +1973,54 @@ class ApiController {
               isDefaultPresentation,
       )
     } else {
+      if (pres != null) {
+        sendInvalidMimeType(meetingId, presId, presFilename, pres, filenameExt, current,
+                "preupload-raw-authz-token", isDefaultPresentation)
+      }
       org.bigbluebutton.presentation.Util.deleteDirectoryFromFileHandlingErrors(pres)
     }
   }
 
-  def downloadAndProcessDocument(address, meetingId, current, fileName, isDownloadable, isRemovable,
-                                 isDefaultPresentation, isPreUploadedPresentationFromParameter) {
-    log.debug("ApiController#downloadAndProcessDocument(${address}, ${meetingId}, ${fileName})");
-    String presOrigFilename;
-    if (StringUtils.isEmpty(fileName)) {
+  /**
+   * Derives and validates a presentation's original filename, either from the
+   * caller-provided name or from the last segment of the download address.
+   * Runs on the request thread, before the async download/processing task is
+   * submitted, so invalid filenames are detected while the request is still
+   * being handled. Returns null when no valid filename can be derived.
+   */
+  private String resolvePresentationFilename(address, String providedFilename, Boolean allowMissingExtension) {
+    String presOrigFilename
+    if (StringUtils.isEmpty(providedFilename)) {
       try {
-        presOrigFilename = URLDecoder.decode(address.tokenize("/")[-1], "UTF-8");
-      } catch (UnsupportedEncodingException e) {
-        log.error "Couldn't decode the uploaded file name.", e
-        invalid("fileNameError", "Cannot decode the uploaded file name")
-        return;
+        // Derive the name from the URL path only, dropping any query string or
+        // fragment (e.g. presigned S3 links carry ?X-Amz-... parameters that are
+        // not part of the filename), then percent-decode it.
+        String urlPath = new URL(address.toString()).getPath()
+        presOrigFilename = URLDecoder.decode(FilenameUtils.getName(urlPath), "UTF-8")
+      } catch (MalformedURLException | UnsupportedEncodingException | IllegalArgumentException e) {
+        log.error "Couldn't decode the uploaded file name from [${address}].", e
+        return null
       }
     } else {
-      presOrigFilename = fileName;
+      presOrigFilename = providedFilename
     }
+
+    String presFilename = FilenameUtils.getName(presOrigFilename)
+    String filenameExt = FilenameUtils.getExtension(presOrigFilename)
+    if (StringUtils.isEmpty(presFilename) || (StringUtils.isEmpty(filenameExt) && !allowMissingExtension)) {
+      log.error("Invalid presentation filename [${presOrigFilename}]")
+      return null
+    }
+    return presOrigFilename
+  }
+
+  private downloadAndProcessDocument(address, meetingId, current, presOrigFilename, isDownloadable, isRemovable,
+                                 isDefaultPresentation, isPreUploadedPresentationFromParameter) {
+    log.debug("ApiController#downloadAndProcessDocument(${address}, ${meetingId}, ${presOrigFilename})");
 
     def uploadFailed = false
     def uploadFailReasons = new ArrayList<String>()
+    long maxFileSize = paramsProcessorUtil.getMaxPresentationFileUpload()
 
     // Gets the name minus the path from a full fileName.
     // a/b/c.txt --> c.txt
@@ -1667,14 +2040,32 @@ class ApiController {
         def newFilename = Util.createNewFilename(presId, filenameExt)
         def newFilePath = uploadDir.absolutePath + File.separatorChar + newFilename
 
-        if(presDownloadService.savePresentation(meetingId, newFilePath, address)) pres = new File(newFilePath)
-        else {
-          log.error("Failed to download presentation=[${address}], meeting=[${meetingId}], fileName=[${fileName}]")
-          uploadFailReasons.add("failed_to_download_file")
-          uploadFailed = true
+        def downloadResult = presDownloadService.savePresentation(meetingId, newFilePath, address, maxFileSize)
+        switch (downloadResult) {
+          case DownloadResult.SUCCESS:
+            pres = new File(newFilePath)
+            break
+          case DownloadResult.TOO_LARGE:
+            log.warn("Upload failed. Downloaded file exceeded max ${maxFileSize} bytes for meeting=[${meetingId}], url=[${address}]")
+            uploadFailReasons.add("file_too_large")
+            uploadFailed = true
+            // Reported for create's documents as for insertDocument's: either way the caller already
+            // got SUCCESS, and only this tells the presenter why the document is missing. Once the
+            // meeting has started, as a conversion is: akka-apps drops it for a meeting it hasn't made yet.
+            def refusedId = presId, refusedName = presFilename
+            presentationService.whenMeetingStarted(meetingId) {
+              meetingService.sendPresentationUploadMaxFilesizeMessage(
+                      refusedId, "DEFAULT_PRESENTATION_POD", meetingId, refusedName,
+                      "preupload-download-authz-token", (int) Math.min(maxFileSize, Integer.MAX_VALUE), (int) Math.min(maxFileSize, Integer.MAX_VALUE))
+            }
+            break
+          default:
+            log.error("Failed to download presentation=[${address}], meeting=[${meetingId}], fileName=[${presOrigFilename}]")
+            uploadFailReasons.add("failed_to_download_file")
+            uploadFailed = true
         }
 
-        if (isPreUploadedPresentationFromParameter && filenameExt.isEmpty()) {
+        if (pres != null && isPreUploadedPresentationFromParameter && filenameExt.isEmpty()) {
           String fileExtension = SupportedFileTypes.detectFileExtensionBasedOnMimeType(pres)
           newFilename = Util.createNewFilename(presId, fileExtension)
           newFilePath = uploadDir.absolutePath + File.separatorChar + newFilename
@@ -1713,13 +2104,39 @@ class ApiController {
               isDefaultPresentation,
       )
     } else {
+      if (pres != null) {
+        sendInvalidMimeType(meetingId, presId, presFilename, pres, filenameExt, current,
+                "preupload-download-authz-token", isDefaultPresentation)
+      }
       org.bigbluebutton.presentation.Util.deleteDirectoryFromFileHandlingErrors(pres)
       log.error("Document [${address}] sent is not supported as a presentation")
     }
   }
 
+  // A document bbb-web has (pres is null when it couldn't be fetched or written, and that is
+  // reported, or not, where it failed) but won't convert, because of its type or a type that doesn't
+  // match its extension, is reported as INVALID_MIME_TYPE, as an upload of it is. Otherwise the caller
+  // got SUCCESS and the presenter is never told why the document is missing. Call it before the file
+  // is deleted: the message carries the type found in it.
+  private sendInvalidMimeType(meetingId, presId, filename, File presFile, filenameExt, current, authzToken,
+                              isDefaultPresentation) {
+    UploadedPresentation uploadedPres = new UploadedPresentation("DEFAULT_PRESENTATION_POD",
+            meetingId,
+            presId,
+            filename,
+            presentationService.presentationBaseUrl,
+            current,
+            authzToken,
+            false,
+            new ArrayList<String>(),
+            isDefaultPresentation
+    )
+    presentationService.sendDocConversionFailedOnMimeType(uploadedPres,
+            SupportedFileTypes.detectMimeType(presFile), filenameExt)
+  }
 
-  def processUploadedFile(podId, meetingId, presId, filename, presFile, current,
+
+  private processUploadedFile(podId, meetingId, presId, filename, presFile, current,
                           authzToken, uploadFailed, uploadFailReasons, isDownloadable, isRemovable, isDefaultPresentation ) {
     def presentationBaseUrl = presentationService.presentationBaseUrl
     // TODO add podId
@@ -1744,26 +2161,44 @@ class ApiController {
     presentationService.processUploadedPresentation(uploadedPres);
   }
 
-  def beforeInterceptor = {
-    if (paramsProcessorUtil.isServiceEnabled() == false) {
-      log.info("apiNotEnabled: The API service and/or controller is not enabled on this server.  To use it, you must first enable it.")
-      // TODO: this doesn't stop the request - so it generates invalid XML
-      //      since the request continues and renders a second response
-      invalid("apiNotEnabled", "The API service and/or controller is not enabled on this server.  To use it, you must first enable it.")
+  private respondWithInsertDocument(String returnCode, String msgKey, String msg) {
+    withFormat {
+      xml {
+        render(text: responseBuilder.buildInsertDocumentResponse(msgKey, msg, returnCode), contentType: "text/xml")
+      }
+      '*' {
+        render(text: responseBuilder.buildInsertDocumentResponse(msgKey, msg, returnCode), contentType: "text/xml")
+      }
     }
   }
 
-  def respondWithConference(meeting, msgKey, msg) {
+  private respondWithInsertDocumentRateLimited(String externalMeetingId, String internalMeetingId) {
+    log.warn("Rejecting insertDocument: rate limit exceeded. meetingID={} internalMeetingID={}",
+            externalMeetingId, internalMeetingId)
+    respondWithInsertDocument(RESP_CODE_FAILED, "rateLimitExceeded",
+            "Too many presentation upload requests, please try again later.")
+  }
+
+  private static String droppedDocumentsMessage(Map documents) {
+    int accepted = documents.requested - documents.dropped
+    return "Only the first ${accepted} of ${documents.requested} presentations are being uploaded; " +
+            "at most ${accepted} are accepted per request."
+  }
+
+  private respondWithConference(meeting, msgKey, msg) {
     response.addHeader("Cache-Control", "no-cache")
     withFormat {
       xml {
         log.debug "Rendering as xml"
         render(text: responseBuilder.buildMeeting(meeting, msgKey, msg, RESP_CODE_SUCCESS), contentType: "text/xml")
       }
+      '*' {
+          render(text: responseBuilder.buildMeeting(meeting, msgKey, msg, RESP_CODE_SUCCESS), contentType: 'text/xml')
+      }
     }
   }
 
-  def getUserSession(token) {
+  private getUserSession(token) {
     if (token == null) {
       return null
     }
@@ -1787,7 +2222,7 @@ class ApiController {
     StringUtils.strip(input.replaceAll("\\p{Cntrl}", ""));
   }
 
-  def sanitizeSessionToken(param) {
+  private sanitizeSessionToken(param) {
     if (param == null) {
       log.info("sanitizeSessionToken: token is null")
       return null
@@ -1848,8 +2283,6 @@ class ApiController {
     Boolean enabled = maxParticipants > 0;
     // Users refreshing page or reconnecting must be identified
     Boolean rejoin = meeting.getUserById(us.internalUserId) != null;
-    // Users that passed enter once, still not joined but somehow re-entered
-    Boolean reenter = meeting.getEnteredUserById(us.internalUserId) != null;
     // User are able to rejoin if he already joined previously with the same extId
     Boolean userExtIdAlreadyJoined = meeting.getUsersWithExtId(us.externUserID).size() > 0
     // Bot users should not be affected by max partiicpants limitation
@@ -1857,13 +2290,11 @@ class ApiController {
     // Users that already joined the meeting
     // It will count only unique users in order to avoid the same user from filling all slots
     int joinedUniqueUsers = meeting.countUniqueExtIds()
-    // Users that are entering the meeting
-    int enteredUsers = meeting.getEnteredUsers().size()
 
-    log.info("Entered users - ${enteredUsers}. Joined users - ${joinedUniqueUsers}")
+    log.info("Joined users - ${joinedUniqueUsers}")
 
     Boolean reachedMax = joinedUniqueUsers >= maxParticipants;
-    if (enabled && !rejoin && !reenter && !userExtIdAlreadyJoined && reachedMax && !isBot) {
+    if (enabled && !rejoin && !userExtIdAlreadyJoined && reachedMax && !isBot) {
       return true;
     }
 
@@ -1917,12 +2348,15 @@ class ApiController {
           }
           render(contentType: "application/json", text: builder.toPrettyString())
         }
+        '*' {
+            render(text: responseBuilder.buildErrors(errorList.getErrors(), RESP_CODE_FAILED), contentType: "text/xml")
+        }
       }
     }
   }
 
   //TODO: method added for backward compatibility, it will be removed in next versions after 0.8
-  private void invalid(key, msg, redirectResponse = false, errorRedirectUrl = "") {
+  private void invalid(key, msg, redirectResponse = false, errorRedirectUrl = "", useLogoutUrl = true) {
     // Note: This xml scheme will be DEPRECATED.
     log.debug CONTROLLER_NAME + "#invalid " + msg
     if (redirectResponse) {
@@ -1935,7 +2369,7 @@ class ApiController {
       JSONArray errorsJSONArray = new JSONArray(errors)
       log.debug "JSON Errors {}", errorsJSONArray.toString()
 
-      respondWithRedirect(errorsJSONArray, errorRedirectUrl)
+      respondWithRedirect(errorsJSONArray, errorRedirectUrl, useLogoutUrl)
     } else {
       response.addHeader("Cache-Control", "no-cache")
       withFormat {
@@ -1952,6 +2386,9 @@ class ApiController {
           }
           render(contentType: "application/json", text: builder.toPrettyString())
         }
+        '*' {
+          render(text: responseBuilder.buildError(key, msg, RESP_CODE_FAILED), contentType: "text/xml")
+        }
       }
     }
   }
@@ -1967,10 +2404,10 @@ class ApiController {
     return newURL;
   }
 
-  private void respondWithRedirect(errorsJSONArray, redirectUrl = "") {
+  private void respondWithRedirect(errorsJSONArray, redirectUrl = "", useLogoutUrl = true) {
     String uriString = paramsProcessorUtil.getDefaultLogoutUrl();
 
-    if (!StringUtils.isEmpty(params.logoutURL)) {
+    if (useLogoutUrl && !StringUtils.isEmpty(params.logoutURL)) {
       try {
         uriString = params.logoutURL;
       } catch (Exception e) {
@@ -2011,6 +2448,10 @@ class ApiController {
     if(!violations.isEmpty()) {
       for (Map.Entry<String, String> violation: violations.entrySet()) {
         log.error violation.getValue()
+      }
+
+      if (violations.containsKey("checksumError")) {
+        response = new AbstractMap.SimpleEntry<String, String>("checksumError", violations.get("checksumError"))
       }
 
       if(response == null) {

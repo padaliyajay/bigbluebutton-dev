@@ -1,9 +1,8 @@
-import { getSettingsSingletonInstance } from '/imports/ui/services/settings';
 import Auth from '/imports/ui/services/auth';
 import { notify } from '/imports/ui/services/notification';
 import deviceInfo from '/imports/utils/deviceInfo';
 import browserInfo from '/imports/utils/browserInfo';
-import getFromUserSettings from '/imports/ui/services/users-settings';
+import getFromUserSettings, { getRestrictiveBooleanFromUserSettings, getTextFromUserSettings } from '/imports/ui/services/users-settings';
 import VideoPreviewService from '/imports/ui/components/video-preview/service';
 import Storage from '/imports/ui/services/storage/session';
 import { getStorageSingletonInstance } from '/imports/ui/services/storage';
@@ -21,9 +20,11 @@ import type { Stream, StreamItem, VideoItem } from './types';
 import { VIDEO_TYPES } from './enums';
 import BBBVideoStream from '/imports/ui/services/webrtc-base/bbb-video-stream';
 import {
-  getLKStats,
+  liveKitRoomRegistry,
   lkToggleMuteCameras,
 } from '/imports/ui/services/livekit';
+import { getLiveKitStats } from '/imports/ui/services/livekit/stats';
+import { Track } from 'livekit-client';
 
 const TOKEN = '_';
 
@@ -145,8 +146,8 @@ class VideoService {
   }
 
   static isPaginationEnabled() {
-    const Settings = getSettingsSingletonInstance();
-    return Settings.application.paginationEnabled;
+    const { paginationEnabled } = getVideoState();
+    return paginationEnabled;
   }
 
   static setCurrentVideoPageIndex(newVideoPageIndex: number) {
@@ -189,10 +190,6 @@ class VideoService {
     VideoService.setCurrentVideoPageIndex(previousPage);
   }
 
-  static isGridEnabled() {
-    return Session.getItem('isGridEnabled');
-  }
-
   stopConnectingStream() {
     this.deviceId = null;
     setConnectingStream(null);
@@ -225,7 +222,7 @@ class VideoService {
 
   getRecord() {
     if (this.record === null) {
-      this.record = getFromUserSettings('bbb_record_video', true);
+      this.record = getRestrictiveBooleanFromUserSettings('bbb_record_video', true);
     }
 
     return this.record;
@@ -263,7 +260,6 @@ class VideoService {
       || CAMERA_PROFILES[0];
     const deviceId = BBBStorage.getItem('WebcamDeviceId');
     if (deviceId) {
-      // @ts-expect-error -> Untyped object.
       cameraProfile.constraints = cameraProfile.constraints || {};
       // @ts-expect-error -> Untyped object.
       cameraProfile.constraints.deviceId = { exact: deviceId };
@@ -302,10 +298,9 @@ class VideoService {
   getUserParameterProfile() {
     const CAMERA_PROFILES = VideoService.getCameraProfiles();
     if (this.userParameterProfile === null) {
-      this.userParameterProfile = getFromUserSettings(
-        'bbb_preferred_camera_profile',
-        (CAMERA_PROFILES.find((i) => i.default) || {}).id || null,
-      );
+      this.userParameterProfile = getTextFromUserSettings('bbb_preferred_camera_profile')
+        ?? CAMERA_PROFILES.find((i) => i.default)?.id
+        ?? null;
     }
 
     return this.userParameterProfile;
@@ -432,7 +427,7 @@ class VideoService {
 
   static getStreamsToConnectAndDisconnect(allStreams: VideoItem[], connectedStreamIds: string[]) {
     const cameraIds = allStreams
-      .filter((s) => s?.type !== VIDEO_TYPES.GRID)
+      .filter((s) => s?.type !== VIDEO_TYPES.GRID && s?.type !== VIDEO_TYPES.AUDIO_ONLY)
       .map((s) => (s as StreamItem).stream);
     const streamsToConnect = cameraIds.filter((stream) => {
       return !connectedStreamIds.includes(stream);
@@ -513,31 +508,50 @@ class VideoService {
     this.activePeers = activePeers;
   }
 
-  async getStats() {
+  async getStats(additionalStatsTypes = []) {
     const stats: Record<string, unknown> = {};
+    const statsToFilter = [...FILTER_VIDEO_STATS, ...additionalStatsTypes];
 
     await Promise.all(
       Object.keys(this.activePeers).map(async (peerId) => {
-        const peerStats = await this.activePeers[peerId].getStats();
+        try {
+          const activePeer = this.activePeers[peerId];
 
-        const videoStats: Record<string, unknown> = {};
+          if (!activePeer || typeof activePeer?.getStats !== 'function') return;
 
-        peerStats.forEach((stat) => {
-          if (FILTER_VIDEO_STATS.includes(stat.type)) {
-            videoStats[stat.type] = stat;
-          }
-        });
-        stats[peerId] = videoStats;
+          const peerStats = await this.activePeers[peerId].getStats();
+          const videoStats: Record<string, unknown> = {};
+
+          peerStats.forEach((stat) => {
+            if (statsToFilter.includes(stat.type)) {
+              videoStats[stat.type] = stat;
+            }
+          });
+          stats[peerId] = videoStats;
+        } catch (error) {
+          logger.warn({
+            logCode: 'video_provider_getstats_error',
+            extraInfo: {
+              peerId,
+              errorName: (error as Error)?.name,
+              errorMessage: (error as Error)?.message,
+              errorStack: (error as Error)?.stack,
+            },
+          }, `Failed to get stats for peer ${peerId}: ${(error as Error)?.message}`);
+        }
       }),
     );
 
     try {
-      const lkStats = await getLKStats();
+      const lkStats = await getLiveKitStats({
+        room: liveKitRoomRegistry.getPrimary(),
+        kind: 'video',
+        source: Track.Source.Camera,
+      });
       lkStats.forEach((stat) => {
-        // @ts-expect-error -> Untyped object.
-        const { id, type: statType, kind } = stat;
+        const { id, type: statType, kind } = stat as { id: string; type: string; kind?: string };
 
-        if (FILTER_VIDEO_STATS.includes(statType) && (!kind || kind === 'video')) {
+        if (statsToFilter.includes(statType) && (!kind || kind === 'video')) {
           stats[id] = { [statType]: stat };
         }
       });
@@ -552,7 +566,7 @@ class VideoService {
       }, `Failed to get LiveKit video stats: ${(error as Error).message}`);
     }
 
-    return stats;
+    return Object.keys(stats).length === 0 ? null : stats;
   }
 
   static async startVirtualBackground(
@@ -597,6 +611,7 @@ export default {
   getStreamsToConnectAndDisconnect: VideoService.getStreamsToConnectAndDisconnect,
   getPreviousVideoPage: VideoService.getPreviousVideoPage,
   getNextVideoPage: VideoService.getNextVideoPage,
+  setVideoPage: VideoService.setCurrentVideoPageIndex,
   getCurrentVideoPageIndex: VideoService.getCurrentVideoPageIndex,
   isLocalStream: videoService.isLocalStream.bind(videoService),
   isPaginationEnabled: VideoService.isPaginationEnabled,
@@ -626,7 +641,7 @@ export default {
   getPrefix: videoService.getPrefix.bind(videoService),
   isPinEnabled: VideoService.isPinEnabled,
   updateActivePeers: (streams: StreamItem[]) => videoService.updateActivePeers(streams),
-  getStats: () => videoService.getStats(),
+  getStats: (additionalStatsTypes = []) => videoService.getStats(additionalStatsTypes),
   buildStreamName: (deviceId: string) => videoService.buildStreamName(deviceId),
   startVirtualBackground: VideoService.startVirtualBackground,
 };

@@ -1,13 +1,6 @@
 - name: allowed-queries
   definition:
     queries:
-      - name: clientSettings
-        query: |
-          query clientStartupSettings {
-            meeting_clientSettings {
-              clientSettingsJson
-            }
-          }
       - name: userMetadata
         query: |
           query getUserMetadata {
@@ -40,6 +33,7 @@
               customLogoUrl
               customDarkLogoUrl
               notifyRecordingIsOn
+              notifyRecordingAppend
               presentationUploadExternalDescription
               presentationUploadExternalUrl
               recordingPolicies {
@@ -52,13 +46,14 @@
                 allowModsToEjectCameras
                 allowModsToUnmuteUsers
                 authenticatedGuest
+                allowPromoteGuestToModerator
                 maxUserConcurrentAccesses
                 maxUsers
                 meetingLayout
                 moderatorsCanMuteAudio
                 moderatorsCanUnmuteAudio
+                requireUserConsentBeforeUnmuting
                 userCameraCap
-                webcamsOnlyForModerator
               }
               breakoutPolicies {
                 breakoutRooms
@@ -67,7 +62,7 @@
                 captureSlides
                 captureSlidesFilename
                 freeJoin
-                parentId
+                parentMeetingId
                 privateChatEnabled
                 record
                 sequence

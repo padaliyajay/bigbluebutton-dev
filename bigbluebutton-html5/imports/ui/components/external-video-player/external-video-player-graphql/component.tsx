@@ -37,15 +37,60 @@ import useTimeSync from '/imports/ui/core/local-states/useTimeSync';
 import ExternalVideoPlayerToolbar from './toolbar/component';
 import deviceInfo from '/imports/utils/deviceInfo';
 import { ACTIONS, PRESENTATION_AREA } from '../../layout/enums';
-import { EXTERNAL_VIDEO_UPDATE } from '../mutations';
+import { EXTERNAL_VIDEO_UPDATE, EXTERNAL_VIDEO_STOP } from '../mutations';
 import { calculateCurrentTime } from '/imports/ui/components/external-video-player/service';
 
 import PeerTube from '../custom-players/peertube';
 import { ArcPlayer } from '../custom-players/arc-player';
+import Panopto from '../custom-players/panopto';
 import getStorageSingletonInstance from '/imports/ui/services/storage';
 
 const AUTO_PLAY_BLOCK_DETECTION_TIMEOUT_SECONDS = 5;
 const TWITCH_VIDEO_SEEK_TIME_WINDOW = 1; // Twitch video seek time in seconds
+// react-player reports onProgress on this interval (its default; BBB does not override it).
+// It is passed to the player explicitly (progressInterval below) so a future prop change
+// cannot silently halve the detector's sensitivity.
+const PROGRESS_INTERVAL_SECONDS = 1;
+// Minimum divergence (seconds) between the expected playback position and the reported one
+// for a tick to be treated as a seek that react-player did not surface via onSeek (which is
+// every provider except FilePlayer, e.g. a YouTube scrub). A normal tick advances by about
+// playerPlaybackRate seconds, so a jump larger than a couple of intervals is a seek.
+// Sub-threshold scrubs (up to ~2s) are NOT broadcast, and nothing re-syncs the viewer
+// position periodically (viewers only re-seek when updatedAt changes), so a missed scrub
+// leaves viewers permanently offset by that amount and repeated small scrubs accumulate.
+// The threshold is a deliberate trade: tiny drags do not yank viewers, at the cost of a
+// standing offset that is only corrected by the next above-threshold seek.
+const SEEK_DETECTION_THRESHOLD_SECONDS = 2 * PROGRESS_INTERVAL_SECONDS;
+// After detecting a discontinuity, stash it and confirm on the next tick that the new
+// position is a sustained playback point before broadcasting. A single-tick glitch (a
+// YouTube ad boundary, where getCurrentTime returns the ad position near 0, or a buffering
+// hiccup) reports a transient position that self-corrects, so demanding two consistent ticks
+// filters it at the cost of ~1s of viewer-follow latency (viewers already lag by about that).
+// This path is the only seek propagation for every provider except FilePlayer, so the
+// insurance is worth it.
+const SEEK_CONFIRMATION_THRESHOLD_SECONDS = SEEK_DETECTION_THRESHOLD_SECONDS;
+// Minimum wall-clock gap between two broadcast seeks from the discontinuity detector. Cheap
+// insurance against a provider whose getCurrentTime oscillates and would otherwise fan out a
+// mutation (a DB write plus a recording event) to every participant every tick.
+const MIN_SEEK_BROADCAST_INTERVAL_SECONDS = 2;
+// When the browser blocks autoplay with sound, YouTube's embed does not surface the failure: it
+// mutes itself and plays anyway. That mute happens inside the iframe, so the `muted` prop here
+// stays false, and react-player only calls unmute() when that prop *changes* -- nothing ever
+// undoes it. A viewer joining a session that already has a video shared therefore gets a silent
+// video until they nudge the volume slider (changeVolume calls unMute) or remount the player with
+// the reload button. Chrome gates unmuted autoplay on user activation OR the per-profile Media
+// Engagement Index, so this is invisible on an established profile and reproduces in incognito.
+// The existing autoplay warning (showUnsynchedMsg) cannot cover it: that triggers on
+// `reactPlayerPlaying !== playing`, and muted playback IS playback, so it never fires.
+// Recovery: on the first tick where the provider reports itself muted while the UI says it is
+// not, unmute it -- immediately if the document already has user activation, and in any case on
+// the viewer's next real gesture, which is the only moment the browser is guaranteed to honour an
+// unmute rather than answering it by pausing the media. That is one automatic attempt plus one
+// gesture-anchored attempt, so it can never ping-pong with the viewer-side auto-resume in
+// handleOnStop, and no retry budget is needed.
+// Both mouse/touch (pointerup) and keyboard (keydown) count as activation triggers, so a
+// keyboard-only viewer is covered too.
+const GESTURE_EVENTS_FOR_UNMUTE = ['pointerup', 'keydown'];
 
 const intlMessages = defineMessages({
   autoPlayWarning: {
@@ -64,22 +109,30 @@ const intlMessages = defineMessages({
   subtitlesOff: {
     id: 'app.externalVideo.subtitlesOff',
   },
+  closeExternalVideoLabel: {
+    id: 'app.externalVideo.stopShareExternalVideo',
+  },
 });
+
+interface AutoplayMuteRecovery {
+  armed: boolean;
+  releaseGestureListener: (() => void) | null;
+}
 
 interface ExternalVideoPlayerProps {
   currentVolume: React.MutableRefObject<number>;
   isMuted: React.MutableRefObject<boolean>;
   isEchoTest: boolean;
-  isGridLayout: boolean;
   isPresenter: boolean;
+  isBot: boolean;
   videoUrl: string;
   isResizing: boolean;
+  isLocalChange: boolean;
   fullscreenContext: boolean;
   externalVideo: ExternalVideo;
   playing: boolean;
   playerPlaybackRate: number;
   playerKey: string;
-  isSidebarContentOpen: boolean;
   setPlayerKey: (key: string) => void;
   sendMessage: (event: string, data: {
     rate: number | Promise<number>;
@@ -94,19 +147,21 @@ interface ExternalVideoPlayerProps {
 Styled.VideoPlayer.addCustomPlayer(PeerTube);
 // @ts-ignore - ArcPlayer is not typed
 Styled.VideoPlayer.addCustomPlayer(ArcPlayer);
+// @ts-ignore - Panopto is not typed
+Styled.VideoPlayer.addCustomPlayer(Panopto);
 
 const truncateTime = (time: number) => (time < 1 ? 0 : time);
 
 const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
-  isGridLayout,
-  isSidebarContentOpen,
   currentVolume,
   isMuted,
   isResizing,
+  isLocalChange,
   externalVideo,
   fullscreenContext,
   videoUrl,
   isPresenter,
+  isBot,
   playing,
   playerPlaybackRate,
   isEchoTest,
@@ -130,7 +185,7 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
     Vimeo: true,
     Facebook: true,
     ArcPlayer: true,
-    // YouTube: true,
+    YouTube: false,
   }), []);
 
   const videoPlayConfig = useMemo(() => {
@@ -139,7 +194,7 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
       playerOptions: {
         autoPlay: true,
         playsInline: true,
-        controls: true,
+        controls: !isBot,
       },
       file: {
         attributes: {
@@ -149,21 +204,18 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
         },
       },
       facebook: {
-        controls: true,
+        controls: !isBot,
       },
       dailymotion: {
         params: {
-          controls: true,
+          controls: !isBot,
         },
       },
       youtube: {
         playerVars: {
           autoplay: 1,
-          modestbranding: 1,
-          autohide: 1,
           rel: 0,
-          ecver: 2,
-          controls: 1,
+          controls: isBot ? 0 : 1,
           cc_lang_pref: document.getElementsByTagName('html')[0].lang.substring(0, 2),
         },
         embedOptions: {
@@ -175,14 +227,14 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
       },
       twitch: {
         options: {
-          controls: true,
+          controls: !isBot,
         },
         playerId: 'externalVideoPlayerTwitch',
       },
       preload: true,
       showHoverToolBar: false,
     };
-  }, []);
+  }, [isBot]);
 
   const [showUnsynchedMsg, setShowUnsynchedMsg] = React.useState(false);
   const [showHoverToolBar, setShowHoverToolBar] = React.useState(false);
@@ -196,9 +248,41 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
   const timeoutRef = useRef<ReturnType<typeof setTimeout>>();
   const presenterRef = useRef(isPresenter);
   const [reactPlayerPlaying, setReactPlayerPlaying] = React.useState(false);
+  // Mirrors reactPlayerPlaying for synchronous reads inside callbacks (avoids a stale
+  // closure): handleOnPlay must know whether this was a real resume or a YouTube re-play
+  // after buffering on a seek.
+  const reactPlayerPlayingRef = useRef(false);
   const firstPlayRef = useRef(true);
   const [playerUrl, setPlayerUrl] = React.useState('');
+  const [playerName, setPlayerName] = React.useState<string>();
+  const captionsListenerPlayerRef = useRef<unknown>(null);
   const lastCursorRef = useRef<{ position: number, updateAt: number }>({ position: 0, updateAt: 0 });
+  // Tracks the last onProgress tick (playedSeconds + wall-clock) so handleProgress
+  // can detect a seek the player did not surface via onSeek (every provider except
+  // FilePlayer, e.g. a YouTube scrub).
+  const lastProgressRef = useRef<{ playedSeconds: number, at: number } | null>(null);
+  // A detected discontinuity awaiting the two-tick confirmation (see
+  // SEEK_CONFIRMATION_THRESHOLD_SECONDS). Reset wherever the baseline is reset.
+  const pendingSeekRef = useRef<{ playedSeconds: number, at: number } | null>(null);
+  // Wall-clock of the last seek broadcast by the discontinuity detector, for the rate limit.
+  const lastSeekBroadcastAtRef = useRef(0);
+  // Monotonic tick counter: getPlaybackRate can be async (Vimeo), so two handleProgress
+  // invocations can be in flight; a stale tick must not emit or seed the baseline.
+  const tickSeqRef = useRef(0);
+  // Autoplay-mute recovery: armed until the provider's muted state has been reconciled once,
+  // re-armed per player mount in handleOnStart (see GESTURE_EVENTS_FOR_UNMUTE).
+  const autoplayMuteRecoveryRef = useRef<AutoplayMuteRecovery>({
+    armed: true,
+    releaseGestureListener: null,
+  });
+  const [stopExternalVideoShare] = useMutation(EXTERNAL_VIDEO_STOP);
+
+  // Keep the synchronous mirror ref and the state in sync so the ref never drifts from
+  // reactPlayerPlaying (the ref is read inside async callbacks to dodge a stale closure).
+  const setPlayerPlaying = (value: boolean) => {
+    reactPlayerPlayingRef.current = value;
+    setReactPlayerPlaying(value);
+  };
 
   let currentTime = getServerCurrentTime();
 
@@ -328,12 +412,62 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
     return 1;
   }, []);
 
+  // Returns the muted flag the *provider* is actually honouring, or null when it does not report
+  // one. Read from the provider rather than from the `mute` state on purpose: detecting where the
+  // two have diverged is the whole point (see GESTURE_EVENTS_FOR_UNMUTE).
+  const getInternalPlayerMuted = useCallback(async (player: ReactPlayer) => {
+    const internalPlayer = player?.getInternalPlayer?.();
+    if (!internalPlayer) return null;
+
+    if (internalPlayer instanceof HTMLVideoElement || internalPlayer instanceof HTMLAudioElement) {
+      return internalPlayer.muted;
+    }
+
+    try {
+      // YouTube exposes isMuted(); Vimeo and Twitch expose getMuted() (Vimeo's returns a promise).
+      if (typeof internalPlayer.isMuted === 'function') return await internalPlayer.isMuted();
+      if (typeof internalPlayer.getMuted === 'function') return await internalPlayer.getMuted();
+    } catch (e) {
+      // Player not ready or torn down mid-call: treat as unknown.
+      return null;
+    }
+
+    return null;
+  }, []);
+
+  const unmuteInternalPlayer = useCallback((player: ReactPlayer) => {
+    const internalPlayer = player?.getInternalPlayer?.();
+    if (!internalPlayer) return;
+
+    try {
+      if (internalPlayer instanceof HTMLVideoElement || internalPlayer instanceof HTMLAudioElement) {
+        internalPlayer.muted = false;
+      } else if (typeof internalPlayer.unMute === 'function') {
+        internalPlayer.unMute(); // YouTube
+      } else if (typeof internalPlayer.unmute === 'function') {
+        internalPlayer.unmute(); // Facebook, Kaltura, Wistia
+      } else if (typeof internalPlayer.setMuted === 'function') {
+        internalPlayer.setMuted(false); // Vimeo, Twitch, DailyMotion
+      }
+    } catch (e) {
+      // Player torn down mid-call. Nothing to retry here: by the time this runs the automatic
+      // attempt is already spent, and the gesture listener is the remaining fallback.
+    }
+  }, []);
+
   useEffect(() => {
     if (playerUrl !== videoUrl && isPresenter) {
       setPlayerUrl(addTimeParamToTwitchUrl(videoUrl, getServerCurrentTime()));
     } else {
       setPlayerUrl(videoUrl);
     }
+    // New video (or a player remount via playerKey rides the same reset path): clear the
+    // progress baseline so a stale position from the previous video is not misread as a seek
+    // on the first tick, drop any pending discontinuity, and reset the playing mirror so it
+    // does not carry a stale "was playing" into the fresh player.
+    lastProgressRef.current = null;
+    pendingSeekRef.current = null;
+    reactPlayerPlayingRef.current = false;
   }, [videoUrl, isPresenter]);
 
   useEffect(() => {
@@ -362,7 +496,7 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
     ) => changeVolume(event.detail.volume)) as EventListener;
     window.addEventListener(ExternalVideoVolumeCommandsEnum.SET, handleExternalVideoVolumeSet);
     return () => {
-      window.addEventListener(ExternalVideoVolumeCommandsEnum.SET, handleExternalVideoVolumeSet);
+      window.removeEventListener(ExternalVideoVolumeCommandsEnum.SET, handleExternalVideoVolumeSet);
     };
   }, []);
 
@@ -414,17 +548,125 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
         setVolume(playerVolume > 1 ? playerVolume / 100 : playerVolume);
       }
 
+      // Reset the progress baseline on any presenter change. A stalled or autoplay-blocked
+      // viewer promoted to presenter would otherwise broadcast a spurious seek from its
+      // stale position on the first tick, yanking the whole meeting. A null baseline is the
+      // safe state (the next tick re-seeds).
+      lastProgressRef.current = null;
+      pendingSeekRef.current = null;
+
       presenterRef.current = isPresenter;
     }
   }, [isPresenter]);
 
+  // Unmute on the viewer's next gesture. Runs synchronously inside the event handler on purpose:
+  // that is what makes the browser treat the unmute as user-initiated, so it cannot be answered
+  // with a pause. Deliberately not re-checking the muted state first -- an await would leave the
+  // handler, and unmuting something already unmuted is a no-op anyway.
+  const armGestureUnmute = () => {
+    const recovery = autoplayMuteRecoveryRef.current;
+    recovery.releaseGestureListener?.();
+
+    const handleGesture = () => {
+      // Release through the captured object, not the ref: a player remount swaps the ref's
+      // contents, and this listener must always be able to detach itself.
+      recovery.releaseGestureListener?.();
+      if (mute || isEchoTest || !playerRef.current) return;
+      unmuteInternalPlayer(playerRef.current);
+    };
+
+    // Capture phase, so this still runs for gestures whose target stops propagation. Note a click
+    // inside the provider's cross-origin iframe never reaches this window at all -- that is fine,
+    // it activates the iframe itself, so the provider's own unmute control works there.
+    GESTURE_EVENTS_FOR_UNMUTE.forEach((e) => window.addEventListener(e, handleGesture, true));
+    recovery.releaseGestureListener = () => {
+      GESTURE_EVENTS_FOR_UNMUTE.forEach((e) => window.removeEventListener(e, handleGesture, true));
+      recovery.releaseGestureListener = null;
+    };
+  };
+
+  // Undo a mute the provider applied to itself to get around a blocked autoplay
+  // (see GESTURE_EVENTS_FOR_UNMUTE). Called on play and on every progress tick while armed, so a
+  // provider that reports its muted state a beat after the play event is still caught.
+  const recoverFromAutoplayMute = async () => {
+    const recovery = autoplayMuteRecoveryRef.current;
+    if (!recovery.armed || !playing || mute || isEchoTest) return;
+
+    const player = playerRef.current;
+    if (!player) return;
+
+    // Disarm before the await, not after: onPlay and a progress tick can both be in flight, and
+    // both would otherwise clear the guard above and run the recovery twice. Every path below
+    // ends up disarmed anyway, so hoisting it costs nothing.
+    recovery.armed = false;
+
+    const internalMuted = await getInternalPlayerMuted(player);
+    // Either autoplay with sound worked or this provider does not report a muted state. Leave it
+    // alone rather than unmuting blindly: a viewer who mutes through the provider's own controls
+    // must not be overridden a tick later.
+    if (internalMuted !== true) return;
+
+    // Sticky activation is enough for most browsers and avoids making the viewer click for their
+    // audio. Where it is not, this unmute is refused (and may cost one pause that handleOnStop
+    // resumes); the gesture listener below is what actually guarantees recovery.
+    if (!navigator.userActivation || navigator.userActivation.hasBeenActive) {
+      unmuteInternalPlayer(player);
+    }
+    armGestureUnmute();
+  };
+
+  useEffect(() => () => autoplayMuteRecoveryRef.current.releaseGestureListener?.(), []);
+
+  const handleOnReady = (player: ReactPlayer) => {
+    // displayName rather than constructor.name: production builds minify class names, so the
+    // latter never matched there.
+    // @ts-ignore accessing lib private property
+    const name = player?.player?.player?.constructor?.displayName;
+    setPlayerName(name);
+    if (name !== 'YouTube') return;
+
+    // YouTube turns captions on by itself when the video or the viewer defaults to them, so the
+    // subtitles button follows what the player shows: its captions module reports the track it
+    // shows (none while off) and fires onApiChange when it loads or unloads.
+    const internalPlayer = player.getInternalPlayer();
+    const syncSubtitlesOn = () => {
+      setSubtitlesOn(!!internalPlayer?.getOption?.('captions', 'track')?.languageCode);
+    };
+    // onReady fires again for every video the same player loads.
+    if (captionsListenerPlayerRef.current !== internalPlayer) {
+      captionsListenerPlayerRef.current = internalPlayer;
+      internalPlayer?.addEventListener?.('onApiChange', syncSubtitlesOn);
+    }
+    syncSubtitlesOn();
+  };
+
+  const toggleSubtitle = () => {
+    const nextSubtitlesOn = !subtitlesOn;
+    setSubtitlesOn(nextSubtitlesOn);
+    // YouTube's captions module (only YouTube viewers get this toggle).
+    const internalPlayer = playerRef.current?.getInternalPlayer();
+    if (nextSubtitlesOn) {
+      internalPlayer?.setOption?.('captions', 'reload', true);
+    } else {
+      internalPlayer?.unloadModule?.('captions');
+    }
+  };
+
   const handleOnStart = async () => {
+    // A start means a fresh player (new video, or a remount via playerKey), so the previous
+    // player's autoplay-mute verdict must not carry over, and a gesture listener still waiting on
+    // that player is stale. Done before the first await: react-player invokes onStart then onPlay
+    // synchronously, and onPlay runs the recovery -- re-arming from this function's async tail
+    // would undo that attempt's result.
+    autoplayMuteRecoveryRef.current.releaseGestureListener?.();
+    autoplayMuteRecoveryRef.current = { armed: true, releaseGestureListener: null };
+
     const currentTime = getServerCurrentTime();
     const playerCurrentTime = await getPlayerCurrentTime(playerRef.current as ReactPlayer);
     if (isPresenter && !playing) {
       const rate = (internalPlayer instanceof HTMLVideoElement || internalPlayer instanceof HTMLAudioElement)
         ? internalPlayer.playbackRate
-        : internalPlayer?.getPlaybackRate?.() ?? 1;
+        : await internalPlayer?.getPlaybackRate?.() ?? 1;
 
       sendMessage('start', {
         rate,
@@ -436,17 +678,24 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
     if (currentTime > playerCurrentTime) {
       playerRef?.current?.seekTo(currentTime, 'seconds');
     }
+    // Reset the progress baseline; the first onProgress tick after start seeds it. A start is
+    // also the remount path (new player mounts), so reset the pending discontinuity and the
+    // playing mirror too.
+    lastProgressRef.current = null;
+    pendingSeekRef.current = null;
+    reactPlayerPlayingRef.current = false;
   };
 
   const handleOnPlay = async () => {
-    setReactPlayerPlaying(true);
+    const wasPlaying = reactPlayerPlayingRef.current;
+    setPlayerPlaying(true);
     const internalPlayer = playerRef.current?.getInternalPlayer();
     const url = new URL(videoUrl);
     const isTwitch = url.hostname === 'twitch.tv' || url.hostname === 'www.twitch.tv';
     if (isPresenter && !playing) {
       const rate = (internalPlayer instanceof HTMLVideoElement || internalPlayer instanceof HTMLAudioElement)
         ? internalPlayer.playbackRate
-        : internalPlayer?.getPlaybackRate?.() ?? 1;
+        : await internalPlayer?.getPlaybackRate?.() ?? 1;
 
       const currentTime = getServerCurrentTime();
 
@@ -471,15 +720,26 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
     if (firstPlayRef.current) {
       firstPlayRef.current = false;
     }
+    // Reset the baseline only on a genuine paused->playing transition. react-player also
+    // fires onPlay when YouTube re-enters PLAYING after buffering on a far seek; nulling
+    // the baseline there would swallow the very discontinuity we need to detect (#25472).
+    if (!wasPlaying) {
+      lastProgressRef.current = null;
+      pendingSeekRef.current = null;
+    }
+
+    // Playback just started: if the provider muted itself to get past a blocked autoplay, undo
+    // it now rather than making the viewer discover the volume slider.
+    recoverFromAutoplayMute();
   };
 
   const handleOnStop = async () => {
-    setReactPlayerPlaying(false);
+    setPlayerPlaying(false);
     if (isPresenter && playing) {
       const internalPlayer = playerRef.current?.getInternalPlayer();
       let rate = (internalPlayer instanceof HTMLVideoElement || internalPlayer instanceof HTMLAudioElement)
         ? internalPlayer.playbackRate
-        : internalPlayer?.getPlaybackRate?.() ?? 1;
+        : await internalPlayer?.getPlaybackRate?.() ?? 1;
 
       if (rate instanceof Promise) {
         rate = await rate;
@@ -495,21 +755,103 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
     if (!isPresenter && playing) {
       playVideo(playerRef.current as ReactPlayer);
     }
+    // A pause resets the baseline so the following progress tick seeds fresh
+    // instead of accumulating drift against the pre-pause position.
+    lastProgressRef.current = null;
+    pendingSeekRef.current = null;
   };
 
   const handleProgress = async (state: OnProgressProps) => {
     setPlayed(state.played);
     setLoaded(state.loaded);
+    // Snapshot the baseline and wall-clock before the await below. getPlaybackRate can be
+    // async (Vimeo), so an interleaved handleOnSeek could otherwise land between the read
+    // and the write; capturing here keeps this tick consistent and lets the write below be
+    // skipped when a fresher baseline was synced meanwhile.
+    const now = Date.now();
+    const baseline = lastProgressRef.current;
+    // Claim a monotonic sequence for this tick. If a newer tick starts while we await the
+    // (possibly async) rate read below, the newer one owns the cycle and this stale tick must
+    // not emit a seek or seed the baseline. This closes the tick-vs-tick race, distinct from
+    // the interleaved handleOnSeek case the identity guard on the baseline write covers.
+    tickSeqRef.current += 1;
+    const seq = tickSeqRef.current;
     if (playing && isPresenter) {
       currentTime = getServerCurrentTime();
     }
-    const interPlayerPlaybackRate = getPlaybackRate(playerRef.current as ReactPlayer);
-    if (isPresenter && interPlayerPlaybackRate !== playerPlaybackRate) {
-      sendMessage('seek', {
-        rate: interPlayerPlaybackRate,
-        time: currentTime,
-        state: playing ? 'playing' : '',
-      });
+    const interPlayerPlaybackRate = await getPlaybackRate(playerRef.current as ReactPlayer);
+    const isLatestTick = tickSeqRef.current === seq;
+
+    if (isPresenter && isLatestTick) {
+      // Emit at most one seek per tick. A real seek (position discontinuity) takes
+      // precedence over a bare playback-rate change and carries the real local position
+      // (state.playedSeconds) instead of the pre-seek, server-derived currentTime.
+      let seekMessage: { rate: number; time: number; state: string } | null = null;
+
+      // Detect a seek react-player did not surface via onSeek (every provider except
+      // FilePlayer, e.g. a YouTube scrub). Extrapolate the expected position from the last
+      // tick using the real playback rate, then use a SIGNED drift so the three cases stay
+      // separate: a jump AHEAD of the extrapolation is a fast-forward seek; a move BACKWARD
+      // past the last reported position is a backward seek; a playhead that advanced but by
+      // less than wall-clock predicted (drift < -threshold, still moving forward) is a stall,
+      // not a seek, and is left alone. This is why a backgrounded presenter tab does not yank
+      // every viewer backward, and why a small backward scrub is no longer silently dropped.
+      if (playing && baseline) {
+        const elapsedSeconds = (now - baseline.at) / 1000;
+        const expectedPosition = baseline.playedSeconds + (elapsedSeconds * interPlayerPlaybackRate);
+        const drift = state.playedSeconds - expectedPosition;
+        const jumpedAhead = drift > SEEK_DETECTION_THRESHOLD_SECONDS;
+        const jumpedBack = state.playedSeconds < baseline.playedSeconds - SEEK_DETECTION_THRESHOLD_SECONDS;
+        const discontinuity = jumpedAhead || jumpedBack;
+
+        const pending = pendingSeekRef.current;
+        if (pending) {
+          // Two-tick confirmation: broadcast only when this tick continues playback from the
+          // stashed discontinuity (it settled on a sustained position). A one-tick glitch
+          // (a YouTube ad boundary reporting the ad position near 0, or buffering) does not
+          // continue, so it is discarded here instead of yanking the whole meeting to 0:02
+          // and writing that into the recording. Rate-limited as insurance against a provider
+          // whose getCurrentTime oscillates.
+          const pendingElapsed = (now - pending.at) / 1000;
+          const expectedFromPending = pending.playedSeconds + (pendingElapsed * interPlayerPlaybackRate);
+          const confirmed = Math.abs(state.playedSeconds - expectedFromPending) <= SEEK_CONFIRMATION_THRESHOLD_SECONDS;
+          pendingSeekRef.current = null;
+          if (confirmed
+            && (now - lastSeekBroadcastAtRef.current) >= MIN_SEEK_BROADCAST_INTERVAL_SECONDS * 1000) {
+            seekMessage = {
+              rate: interPlayerPlaybackRate,
+              time: state.playedSeconds,
+              state: 'playing',
+            };
+            lastSeekBroadcastAtRef.current = now;
+          } else if (discontinuity) {
+            // Not the continuation we expected, but still discontinuous: re-arm on this new
+            // position so a genuine seek that landed mid-glitch is not lost.
+            pendingSeekRef.current = { playedSeconds: state.playedSeconds, at: now };
+          }
+        } else if (discontinuity) {
+          pendingSeekRef.current = { playedSeconds: state.playedSeconds, at: now };
+        }
+      }
+
+      if (!seekMessage && interPlayerPlaybackRate !== playerPlaybackRate) {
+        seekMessage = {
+          rate: interPlayerPlaybackRate,
+          time: currentTime,
+          state: playing ? 'playing' : '',
+        };
+      }
+
+      if (seekMessage) {
+        sendMessage('seek', seekMessage);
+      }
+    }
+
+    // Seed the baseline for the next tick, but only if this is still the latest tick and no
+    // interleaved handler advanced the baseline while we awaited the playback rate; otherwise
+    // a stale tick would clobber a synced handleOnSeek baseline and cause a duplicate emit.
+    if (isLatestTick && lastProgressRef.current === baseline) {
+      lastProgressRef.current = { playedSeconds: state.playedSeconds, at: now };
     }
 
     const storedVolume = storage.getItem('externalVideoVolume');
@@ -519,6 +861,10 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
     if (storedVolume !== playerVolume) {
       storage.setItem('externalVideoVolume', playerVolume);
     }
+
+    // Second chance for the autoplay mute: covers a provider that only reports its muted state a
+    // beat after the play event. No-ops from the first reconciled tick onwards.
+    recoverFromAutoplayMute();
   };
 
   const handleOnSeek = async (cursor: { position: number } | number) => {
@@ -526,7 +872,7 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
       const internalPlayer = playerRef.current?.getInternalPlayer();
       let rate = (internalPlayer instanceof HTMLVideoElement || internalPlayer instanceof HTMLAudioElement)
         ? internalPlayer.playbackRate
-        : internalPlayer?.getPlaybackRate?.() ?? 1;
+        : await internalPlayer?.getPlaybackRate?.() ?? 1;
       if (rate instanceof Promise) {
         rate = await rate;
       }
@@ -541,6 +887,14 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
         position: typeof cursor === 'number' ? cursor : cursor.position,
         updateAt: Date.now(),
       };
+      // Sync the progress baseline so the next handleProgress tick does not re-detect this
+      // same seek as a discontinuity and emit a duplicate, and drop any pending discontinuity
+      // this native seek supersedes.
+      lastProgressRef.current = {
+        playedSeconds: typeof cursor === 'number' ? cursor : cursor.position,
+        at: Date.now(),
+      };
+      pendingSeekRef.current = null;
     } else {
       playVideo(playerRef.current as ReactPlayer);
     }
@@ -565,10 +919,6 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
 
   const isMinimized = width === 0 && height === 0;
 
-  // @ts-ignore accessing lib private property
-  const playerName = playerRef.current && playerRef.current.player
-    // @ts-ignore accessing lib private property
-    && playerRef.current.player.player && playerRef.current.player.player.constructor.name as string;
   let toolbarStyle = 'hoverToolbar';
 
   if (deviceInfo.isMobile && !showHoverToolBar) {
@@ -580,7 +930,8 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
   }
 
   const shouldShowTools = () => {
-    if (isPresenter || (!isPresenter && isGridLayout && !isSidebarContentOpen) || !videoUrl) {
+    if (isBot) return false;
+    if (isPresenter || !videoUrl) {
       return false;
     }
     return true;
@@ -596,7 +947,7 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
         right,
         zIndex: externalVideo.zIndex,
       }}
-      isResizing={isResizing}
+      preventInteraction={isResizing && isLocalChange}
       isMinimized={isMinimized}
     >
       <Styled.VideoPlayerWrapper
@@ -620,14 +971,17 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
             <Styled.VideoPlayer
               config={videoPlayConfig}
               autoPlay
+              playsInline
               url={playerUrl}
               playing={playing}
               playbackRate={playerPlaybackRate}
+              progressInterval={PROGRESS_INTERVAL_SECONDS * 1000}
               key={playerKey}
               height="100%"
               width="100%"
               ref={playerRef}
               volume={volume}
+              onReady={handleOnReady}
               onStart={handleOnStart}
               onPlay={handleOnPlay}
               onSeek={handleOnSeek}
@@ -635,12 +989,13 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
               onPause={handleOnStop}
               onEnded={handleOnStop}
               muted={mute || isEchoTest}
-              controls
+              controls={!isBot}
               previewTabIndex={isPresenter ? 0 : -1}
               onPlaybackRateChange={handlePlaybackRateChange}
             />
           ) : null
         }
+
         {
           shouldShowTools() ? (
             <ExternalVideoPlayerToolbar
@@ -654,13 +1009,27 @@ const ExternalVideoPlayer: React.FC<ExternalVideoPlayerProps> = ({
               mutedByEchoTest={isEchoTest}
               playing={playing}
               playerName={playerName}
-              toggleSubtitle={() => setSubtitlesOn(!subtitlesOn)}
+              toggleSubtitle={toggleSubtitle}
               playerParent={playerParentRef.current}
               played={played}
               loaded={loaded}
               subtitlesOn={subtitlesOn}
               hideVolume={hideVolume[playerName as keyof typeof hideVolume]}
               showUnsynchedMsg={showUnsynchedMsg}
+            />
+          ) : null
+        }
+        {
+          isPresenter ? (
+            <Styled.ExternalVideoCloseButton
+              color="primary"
+              icon="close"
+              size="sm"
+              onClick={stopExternalVideoShare}
+              data-test="stopExternalVideoShare"
+              label={intl.formatMessage(intlMessages.closeExternalVideoLabel)}
+              hideLabel
+              className={Styled.ExternalVideoCloseButton}
             />
           ) : null
         }
@@ -675,10 +1044,10 @@ const ExternalVideoPlayerContainer: React.FC = () => {
   const isEchoTest = useReactiveVar(audioManager._isEchoTest.value) as boolean;
   const { data: currentUser } = useCurrentUser((user) => ({
     presenter: user.presenter,
+    bot: user.bot,
   }));
   const { data: currentMeeting } = useMeeting((m) => ({
     externalVideo: m.externalVideo,
-    layout: m.layout,
   }));
   const currentVolume = React.useRef(0);
   const isMuted = React.useRef(false);
@@ -795,9 +1164,7 @@ const ExternalVideoPlayerContainer: React.FC = () => {
   const externalVideo: ExternalVideo = layoutSelectOutput((i: Output) => i.externalVideo);
   const hasExternalVideoOnLayout: boolean = layoutSelectInput((i: Input) => i.externalVideo?.hasExternalVideo);
   const cameraDock = layoutSelectInput((i: Input) => i.cameraDock);
-  const sidebarContent = layoutSelectInput((i: Input) => i.sidebarContent);
-  const { isOpen: isSidebarContentOpen } = sidebarContent;
-  const { isResizing } = cameraDock;
+  const { isResizing, isLocalChange } = cameraDock;
   const layoutContextDispatch = layoutDispatch();
   const fullscreen = layoutSelect((i: Layout) => i.fullscreen);
   const { element } = fullscreen;
@@ -806,7 +1173,7 @@ const ExternalVideoPlayerContainer: React.FC = () => {
   if (!currentUser || !currentMeeting?.externalVideo || !externalVideo?.display) return null;
   if (!hasExternalVideoOnLayout) return null;
   const isPresenter = currentUser.presenter ?? false;
-  const isGridLayout = currentMeeting.layout?.currentLayoutType === 'VIDEO_FOCUS';
+  const isBot = currentUser.bot ?? false;
   const {
     updatedAt = new Date().toISOString(),
     playerPlaybackRate = 1,
@@ -817,16 +1184,16 @@ const ExternalVideoPlayerContainer: React.FC = () => {
 
   return (
     <ExternalVideoPlayer
-      isSidebarContentOpen={isSidebarContentOpen}
-      isGridLayout={isGridLayout}
       currentVolume={currentVolume}
       isMuted={isMuted}
       isEchoTest={isEchoTest}
-      isPresenter={isPresenter ?? false}
+      isPresenter={isPresenter}
+      isBot={isBot}
       videoUrl={videoUrl}
       playing={playing}
       playerPlaybackRate={playerPlaybackRate}
       isResizing={isResizing}
+      isLocalChange={isLocalChange}
       fullscreenContext={fullscreenContext}
       externalVideo={externalVideo}
       getServerCurrentTime={getServerCurrentTime}

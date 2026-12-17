@@ -1,7 +1,5 @@
 import { useMutation } from '@apollo/client';
 import React, { useContext, useEffect, useState } from 'react';
-import Bowser from 'bowser';
-import { isBrowserSupported } from 'livekit-client';
 import Session from '/imports/ui/services/storage/in-memory';
 import {
   GetGuestLobbyInfo,
@@ -16,10 +14,11 @@ import useDeduplicatedSubscription from '/imports/ui/core/hooks/useDeduplicatedS
 import logger from '/imports/startup/client/logger';
 import deviceInfo from '/imports/utils/deviceInfo';
 import GuestWaitContainer, { GUEST_STATUSES } from '../guest-wait/component';
-import Legacy from '/imports/ui/components/legacy/component';
 import PluginTopLevelManager from '/imports/ui/components/plugin-top-level-manager/component';
 import meetingStaticData from '/imports/ui/core/singletons/meetingStaticData';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
+import getFromUserSettings from '/imports/ui/services/users-settings';
+import Auth from '/imports/ui/services/auth';
 
 const connectionTimeout = 60000;
 const MESSAGE_TIMEOUT = 3000;
@@ -51,8 +50,7 @@ interface PresenceManagerProps extends PresenceManagerContainerProps {
     guestStatus: string;
     guestLobbyMessage: string | null;
     positionInWaitingQueue: number | null;
-    isSupportedBrowser: boolean | undefined;
-    hasWebrtcSupport: boolean;
+    isBot: boolean;
 }
 
 const PresenceManager: React.FC<PresenceManagerProps> = ({
@@ -79,14 +77,15 @@ const PresenceManager: React.FC<PresenceManagerProps> = ({
   guestLobbyMessage,
   guestStatus,
   positionInWaitingQueue,
-  isSupportedBrowser,
-  hasWebrtcSupport,
+  isBot,
 }) => {
   const [allowToRender, setAllowToRender] = React.useState(false);
   const [dispatchUserJoin] = useMutation(userJoinMutation);
   const timeoutRef = React.useRef<ReturnType<typeof setTimeout>>();
   const loadingContextInfo = useContext(LoadingContext);
   const [isGuestAllowed, setIsGuestAllowed] = useState(guestStatus === GUEST_STATUSES.ALLOW);
+  const PUBLIC_CONFIG = window.meetingClientSettings.public;
+  const CLIENT_TITLE = getFromUserSettings('bbb_client_title', PUBLIC_CONFIG.app.clientTitle);
 
   useEffect(() => {
     const allowed = guestStatus === GUEST_STATUSES.ALLOW;
@@ -100,8 +99,7 @@ const PresenceManager: React.FC<PresenceManagerProps> = ({
   }, [guestStatus]);
 
   useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    const sessionToken = urlParams.get('sessionToken') as string;
+    const sessionToken = Auth.sessionToken as string;
     setAuthData({
       meetingId,
       userId,
@@ -170,21 +168,6 @@ const PresenceManager: React.FC<PresenceManagerProps> = ({
 
   const errorCode = loggedOut ? 'user_logged_out_reason' : joinErrorCode || ejectReasonCode;
 
-  if (isSupportedBrowser === false || hasWebrtcSupport === false) {
-    const reason = isSupportedBrowser === false ? 'USER_AGENT' : 'WEBRTC';
-    const message = isSupportedBrowser === false
-      ? 'The browser is not supported or is using an outdated version.'
-      : 'WebRTC is not supported in this browser.';
-    logger.warn({
-      logCode: 'unsupported_browser',
-      extraInfo: {
-        reason,
-      },
-    }, message);
-
-    return <Legacy setLoading={loadingContextInfo.setLoading} />;
-  }
-
   const userCurrentlyInMeeting = allowToRender && !(meetingEnded || joinErrorCode || ejectReasonCode || loggedOut);
 
   return (
@@ -200,6 +183,7 @@ const PresenceManager: React.FC<PresenceManagerProps> = ({
               meetingEndedCode={endedReasonCode}
               endedBy={endedBy}
               joinErrorCode={errorCode}
+              isBot={isBot}
             />
           )
           : null
@@ -208,6 +192,8 @@ const PresenceManager: React.FC<PresenceManagerProps> = ({
         !isGuestAllowed && !(meetingEnded || joinErrorCode || ejectReasonCode || loggedOut)
           ? (
             <GuestWaitContainer
+              meetingName={meetingName}
+              clientTitle={CLIENT_TITLE}
               guestLobbyMessage={guestLobbyMessage}
               guestStatus={guestStatus}
               logoutUrl={logoutUrl}
@@ -237,6 +223,8 @@ const PresenceManagerContainer: React.FC<PresenceManagerContainerProps> = ({ chi
     name: u.name,
     extId: u.extId,
     userId: u.userId,
+    bot: u.bot,
+    logoutUrl: u.logoutUrl,
   }));
 
   const { error, data } = useDeduplicatedSubscription<GetGuestLobbyInfo>(getGuestLobbyInfo, {
@@ -264,12 +252,13 @@ const PresenceManagerContainer: React.FC<PresenceManagerContainerProps> = ({ chi
     userId,
     extId,
     name,
+    bot = false,
+    logoutUrl,
   } = currentUserData;
 
   const guestStatusDetails = data?.user_current?.[0]?.guestStatusDetails;
 
   const {
-    logoutUrl,
     meetingId,
     name: meetingName,
     bannerColor,
@@ -277,11 +266,6 @@ const PresenceManagerContainer: React.FC<PresenceManagerContainerProps> = ({ chi
     customLogoUrl,
     customDarkLogoUrl,
   } = meetingStaticStore;
-
-  const MIN_BROWSER_CONFIG = window.meetingClientSettings.public.minBrowserVersions;
-  const userAgent = window.navigator?.userAgent;
-  const isSupportedBrowser = Bowser.getParser(userAgent).satisfies(MIN_BROWSER_CONFIG);
-  const hasWebrtcSupport = isBrowserSupported();
 
   return (
     <PresenceManager
@@ -307,8 +291,7 @@ const PresenceManagerContainer: React.FC<PresenceManagerContainerProps> = ({ chi
       guestLobbyMessage={guestStatusDetails?.guestLobbyMessage ?? null}
       positionInWaitingQueue={guestStatusDetails?.positionInWaitingQueue ?? null}
       guestStatus={guestStatus ?? ''}
-      isSupportedBrowser={isSupportedBrowser}
-      hasWebrtcSupport={hasWebrtcSupport}
+      isBot={bot}
     >
       {children}
     </PresenceManager>

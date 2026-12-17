@@ -22,9 +22,9 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xmlns:util="http://www.springframework.org/schema/util"
        xsi:schemaLocation="http://www.springframework.org/schema/beans
-        http://www.springframework.org/schema/beans/spring-beans-2.5.xsd
+        https://www.springframework.org/schema/beans/spring-beans.xsd
         http://www.springframework.org/schema/util
-        http://www.springframework.org/schema/util/spring-util-2.0.xsd">
+        https://www.springframework.org/schema/util/spring-util.xsd">
 
     <bean id="validator" class="org.springframework.validation.beanvalidation.LocalValidatorFactoryBean"/>
 
@@ -35,7 +35,6 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
     </bean>
 
     <bean id="userCleanupTimerTask" class="org.bigbluebutton.web.services.UserCleanupTimerTask"/>
-    <bean id="enteredUserCleanupTimerTask" class="org.bigbluebutton.web.services.EnteredUserCleanupTimerTask"/>
 
     <bean id="keepAliveService" class="org.bigbluebutton.web.services.KeepAliveService"
           init-method="start" destroy-method="stop">
@@ -43,32 +42,67 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
         <property name="gw" ref="bbbWebApiGWApp"/>
     </bean>
 
-    <bean id="meetingService" class="org.bigbluebutton.api.MeetingService" init-method="start" destroy-method="stop">
+    <bean id="insertDocumentRateLimiter" class="org.bigbluebutton.api.util.RequestRateLimiter"
+          init-method="start" destroy-method="stop">
+        <!-- Keep the placeholder defaults in step with bigbluebutton.properties. -->
+        <property name="maxRequests" value="${insertDocumentMaxRequests:30}"/>
+        <property name="windowSec" value="${insertDocumentRateWindowSec:60}"/>
+    </bean>
+
+    <bean id="sharedNotesRedirectValidator" class="org.bigbluebutton.api.service.impl.SharedNotesRedirectValidatorService">
+        <property name="fetchUrlSupportedProtocols" value="${fetchUrlSupportedProtocols}" />
+        <property name="fetchUrlBlockedExternalHosts" value="${fetchUrlBlockedExternalHosts}" />
+        <property name="fetchUrlAllowedLocalHosts" value="${fetchUrlAllowedLocalHosts}" />
+    </bean>
+
+    <bean id="meetingService" class="org.bigbluebutton.api.MeetingService"
+          init-method="start" destroy-method="stop">
         <property name="redisStorageService" ref="redisStorageService"/>
         <property name="learningDashboardService" ref="learningDashboardService"/>
         <property name="recordingService" ref="recordingService"/>
         <property name="presDownloadService" ref="presDownloadService"/>
         <property name="paramsProcessorUtil" ref="paramsProcessorUtil"/>
+        <property name="rejectedPresentationRegistry" ref="rejectedPresentationRegistry"/>
         <property name="stunTurnService" ref="stunTurnService"/>
         <property name="userCleanupTimerTask" ref="userCleanupTimerTask"/>
+        <property name="presentationUploadStartTimeout" value="${presentationUploadStartTimeout:300}"/>
         <property name="sessionsCleanupDelayInMinutes" value="${sessionsCleanupDelayInMinutes}"/>
-        <property name="enteredUserCleanupTimerTask" ref="enteredUserCleanupTimerTask"/>
         <property name="gw" ref="bbbWebApiGWApp"/>
         <property name="callbackUrlService" ref="callbackUrlService"/>
         <property name="usersTimeout" value="${usersTimeout}"/>
-        <property name="enteredUsersTimeout" value="${enteredUsersTimeout}"/>
         <property name="numPluginManifestsFetchingThreads" value="${numPluginManifestsFetchingThreads}"/>
         <property name="pluginManifestFetchTimeout" value="${pluginManifestFetchTimeout}"/>
         <property name="slidesGenerationProgressNotifier" ref="slidesGenerationProgressNotifier"/>
+        <property name="pluginUtils" ref="pluginUtils"/>
+        <property name="redirectFollower" ref="redirectFollower"/>
+        <property name="sharedNotesRedirectValidator" ref="sharedNotesRedirectValidator"/>
+        <property name="secureUrlDownloader" ref="secureUrlDownloader"/>
+        <property name="maxSharedNotesInitialContentUrlPayloadSize" value="${maxSharedNotesInitialContentUrlPayloadSize}"/>
+    </bean>
+
+    <bean id="presentationUploadFilter" class="org.bigbluebutton.web.filters.PresentationUploadFilter">
+        <property name="meetingService" ref="meetingService"/>
     </bean>
 
     <bean id="oldMessageReceivedGW" class="org.bigbluebutton.api2.bus.OldMessageReceivedGW">
         <constructor-arg index="0" ref="redisMessageHandler"/>
     </bean>
 
+    <bean id="callbackRedirectValidator" class="org.bigbluebutton.api.service.impl.CallbackRedirectValidatorService">
+        <property name="fetchUrlSupportedProtocols" value="${fetchUrlSupportedProtocols}" />
+        <property name="fetchUrlBlockedExternalHosts" value="${fetchUrlBlockedExternalHosts}" />
+        <property name="fetchUrlAllowedLocalHosts" value="${fetchUrlAllowedLocalHosts}" />
+    </bean>
+
     <bean id="callbackUrlService" class="org.bigbluebutton.web.services.callback.CallbackUrlService"
           init-method="start" destroy-method="stop">
+        <property name="callbackRedirectValidator" ref="callbackRedirectValidator"/>
     </bean>
+
+    <!-- The presentation page-token key: one per start, shared by the code that signs page
+         tokens (bbbWebApiGWApp) and the one that checks them (PresentationController, which
+         gets it by name). -->
+    <bean id="pageTokenKey" class="org.bigbluebutton.web.PageTokenKey" factory-method="generate"/>
 
     <bean id="bbbWebApiGWApp" class="org.bigbluebutton.api2.BbbWebApiGWApp">
         <constructor-arg index="0" ref="oldMessageReceivedGW"/>
@@ -76,18 +110,54 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
         <constructor-arg index="2" value="${redisPort}"/>
         <constructor-arg index="3" value="${redisPassword}"/>
         <constructor-arg index="4" value="${redisKeyExpiry}"/>
+        <constructor-arg index="5" ref="pageTokenKey"/>
     </bean>
 
     <bean id="recordingServiceHelper" class="org.bigbluebutton.api.util.RecordingMetadataReaderHelper">
         <property name="recordingServiceGW" ref="recordingServiceGW"/>
     </bean>
 
-    <bean id="pluginUtils" class="org.bigbluebutton.api.util.PluginUtils">
+    <bean id="redirectFollower" class="org.bigbluebutton.api.service.RedirectFollowerService">
+    </bean>
+
+    <bean id="secureUrlDownloader" class="org.bigbluebutton.api.service.SecureUrlDownloader">
+    </bean>
+
+    <bean id="pluginRedirectValidator" class="org.bigbluebutton.api.service.impl.PluginRedirectValidatorService">
+        <property name="fetchUrlSupportedProtocols" value="${fetchUrlSupportedProtocols}" />
+        <property name="fetchUrlBlockedExternalHosts" value="${fetchUrlBlockedExternalHosts}" />
+        <property name="fetchUrlAllowedLocalHosts" value="${fetchUrlAllowedLocalHosts}" />
+        <property name="localPluginUrlPrefix" value="${bigbluebutton.web.serverURL}/plugins" />
+    </bean>
+
+    <bean id="clientSettingsOverrideUrlValidator" class="org.bigbluebutton.api.service.impl.ClientSettingsOverrideUrlValidator">
+        <property name="fetchUrlSupportedProtocols" value="${fetchUrlSupportedProtocols}" />
+        <property name="fetchUrlBlockedExternalHosts" value="${fetchUrlBlockedExternalHosts}" />
+        <property name="fetchUrlAllowedLocalHosts" value="${fetchUrlAllowedLocalHosts}" />
+    </bean>
+
+    <bean id="pluginUtils" class="org.bigbluebutton.api.util.PluginUtils"
+          init-method="start" destroy-method="stop">
         <property name="html5PluginSdkVersion" value="${html5PluginSdkVersion}"/>
+        <property name="redirectFollower" ref="redirectFollower"/>
+        <property name="pluginRedirectValidator" ref="pluginRedirectValidator"/>
+        <property name="secureUrlDownloader" ref="secureUrlDownloader"/>
+        <property name="pluginManifestCacheEnabled" value="${pluginManifestCacheEnabled}"/>
+        <property name="pluginManifestCacheDirectory" value="${pluginManifestCacheDirectory}"/>
+        <property name="pluginManifestCacheRefreshIntervalMinutes" value="${pluginManifestCacheRefreshIntervalMinutes}"/>
+        <property name="pluginManifestFetchTimeoutSeconds" value="${pluginManifestFetchTimeout}"/>
+        <property name="maxPluginManifestPayloadSizeKib" value="${maxPluginManifestsFetchUrlPayloadSize}"/>
     </bean>
 
     <bean id="recordingServiceGW" class="org.bigbluebutton.api2.util.RecMetaXmlHelper">
         <constructor-arg index="0" ref="bbbWebApiGWApp"/>
+    </bean>
+
+    <bean id="presRedirectValidator" class="org.bigbluebutton.api.service.impl.PresRedirectValidator">
+        <property name="defaultUploadedPresentation" value="${beans.presentationService.defaultUploadedPresentation}"/>
+        <property name="fetchUrlSupportedProtocols" value="${fetchUrlSupportedProtocols}" />
+        <property name="fetchUrlBlockedExternalHosts" value="${fetchUrlBlockedExternalHosts}" />
+        <property name="fetchUrlAllowedLocalHosts" value="${fetchUrlAllowedLocalHosts}" />
     </bean>
 
     <bean id="presDownloadService" class="org.bigbluebutton.presentation.PresentationUrlDownloadService"
@@ -97,10 +167,10 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
         <property name="pageExtractor" ref="pageExtractor"/>
         <property name="documentConversionService" ref="documentConversionService"/>
         <property name="blankPresentation" value="${BLANK_PRESENTATION}"/>
-        <property name="defaultUploadedPresentation" value="${beans.presentationService.defaultUploadedPresentation}"/>
-        <property name="insertDocumentSupportedProtocols" value="${insertDocumentSupportedProtocols}" />
-        <property name="insertDocumentBlockedHosts" value="${insertDocumentBlockedHosts}" />
+        <property name="redirectFollower" ref="redirectFollower" />
         <property name="presDownloadReadTimeoutInMs" value="${presDownloadReadTimeoutInMs}" />
+        <property name="presRedirectValidator" ref="presRedirectValidator" />
+        <property name="secureUrlDownloader" ref="secureUrlDownloader" />
     </bean>
 
     <bean id="xmlService" class="org.bigbluebutton.api.service.impl.XmlServiceImpl"/>
@@ -113,6 +183,7 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
         <property name="allowFetchAllRecordings" value="${allowFetchAllRecordings}"/>
         <property name="recordingServiceHelper" ref="recordingServiceHelper"/>
         <property name="xmlService" ref="xmlService" />
+        <property name="redisStorageService" ref="redisStorageService"/>
         <property name="presentationBaseDir" value="${presentationDir}"/>
         <property name="defaultServerUrl" value="${bigbluebutton.web.serverURL}"/>
         <property name="defaultTextTrackUrl" value="${defaultTextTrackUrl}"/>
@@ -120,6 +191,7 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
 
     <bean id="learningDashboardService" class="org.bigbluebutton.api.LearningDashboardService">
         <property name="learningDashboardFilesDir" value="${learningDashboardFilesDir}"/>
+        <property name="recordStatusDir" value="${recordStatusDir}"/>
     </bean>
 
     <bean id="validationService" class="org.bigbluebutton.api.service.ValidationService">
@@ -135,7 +207,6 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
 
     <bean id="paramsProcessorUtil" class="org.bigbluebutton.api.ParamsProcessorUtil">
         <property name="apiVersion" value="${apiVersion}"/>
-        <property name="serviceEnabled" value="${serviceEnabled}"/>
         <property name="securitySalt" value="${securitySalt}"/>
         <property name="supportedChecksumAlgorithms" value="${supportedChecksumAlgorithms}"/>
         <property name="defaultMaxUsers" value="${defaultMaxUsers}"/>
@@ -183,15 +254,17 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
         <property name="userInactivityThresholdInMinutes" value="${userInactivityThresholdInMinutes}"/>
         <property name="userActivitySignResponseDelayInMinutes" value="${userActivitySignResponseDelayInMinutes}"/>
         <property name="maxPresentationFileUpload" value="${maxFileSizeUpload}"/>
-        <property name="clientLogoutTimerInMinutes" value="${clientLogoutTimerInMinutes}"/>
+        <property name="maxPresentationsPerRequest" value="${maxPresentationsPerRequest}"/>
         <property name="muteOnStart" value="${muteOnStart}"/>
         <property name="cameraBridge" value="${cameraBridge}"/>
         <property name="screenShareBridge" value="${screenShareBridge}"/>
         <property name="audioBridge" value="${audioBridge}"/>
         <property name="allowModsToUnmuteUsers" value="${allowModsToUnmuteUsers}"/>
+        <property name="requireUserConsentBeforeUnmuting" value="${requireUserConsentBeforeUnmuting}"/>
         <property name="allowModsToEjectCameras" value="${allowModsToEjectCameras}"/>
         <property name="breakoutRoomsRecord" value="${breakoutRoomsRecord}"/>
         <property name="breakoutRoomsPrivateChatEnabled" value="${breakoutRoomsPrivateChatEnabled}"/>
+        <property name="breakoutRoomsMultiUserWhiteboardDefaultOn" value="${breakoutRoomsMultiUserWhiteboardDefaultOn}"/>
         <property name="lockSettingsDisableCam" value="${lockSettingsDisableCam}"/>
         <property name="lockSettingsDisableMic" value="${lockSettingsDisableMic}"/>
         <property name="lockSettingsDisablePrivateChat" value="${lockSettingsDisablePrivateChat}"/>
@@ -202,20 +275,29 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
         <property name="lockSettingsLockOnJoinConfigurable" value="${lockSettingsLockOnJoinConfigurable}"/>
         <property name="lockSettingsHideViewersCursor" value="${lockSettingsHideViewersCursor}"/>
         <property name="lockSettingsHideViewersAnnotation" value="${lockSettingsHideViewersAnnotation}"/>
-        <property name="allowDuplicateExtUserid" value="${allowDuplicateExtUserid}"/>
+        <property name="lockSettingsPresenterPolicy" value="${lockSettingsPresenterPolicy}"/>
         <property name="maxUserConcurrentAccesses" value="${maxUserConcurrentAccesses}"/>
         <property name="endWhenNoModerator" value="${endWhenNoModerator}"/>
         <property name="endWhenNoModeratorDelayInMinutes" value="${endWhenNoModeratorDelayInMinutes}"/>
         <property name="disabledFeatures" value="${disabledFeatures}"/>
         <property name="notifyRecordingIsOn" value="${notifyRecordingIsOn}"/>
+        <property name="extractPresentationSpeakerNotes" value="${extractPresentationSpeakerNotes:false}"/>
         <property name="defaultKeepEvents" value="${defaultKeepEvents}"/>
         <property name="allowRevealOfBBBVersion" value="${allowRevealOfBBBVersion}"/>
         <property name="allowOverrideClientSettingsOnCreateCall" value="${allowOverrideClientSettingsOnCreateCall}"/>
+        <property name="clientSettingsOverrideStrictValidation" value="${clientSettingsOverrideStrictValidation}"/>
+        <property name="clientSettingsFilePath" value="${clientSettingsFilePath}"/>
         <property name="pluginManifests" value="${pluginManifests}"/>
         <property name="pluginManifestsFetchUrlResponseTimeout" value="${pluginManifestsFetchUrlResponseTimeout}"/>
         <property name="maxPluginManifestsFetchUrlPayloadSize" value="${maxPluginManifestsFetchUrlPayloadSize}"/>
+        <property name="clientSettingsOverrideJsonUrlResponseTimeout" value="${clientSettingsOverrideJsonUrlResponseTimeout}"/>
+        <property name="maxClientSettingsOverrideJsonUrlPayloadSize" value="${maxClientSettingsOverrideJsonUrlPayloadSize}"/>
         <property name="html5PluginSdkVersion" value="${html5PluginSdkVersion}"/>
         <property name="pluginUtils" ref="pluginUtils"/>
+        <property name="clientSettingsOverrideUrlValidator" ref="clientSettingsOverrideUrlValidator"/>
+        <property name="pluginUrlValidator" ref="pluginRedirectValidator"/>
+        <property name="redirectFollower" ref="redirectFollower"/>
+        <property name="secureUrlDownloader" ref="secureUrlDownloader"/>
         <property name="maxNumPages" value="${maxNumPages}"/>
         <property name="getJoinUrlUserdataBlocklist" value="${getJoinUrlUserdataBlocklist}"/>
     </bean>
@@ -230,6 +312,8 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
         <property name="presentationBaseUrl" value="${presentationBaseURL}"/>
         <property name="preUploadedPresentationOverrideDefault" value="${beans.presentationService.preUploadedPresentationOverrideDefault}"/>
         <property name="scanUploadedPresentationFiles" value="${scanUploadedPresentationFiles}"/>
+        <property name="pageTokenSecret" ref="pageTokenKey"/>
+        <property name="numDownloadThreads" value="${numPresentationDownloadThreads}"/>
     </bean>
 
     <bean id="pdfPageDownscaler" class="org.bigbluebutton.presentation.imp.PdfPageDownscaler">

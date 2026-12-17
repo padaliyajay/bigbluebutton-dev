@@ -19,6 +19,7 @@ export interface MeetingStaticData {
   customLogoUrl: string | null;
   customDarkLogoUrl: string | null;
   notifyRecordingIsOn: boolean;
+  notifyRecordingAppend: string;
   presentationUploadExternalDescription: string;
   presentationUploadExternalUrl: string;
   recordingPolicies: {
@@ -37,6 +38,7 @@ export interface MeetingStaticData {
     meetingLayout: string;
     moderatorsCanMuteAudio: boolean;
     moderatorsCanUnmuteAudio: boolean;
+    requireUserConsentBeforeUnmuting: boolean;
     userCameraCap: number;
     webcamsOnlyForModerator: boolean;
     guestLobbyMessage: string | null;
@@ -48,7 +50,7 @@ export interface MeetingStaticData {
     captureSlides: boolean;
     captureSlidesFilename: string;
     freeJoin: boolean;
-    parentId: string;
+    parentMeetingId: string;
     privateChatEnabled: boolean;
     record: boolean;
     sequence: number;

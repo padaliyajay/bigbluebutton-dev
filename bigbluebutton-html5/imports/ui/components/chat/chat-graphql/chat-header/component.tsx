@@ -1,97 +1,52 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import { useMutation, useQuery } from '@apollo/client';
 import { defineMessages, useIntl } from 'react-intl';
 import { GET_CHAT_DATA, GetChatDataResponse, CLOSE_PRIVATE_CHAT_MUTATION } from './queries';
-import closePrivateChat from './services';
-import { layoutSelect, layoutDispatch } from '../../../layout/context';
-import { useShortcut } from '../../../../core/hooks/useShortcut';
-import { Layout } from '../../../layout/layoutTypes';
-import { ACTIONS, PANELS } from '../../../layout/enums';
-import ChatActions from './chat-actions/component';
-import { ChatHeader as Header } from '../chat-message-list/page/chat-message/styles';
+import { layoutSelect, layoutDispatch } from '/imports/ui/components/layout/context';
+import { useShortcut } from '/imports/ui/core/hooks/useShortcut';
+import { Layout } from '/imports/ui/components/layout/layoutTypes';
+import { PANELS } from '/imports/ui/components/layout/enums';
+import PanelHeader from '/imports/ui/components/common/panel-header/component';
+import Styled from './styles';
 
 interface ChatHeaderProps {
   chatId: string;
   isPublicChat: boolean;
   title: string;
-  isRTL: boolean;
 }
 
 const intlMessages = defineMessages({
-  closeChatLabel: {
-    id: 'app.chat.closeChatLabel',
-    description: 'aria-label for closing chat button',
+  genericMinimizePanel: {
+    id: 'app.sidebarContent.minimizePanelLabel',
+    description: 'Generic minimize label for panels',
   },
-  hideChatLabel: {
-    id: 'app.chat.hideChatLabel',
-    description: 'aria-label for hiding chat button',
+  messagesTitle: {
+    id: 'app.userList.messagesTitle',
+    description: 'Title for the messages list',
   },
-  titlePublic: {
-    id: 'app.chat.titlePublic',
-    description: 'Public chat title',
-  },
-  titlePrivate: {
-    id: 'app.chat.titlePrivate',
-    description: 'Private chat title',
-  },
+
 });
 
 const ChatHeader: React.FC<ChatHeaderProps> = ({
-  chatId, isPublicChat, title, isRTL,
+  chatId, isPublicChat, title,
 }) => {
   const HIDE_CHAT_AK = useShortcut('hideprivatechat');
-  const CLOSE_CHAT_AK = useShortcut('closeprivatechat');
   const layoutContextDispatch = layoutDispatch();
-  const intl = useIntl();
   const [updateVisible] = useMutation(CLOSE_PRIVATE_CHAT_MUTATION);
+
+  const onBeforeClose = useCallback(() => {
+    updateVisible({ variables: { chatId, visible: false } });
+  }, [updateVisible, layoutContextDispatch, chatId]);
+
   return (
-    <Header
-      isRTL={isRTL}
-      data-test="chatTitle"
-      leftButtonProps={{
-        accessKey: chatId !== 'public' ? HIDE_CHAT_AK : null,
-        'aria-label': intl.formatMessage(intlMessages.hideChatLabel, { chatName: title }),
-        'data-test': isPublicChat ? 'hidePublicChat' : 'hidePrivateChat',
-        label: title,
-        onClick: () => {
-          layoutContextDispatch({
-            type: ACTIONS.SET_SIDEBAR_CONTENT_IS_OPEN,
-            value: false,
-          });
-          layoutContextDispatch({
-            type: ACTIONS.SET_ID_CHAT_OPEN,
-            value: '',
-          });
-          layoutContextDispatch({
-            type: ACTIONS.SET_SIDEBAR_CONTENT_PANEL,
-            value: PANELS.NONE,
-          });
-        },
-      }}
-      rightButtonProps={{
-        accessKey: CLOSE_CHAT_AK,
-        'aria-label': intl.formatMessage(intlMessages.closeChatLabel, { chatName: title }),
-        'data-test': 'closePrivateChat',
-        icon: 'close',
-        label: intl.formatMessage(intlMessages.closeChatLabel, { chatName: title }),
-        onClick: () => {
-          updateVisible({ variables: { chatId, visible: false } });
-          closePrivateChat(chatId);
-          layoutContextDispatch({
-            type: ACTIONS.SET_SIDEBAR_CONTENT_IS_OPEN,
-            value: false,
-          });
-          layoutContextDispatch({
-            type: ACTIONS.SET_ID_CHAT_OPEN,
-            value: '',
-          });
-          layoutContextDispatch({
-            type: ACTIONS.SET_SIDEBAR_CONTENT_PANEL,
-            value: PANELS.NONE,
-          });
-        },
-      }}
-      customRightButton={isPublicChat ? <ChatActions /> : null}
+    <PanelHeader
+      panelId={PANELS.CHAT}
+      title={title}
+      dataTest="chatTitle"
+      closeButtonDataTest={isPublicChat ? 'hidePublicChat' : 'hidePrivateChat'}
+      closeButtonProps={{ accessKey: HIDE_CHAT_AK }}
+      onBeforeClose={onBeforeClose}
+      customRightButton={isPublicChat ? <Styled.ChatActionsContainer /> : null}
     />
   );
 };
@@ -103,7 +58,6 @@ const isChatResponse = (data: unknown): data is GetChatDataResponse => {
 const ChatHeaderContainer: React.FC = () => {
   const intl = useIntl();
   const idChatOpen = layoutSelect((i: Layout) => i.idChatOpen);
-  const isRTL = layoutSelect((i: Layout) => i.isRTL);
 
   const {
     data: chatData,
@@ -131,8 +85,7 @@ const ChatHeaderContainer: React.FC = () => {
     );
   }
   const isPublicChat = chatData.chat[0]?.public;
-  const title = isPublicChat ? intl.formatMessage(intlMessages.titlePublic)
-    : intl.formatMessage(intlMessages.titlePrivate, { participantName: chatData?.chat[0]?.participant?.name });
+  const title = intl.formatMessage(intlMessages.messagesTitle);
   return (
     <>
       <h2 className="sr-only">{title}</h2>
@@ -140,7 +93,6 @@ const ChatHeaderContainer: React.FC = () => {
         chatId={idChatOpen}
         isPublicChat={isPublicChat}
         title={title}
-        isRTL={isRTL}
       />
     </>
   );

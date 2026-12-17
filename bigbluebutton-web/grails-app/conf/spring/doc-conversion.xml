@@ -21,9 +21,9 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
 <beans xmlns="http://www.springframework.org/schema/beans"
        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xsi:schemaLocation="http://www.springframework.org/schema/beans
-			http://www.springframework.org/schema/beans/spring-beans-2.5.xsd">
+			https://www.springframework.org/schema/beans/spring-beans.xsd">
 
-    <bean class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer">
+    <bean class="org.springframework.context.support.PropertySourcesPlaceholderConfigurer">
         <property name="locations">
             <list>
                 <value>classpath:bigbluebutton.properties</value>
@@ -34,11 +34,32 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
         <property name="ignoreUnresolvablePlaceholders" value="true" />
     </bean>
 
+    <!-- Per-meeting cap on presentations entering the conversion pipeline, enforced in
+         DocumentConversionServiceImp.processDocument. Separate instance from
+         insertDocumentRateLimiter: that one counts API calls, this one counts presentations.
+         Keep the placeholder defaults in step with bigbluebutton.properties. -->
+    <bean id="presentationConversionRateLimiter" class="org.bigbluebutton.api.util.RequestRateLimiter"
+          init-method="start" destroy-method="stop">
+        <property name="maxRequests" value="${presentationConversionMaxRequests:20}"/>
+        <property name="windowSec" value="${presentationConversionRateWindowSec:60}"/>
+    </bean>
+
+    <!-- Presentations bbb-apps-akka refused after their conversion started: conversion stops
+         scheduling pages for them and their directory is deleted after maxPageConversionTime. -->
+    <bean id="rejectedPresentationRegistry" class="org.bigbluebutton.presentation.RejectedPresentationRegistry"
+          init-method="start" destroy-method="stop">
+        <property name="presentationDir" value="${presentationDir}"/>
+        <property name="maxPageConversionTime" value="${maxPageConversionTime}"/>
+    </bean>
+
     <bean id="documentConversionService" class="org.bigbluebutton.presentation.DocumentConversionServiceImp">
         <property name="bbbWebApiGWApp" ref="bbbWebApiGWApp"/>
         <property name="officeToPdfConversionService" ref="officeToPdfConversionService"/>
         <property name="presentationFileProcessor" ref="presentationFileProcessor"/>
         <property name="slidesGenerationProgressNotifier" ref="slidesGenerationProgressNotifier"/>
+        <property name="maxPageConversionTime" value="${maxPageConversionTime}"/>
+        <property name="conversionRateLimiter" ref="presentationConversionRateLimiter"/>
+        <property name="meetingService" ref="meetingService"/>
     </bean>
 
     <bean id="officeDocumentValidator" class="org.bigbluebutton.presentation.imp.OfficeDocumentValidator2">
@@ -76,6 +97,10 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
         <property name="wait" value="${imageResizeWait}"/>
     </bean>
 
+    <bean id="imageResolutionService" class="org.bigbluebutton.presentation.imp.ImageResolutionService">
+        <property name="wait" value="${detectImageDimensionsTimeout}"/>
+    </bean>
+
     <bean id="pageCounterService" class="org.bigbluebutton.presentation.imp.PageCounterService">
         <property name="pageCounter" ref="pageCounter"/>
     </bean>
@@ -83,24 +108,27 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
     <bean id="thumbCreator" class="org.bigbluebutton.presentation.imp.ThumbnailCreatorImp">
         <property name="imageMagickDir" value="${imageMagickDir}"/>
         <property name="blankThumbnail" value="${BLANK_THUMBNAIL}"/>
-        <property name="execTimeout" value="${thumbnailCreationExecTimeoutInMs}"/>
+        <property name="execTimeout" value="${thumbnailCreationExecTimeout}"/>
     </bean>
 
     <bean id="pngCreator" class="org.bigbluebutton.presentation.imp.PngCreatorImp">
         <property name="blankPng" value="${BLANK_PNG}"/>
         <property name="slideWidth" value="${pngSlideWidth}"/>
         <property name="convTimeout" value="${pngCreationConversionTimeout}"/>
-        <property name="execTimeout" value="${pngCreationExecTimeoutInMs}"/>
+        <property name="execTimeout" value="${pngCreationExecTimeout}"/>
     </bean>
 
     <bean id="textFileCreator" class="org.bigbluebutton.presentation.imp.TextFileCreatorImp">
-        <property name="execTimeout" value="${textFileCreationExecTimeoutInMs}"/>
+        <property name="execTimeout" value="${textFileCreationExecTimeout}"/>
     </bean>
 
     <bean id="svgImageCreator" class="org.bigbluebutton.presentation.imp.SvgImageCreatorImp">
     	<property name="slidesGenerationProgressNotifier" ref="slidesGenerationProgressNotifier"/>
         <property name="imageTagThreshold" value="${imageTagThreshold}"/>
+        <property name="useTagThreshold" value="${useTagThreshold}"/>
         <property name="pathsThreshold" value="${placementsThreshold}"/>
+        <property name="maskTagThreshold" value="${maskTagThreshold:0}"/>
+        <property name="filterTagThreshold" value="${filterTagThreshold:1}"/>
         <property name="blankSvg" value="${BLANK_SVG}"/>
         <property name="convPdfToSvgTimeout" value="${svgConversionTimeout}"/>
         <property name="pdfFontsTimeout" value="${pdfFontsTimeout}"/>
@@ -109,14 +137,17 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
         <property name="forceRasterizeSlides" value="${forceRasterizeSlides}"/>
         <property name="pngWidthRasterizedSlides" value="${pngWidthRasterizedSlides}"/>
         <property name="imageResizer" ref="imageResizer"/>
+        <property name="imageResolutionService" ref="imageResolutionService"/>
+        <property name="maxBigSvgSize" value="${maxBigSvgSize}"/>
     </bean>
 
     <bean id="generatedSlidesInfoHelper" class="org.bigbluebutton.presentation.GeneratedSlidesInfoHelperImp"/>
 
     <bean id="pdfSlidesGenerationService"
-          class="org.bigbluebutton.presentation.imp.PdfSlidesGenerationService">
+          class="org.bigbluebutton.presentation.imp.PdfSlidesGenerationService" destroy-method="stop">
         <constructor-arg index="0" value="${numConversionThreads}"/>
         <property name="presentationConversionCompletionService" ref="presentationConversionCompletionService"/>
+        <property name="rejectedPresentationRegistry" ref="rejectedPresentationRegistry"/>
     </bean>
 
     <bean id="presentationFileProcessor"
@@ -127,7 +158,6 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
         <property name="textFileCreator" ref="textFileCreator"/>
         <property name="svgImageCreator" ref="svgImageCreator"/>
         <property name="pageExtractor" ref="pageExtractor"/>
-        <property name="maxConversionTime" value="${maxConversionTime}"/>
         <property name="bigPdfSize" value="${bigPdfSize}"/>
         <property name="maxBigPdfPageSize" value="${maxBigPdfPageSize}"/>
         <property name="slidesGenerationProgressNotifier" ref="slidesGenerationProgressNotifier"/>
@@ -137,6 +167,7 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
         <property name="counterService" ref="pageCounterService"/>
         <property name="pdfSlidesGenerationService" ref="pdfSlidesGenerationService"/>
         <property name="s3FileManager" ref="s3FileManager"/>
+        <property name="rejectedPresentationRegistry" ref="rejectedPresentationRegistry"/>
     </bean>
 
     <bean id="imageSlidesGenerationService"
@@ -145,9 +176,9 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
         <property name="thumbnailCreator" ref="thumbCreator"/>
         <property name="pngCreator" ref="pngCreator"/>
         <property name="textFileCreator" ref="textFileCreator"/>
-        <property name="maxConversionTime" value="${maxConversionTime}"/>
         <property name="slidesGenerationProgressNotifier" ref="slidesGenerationProgressNotifier"/>
         <property name="imageResizer" ref="imageResizer"/>
+        <property name="imageResolutionService" ref="imageResolutionService"/>
         <property name="maxImageWidth" value="${maxImageWidth}"/>
         <property name="maxImageHeight" value="${maxImageHeight}"/>
         <property name="generatePngs" value="${generatePngs}"/>
@@ -165,6 +196,7 @@ with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
           init-method="start" destroy-method="stop">
         <property name="slidesGenerationProgressNotifier" ref="slidesGenerationProgressNotifier"/>
         <property name="s3FileManager" ref="s3FileManager"/>
+        <property name="rejectedPresentationRegistry" ref="rejectedPresentationRegistry"/>
     </bean>
 
 </beans>

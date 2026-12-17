@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useMutation } from '@apollo/client';
 import { muteAway } from '/imports/ui/components/audio/audio-graphql/audio-controls/input-stream-live-selector/service';
 import useToggleVoice from '/imports/ui/components/audio/audio-graphql/hooks/useToggleVoice';
-import { SET_AWAY } from '/imports/ui/components/user-list/user-list-content/user-participants/user-list-participants/user-actions/mutations';
+import { SET_AWAY } from '/imports/ui/components/user-list/user-list-participants/list-item/mutations';
 import useWhoIsUnmuted from '/imports/ui/core/hooks/useWhoIsUnmuted';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
 import Auth from '/imports/ui/services/auth';
@@ -11,12 +11,12 @@ import { UserStatusEnum } from 'bigbluebutton-html-plugin-sdk/dist/cjs/ui-comman
 
 const PluginUserStatusUiCommandsHandler = () => {
   const [setAway] = useMutation(SET_AWAY);
-  const { data: unmutedUsers } = useWhoIsUnmuted();
+  const { data: unmuted } = useWhoIsUnmuted(Auth.userID as string);
   const { data: currentUserData } = useCurrentUser((user) => ({
     away: user.away,
   }));
   const voiceToggle = useToggleVoice();
-  const muted = !unmutedUsers[Auth.userID as string];
+  const muted = !unmuted;
 
   const handleUserStatusAway = (event: CustomEvent<SetAwayStatusCommandArguments>) => {
     const { away: targetAwayStatus } = event.detail;
@@ -46,7 +46,7 @@ const PluginUserStatusUiCommandsHandler = () => {
         handleUserStatusAway as EventListener,
       );
     };
-  }, [unmutedUsers, currentUserData]);
+  }, [muted, currentUserData]);
   return null;
 };
 

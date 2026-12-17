@@ -1,16 +1,16 @@
 package main
 
 import (
+	"fmt"
+	"net/http"
+
 	"bbb-graphql-middleware/config"
 	"bbb-graphql-middleware/internal/common"
 	"bbb-graphql-middleware/internal/websrv"
-	"context"
-	"errors"
-	"fmt"
+
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	log "github.com/sirupsen/logrus"
-	"net/http"
-	"time"
+	"golang.org/x/time/rate"
 )
 
 func main() {
@@ -28,13 +28,23 @@ func main() {
 	log.SetFormatter(&log.JSONFormatter{})
 	log := log.WithField("_routine", "main")
 
+	// Refuse to start on a configuration that expresses the not-in-meeting rule two ways at once.
+	if err := config.ValidateSubscriptionLists(); err != nil {
+		log.Fatalf("Invalid subscription configuration: %v", err)
+	}
+
+	common.RegisterMetrics()
+	common.InitMetricOperationNames()
+	websrv.RegisterConnectionMetrics()
+
 	common.InitUniqueID()
 	log = log.WithField("graphql-middleware-uid", common.GetUniqueID())
 
 	log.Infof("Logger level=%v", log.Logger.Level)
 
-	// Listen msgs from akka (for example to invalidate connection)
-	go websrv.StartRedisListener()
+	// Keep the HTTP port closed until Redis is subscribed so clients keep retrying.
+	subscriber := websrv.WaitForRedisSubscription()
+	go websrv.ListenRedisMessages(subscriber)
 
 	if cfg.Server.JsonPatchDisabled {
 		log.Infof("Json Patch Disabled!")
@@ -45,25 +55,9 @@ func main() {
 
 	// Websocket listener
 
-	rateLimiter := common.NewCustomRateLimiter(cfg.Server.MaxConnectionsPerSecond)
-	http.HandleFunc("/graphql", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
-		defer cancel()
+	rateLimiter := rate.NewLimiter(rate.Limit(cfg.Server.MaxConnectionsPerSecond), cfg.Server.MaxConnectionsPerSecond)
 
-		common.HttpConnectionGauge.Inc()
-		common.HttpConnectionCounter.Inc()
-		defer common.HttpConnectionGauge.Dec()
-
-		if err := rateLimiter.Wait(ctx); err != nil {
-			if !errors.Is(err, context.Canceled) {
-				http.Error(w, "Request cancelled or rate limit exceeded", http.StatusTooManyRequests)
-			}
-
-			return
-		}
-
-		websrv.ConnectionHandler(w, r)
-	})
+	http.HandleFunc("/graphql", websrv.RateLimitedConnectionHandler(rateLimiter, websrv.ConnectionHandler))
 
 	http.HandleFunc("/graphql-reconnection", websrv.ReconnectionHandler)
 

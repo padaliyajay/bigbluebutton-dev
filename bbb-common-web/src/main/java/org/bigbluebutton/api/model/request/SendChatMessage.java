@@ -1,14 +1,16 @@
 package org.bigbluebutton.api.model.request;
 
+import org.bigbluebutton.api.model.constraint.ContentTypeConstraint;
 import org.bigbluebutton.api.model.constraint.MeetingIDConstraint;
-import org.bigbluebutton.api.model.constraint.MeetingNameConstraint;
 import org.bigbluebutton.api.model.constraint.NotNull;
 import org.bigbluebutton.api.model.constraint.Size;
 import org.bigbluebutton.api.model.shared.Checksum;
-
-import javax.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.Collections;
 import java.util.Map;
+import java.util.Set;
 
+@ContentTypeConstraint
 public class SendChatMessage extends RequestWithChecksum<SendChatMessage.Params> {
 
     public enum Params implements RequestParameters {
@@ -23,17 +25,23 @@ public class SendChatMessage extends RequestWithChecksum<SendChatMessage.Params>
         public String getValue() { return value; }
     }
 
+    @NotNull(key = "missingParamMeetingID", message = "You must provide a meeting ID")
     @MeetingIDConstraint
     private String meetingID;
 
     private String userName;
 
-    @NotNull(message = "You must provide the param message")
+    @NotNull(key = "missingParamMessage", message = "You must provide the param message")
     @Size(min = 1, max = 500, message = "Param message must be between 1 and 500 characters")
     private String message;
 
     public SendChatMessage(Checksum checksum, HttpServletRequest servletRequest) {
         super(checksum, servletRequest);
+    }
+
+    @Override
+    public Set<String> getSupportedContentTypes() {
+        return Collections.emptySet();
     }
 
     public String getMeetingID() {

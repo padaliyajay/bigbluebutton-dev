@@ -4,9 +4,10 @@ import * as uuidLib from 'uuid';
 
 import PresentationToolbarPluginStateContainer from './components/presentation-toolbar/manager';
 import UserListDropdownPluginStateContainer from './components/user-list-dropdown/manager';
-import ActionButtonDropdownPluginStateContainer from './components/action-button-dropdown/manager';
+import MediaAreaPluginStateContainer from './components/media-area/manager';
 import AudioSettingsDropdownPluginStateContainer from './components/audio-settings-dropdown/manager';
 import ActionBarPluginStateContainer from './components/action-bar/manager';
+import AppsGalleryPluginStateContainer from './components/apps-gallery/manager';
 import PresentationDropdownPluginStateContainer from './components/presentation-dropdown/manager';
 import NavBarPluginStateContainer from './components/nav-bar/manager';
 import OptionsDropdownPluginStateContainer from './components/options-dropdown/manager';
@@ -27,9 +28,10 @@ const extensibleAreaMap: ExtensibleAreaMap = {};
 const extensibleAreaComponentManagers: ExtensibleAreaComponentManager[] = [
   PresentationToolbarPluginStateContainer,
   UserListDropdownPluginStateContainer,
-  ActionButtonDropdownPluginStateContainer,
+  MediaAreaPluginStateContainer,
   AudioSettingsDropdownPluginStateContainer,
   ActionBarPluginStateContainer,
+  AppsGalleryPluginStateContainer,
   UserCameraHelperPluginStateContainer,
   PresentationDropdownPluginStateContainer,
   NavBarPluginStateContainer,

@@ -7,6 +7,7 @@ import { PANELS, ACTIONS } from '../../layout/enums';
 import { uniqueId, safeMatch } from '/imports/utils/string-utils';
 import PollService from '/imports/ui/components/poll/service';
 import Session from '/imports/ui/services/storage/in-memory';
+import deviceInfo from '/imports/utils/deviceInfo';
 
 const intlMessages = defineMessages({
   quickPollLabel: {
@@ -66,8 +67,10 @@ const QuickPollDropdown = (props) => {
   // Utility function to escape special characters for regex
   const escapeRegExp = (string) => string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-  // Function to create a regex pattern
-  const createPattern = (values) => new RegExp(`.*(${escapeRegExp(values[0])}\\/${escapeRegExp(values[1])}|${escapeRegExp(values[1])}\\/${escapeRegExp(values[0])}).*`, 'gmi');
+  // Function to create a regex pattern. Callers only check whether it matches,
+  // so it has no leading/trailing ".*" (those make a failed search on a long
+  // line take quadratic time).
+  const createPattern = (values) => new RegExp(`(${escapeRegExp(values[0])}\\/${escapeRegExp(values[1])}|${escapeRegExp(values[1])}\\/${escapeRegExp(values[0])})`, 'gmi');
 
   const yesValue = intl.formatMessage(intlMessages.yesOptionLabel);
   const noValue = intl.formatMessage(intlMessages.noOptionLabel);
@@ -97,21 +100,45 @@ const QuickPollDropdown = (props) => {
   const questionLines = [];
   let isOptionSection = false;
   const options = [];
+  const allParagraphs = []; // all paragraphs seen before the options section
 
   // Group consecutive non-option lines as question
   lines.forEach((line) => {
     const trimmedLine = line.trim();
 
     if (questionPattern.test(trimmedLine) || optionsPattern.test(trimmedLine)) {
+      // Flush any pending paragraph before switching to option mode
+      if (!isOptionSection && questionLines.length > 0) {
+        allParagraphs.push([...questionLines]);
+        questionLines.length = 0;
+      }
       // We've found explicit options (e.g., "a) Yes" or "Yes / No")
       isOptionSection = true;
       options.push(trimmedLine);
       if (basicQuestionPattern.test(trimmedLine)) questionLines.push(trimmedLine);
-    } else if (!isOptionSection && trimmedLine.length > 0) {
-      // Any non-empty line before options is considered question text
-      questionLines.push(trimmedLine);
+    } else if (!isOptionSection) {
+      if (trimmedLine.length > 0) {
+        // Any non-empty line before options is considered question text
+        questionLines.push(trimmedLine);
+      } else if (questionLines.length > 0) {
+        // Blank line ends a paragraph — save it and start fresh
+        allParagraphs.push([...questionLines]);
+        questionLines.length = 0;
+      }
     }
   });
+
+  // Flush remaining lines if no options section was found (e.g. Typed Response)
+  if (!isOptionSection && questionLines.length > 0) {
+    allParagraphs.push([...questionLines]);
+    questionLines.length = 0;
+  }
+
+  // Pick the best paragraph: last one containing '?', else last paragraph
+  const questionParagraph = [...allParagraphs].reverse().find((p) => p.join(' ').includes('?'))
+    ?? allParagraphs[allParagraphs.length - 1]
+    ?? [];
+  questionLines.push(...questionParagraph);
 
   // Trim question to everything before the first '?'
   if (questionLines.length > 0) {
@@ -126,8 +153,11 @@ const QuickPollDropdown = (props) => {
   // Join lines into a single question string
   const question = [questionLines.join(' ').trim()];
 
-  const correctAnswer = lines.map(line => line.trimStart()).find((line) => line.endsWith(QUICK_POLL_CORRECT_ANSWER_SUFFIX)
-  && !question.includes(line))?.slice(0, -QUICK_POLL_CORRECT_ANSWER_SUFFIX.length);
+  const correctAnswer = lines
+    .map((line) => line.trim())
+    .find((line) => line.endsWith(QUICK_POLL_CORRECT_ANSWER_SUFFIX) && !question.includes(line))
+    ?.slice(0, -QUICK_POLL_CORRECT_ANSWER_SUFFIX.length)
+    .trim();
 
   // Check explicitly if options exist or if the question ends with '?'
   const hasExplicitQuestionMark = basicQuestionPattern.test(question);
@@ -159,7 +189,16 @@ const QuickPollDropdown = (props) => {
 
   const hasTF = safeMatch(trueFalsePatt, content, false);
 
-  const pollRegex = /\b(?:[1-9]|1[0-9]|[A-Sa-s])[.)]\s*.*/g;
+  // (?!\d) only after a numeric label's ".": dates like "13.11.25" in a
+  // slide footer are not taken as an option labelled 13, while "1)2" and
+  // letter labels such as "A)2" still start an option.
+  const pollLabel = /(?:(?:[1-9]|1[0-9])(?:\.(?!\d)|\))|[A-Sa-s][.)])/.source;
+  // An option ends on a non-space right before the next label's whitespace
+  // run, or at the end of the line. Both the "\s\s" prefix and the "\S"
+  // before the lookahead keep whitespace runs from being rescanned at every
+  // position, so matching stays linear on long lines (no lookbehind, which
+  // Safari before 16.4 cannot parse).
+  const pollRegex = new RegExp(`(?:^|\\s\\s)${pollLabel}\\s*(?:.*?\\S(?=\\s{2,}${pollLabel})|.*$)`, 'gm');
   let optionsPoll = safeMatch(pollRegex, content, []);
 
   const optionsWithLabels = [];
@@ -170,9 +209,10 @@ const QuickPollDropdown = (props) => {
 
   if (optionsPoll) {
     optionsPoll = optionsPoll.map((opt) => {
-      const cleanedOpt = opt.endsWith(QUICK_POLL_CORRECT_ANSWER_SUFFIX)
-        ? opt.slice(0, -QUICK_POLL_CORRECT_ANSWER_SUFFIX.length)
-        : opt;
+      const trimmedOpt = opt.trim();
+      const cleanedOpt = trimmedOpt.endsWith(QUICK_POLL_CORRECT_ANSWER_SUFFIX)
+        ? trimmedOpt.slice(0, -QUICK_POLL_CORRECT_ANSWER_SUFFIX.length)
+        : trimmedOpt;
 
       const formattedOpt = cleanedOpt.substring(0, MAX_CHAR_LIMIT);
       optionsWithLabels.push(formattedOpt);
@@ -180,6 +220,9 @@ const QuickPollDropdown = (props) => {
       return `\r${labelChar}.`;
     });
   }
+  const normalizedCorrectAnswer = correctAnswer && (hasYN || hasTF)
+    ? correctAnswer.replace(/^[a-zA-Z0-9][.)]\s+/, '').trim()
+    : correctAnswer;
 
   const optionGroupsWithLabels = [];
   optionsPoll.reduce((acc, currentValue) => {
@@ -223,7 +266,7 @@ const QuickPollDropdown = (props) => {
     if (isLastInteger === isCurrentInteger) {
       if (isLastInteger) {
         // Number
-        if (parseInt(currentToken, 10) > parseInt(lastToken, 10)) {
+        if (parseInt(currentToken, 10) === parseInt(lastToken, 10) + 1) {
           options.push(currentValue);
           lastElementWithLabels.push(optionsWithLabels.shift());
         } else {
@@ -234,7 +277,8 @@ const QuickPollDropdown = (props) => {
         }
       } else {
         // Alphabet
-        if (currentToken.toLowerCase().charCodeAt(0) > lastToken.toLowerCase().charCodeAt(0)) {
+        if (currentToken.toLowerCase().charCodeAt(0)
+          === lastToken.toLowerCase().charCodeAt(0) + 1) {
           options.push(currentValue);
           lastElementWithLabels.push(optionsWithLabels.shift());
         } else {
@@ -310,7 +354,7 @@ const QuickPollDropdown = (props) => {
     poll,
   }));
 
-  const pollQuestion = (question?.length > 0 && question[0]?.replace(/ *\([^)]*\) */g, '')) || '';
+  const pollQuestion = (question?.length > 0 && question[0]) || '';
 
   const slideId = currentSlide.id;
 
@@ -406,8 +450,8 @@ const QuickPollDropdown = (props) => {
                 letterAnswers,
                 pollQuestion,
                 pollData?.multiResp,
-                correctAnswer?.length > 0,
-                correctAnswer,
+                normalizedCorrectAnswer?.length > 0,
+                normalizedCorrectAnswer,
               );
             }, CANCELED_POLL_DELAY);
           }}
@@ -449,9 +493,11 @@ const QuickPollDropdown = (props) => {
     singlePollType = type;
   }
 
+  const quickPollAriaLabel = `${quickPollLabel} – ${intl.formatMessage(intlMessages.quickPollLabel)}`;
+
   let btn = (
     <Styled.QuickPollButton
-      aria-label={intl.formatMessage(intlMessages.quickPollLabel)}
+      aria-label={quickPollAriaLabel}
       label={quickPollLabel}
       tooltipLabel={intl.formatMessage(intlMessages.quickPollLabel)}
       onClick={() => {
@@ -468,8 +514,8 @@ const QuickPollDropdown = (props) => {
               answers,
               pollQuestion,
               multiResponse,
-              correctAnswer?.length > 0,
-              correctAnswer,
+              normalizedCorrectAnswer?.length > 0,
+              normalizedCorrectAnswer,
             );
           } else {
             startPoll(
@@ -478,13 +524,13 @@ const QuickPollDropdown = (props) => {
               (optionGroupsWithLabels[0] || []),
               pollQuestion,
               multiResponse,
-              correctAnswer?.length > 0,
-              correctAnswer,
+              normalizedCorrectAnswer?.length > 0,
+              normalizedCorrectAnswer,
             );
           }
         }, CANCELED_POLL_DELAY);
       }}
-      size="lg"
+      size={deviceInfo.isMobile ? 'md' : 'lg'}
       data-test="quickPollBtn"
       color="primary"
     />
@@ -496,11 +542,11 @@ const QuickPollDropdown = (props) => {
   if (usePollDropdown) {
     btn = (
       <Styled.QuickPollButton
-        aria-label={intl.formatMessage(intlMessages.quickPollLabel)}
+        aria-label={quickPollAriaLabel}
         label={quickPollLabel}
         tooltipLabel={intl.formatMessage(intlMessages.quickPollLabel)}
         onClick={() => null}
-        size="lg"
+        size={deviceInfo.isMobile ? 'md' : 'lg'}
         data-test="yesNoQuickPoll"
       />
     );

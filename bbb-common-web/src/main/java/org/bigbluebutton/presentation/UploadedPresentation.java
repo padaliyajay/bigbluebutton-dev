@@ -35,6 +35,7 @@ public final class UploadedPresentation {
   private String uploadedFileHash;
   private String fileType = "unknown";
   private int numberOfPages = 0;
+  private boolean extractSpeakerNotes = false;
   private String conversionStatus;
   private String filenameConverted;
   private final String baseUrl;
@@ -43,8 +44,10 @@ public final class UploadedPresentation {
   private boolean current = false;
   private String authzToken;
   private boolean conversionStarted = false;
+  private long maxPageConversionTime;
 
   private boolean defaultPresentation;
+  private boolean systemUpload = false;
 
   public UploadedPresentation(String podId,
                               String meetingId,
@@ -168,6 +171,14 @@ public final class UploadedPresentation {
     this.numberOfPages = numberOfPages;
   }
 
+  public boolean isExtractSpeakerNotes() {
+    return extractSpeakerNotes;
+  }
+
+  public void setExtractSpeakerNotes(boolean extractSpeakerNotes) {
+    this.extractSpeakerNotes = extractSpeakerNotes;
+  }
+
   public String getConversionStatus() {
     return conversionStatus;
   }
@@ -224,6 +235,14 @@ public final class UploadedPresentation {
     return defaultPresentation;
   }
 
+  public boolean isSystemUpload() {
+    return systemUpload;
+  }
+
+  public void setSystemUpload(boolean systemUpload) {
+    this.systemUpload = systemUpload;
+  }
+
   public String getFilenameConverted() {
     if (filenameConverted != null) {
       return filenameConverted;
@@ -235,5 +254,21 @@ public final class UploadedPresentation {
   public void generateFilenameConverted(String newExtension) {
     String nameWithoutExtension = FilenameUtils.removeExtension(name);
     this.filenameConverted = nameWithoutExtension.concat("." + newExtension);
+  }
+
+  public long getMaxPageConversionTime() {
+    return maxPageConversionTime;
+  }
+
+  public void setMaxPageConversionTime(long maxPageConversionTime) {
+    if (maxPageConversionTime <= 0) maxPageConversionTime = 30L;
+    this.maxPageConversionTime = maxPageConversionTime;
+  }
+
+  public long getMaxTotalConversionTime() {
+    if (numberOfPages == 0) {
+      return maxPageConversionTime;
+    }
+    return maxPageConversionTime * numberOfPages;
   }
 }

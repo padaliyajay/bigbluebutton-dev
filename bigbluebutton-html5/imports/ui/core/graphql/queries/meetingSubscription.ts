@@ -10,6 +10,7 @@ const MEETING_SUBSCRIPTION = gql`
           disableNotes
           disablePrivateChat
           disablePublicChat
+          presenterPolicy
           hasActiveLockSetting
           hideUserList
           hideViewersCursor
@@ -38,6 +39,8 @@ const MEETING_SUBSCRIPTION = gql`
         usersPolicies {
           guestPolicy
           guestLobbyMessage
+          webcamsOnlyForModerator
+          multiUserWhiteboardEnabled
         }
         layout {
           cameraDockAspectRatio
@@ -47,9 +50,10 @@ const MEETING_SUBSCRIPTION = gql`
           currentLayoutType
           presentationMinimized
           propagateLayout
+          setByUserId
           updatedAt
         }
-        
+
         breakoutRoomsCommonProperties {
           durationInSeconds
           freeJoin

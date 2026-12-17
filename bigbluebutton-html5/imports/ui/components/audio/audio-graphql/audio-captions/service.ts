@@ -4,15 +4,25 @@ import { useIsLiveTranscriptionEnabled } from '/imports/ui/services/features';
 import getFromUserSettings from '/imports/ui/services/users-settings';
 import { Caption } from './live/queries';
 import Session from '/imports/ui/services/storage/in-memory';
-import { hasSpeechRecognitionSupport } from './speech/service';
+import {
+  hasOnDeviceSupport,
+  hasSpeechRecognitionSupport,
+  isCloudFallbackAllowed,
+  isOnDeviceTranscription,
+  useOnDeviceLanguages,
+} from './speech/service';
+
+export const captionLimit = () => {
+  const CAPTIONS_CONFIG = window.meetingClientSettings.public.captions;
+  return CAPTIONS_CONFIG.captionLimit;
+};
 
 export const splitTranscript = (obj: Caption) => {
   const CAPTIONS_CONFIG = window.meetingClientSettings.public.captions;
   const CHARACTERS_PER_LINE = CAPTIONS_CONFIG.lineLimit;
   const LINES_PER_MESSAGE = CAPTIONS_CONFIG.lines;
-  const CAPTION_LIMIT = CAPTIONS_CONFIG.captionLimit;
 
-  let transcripts = [];
+  const transcripts = [];
   const words = obj.captionText.split(' ');
 
   let currentLine = '';
@@ -37,10 +47,6 @@ export const splitTranscript = (obj: Caption) => {
     transcripts.push(result);
   }
   transcripts.push(currentLine.trim());
-
-  // If there are more caption objects than CAPTION_LIMIT
-  // just get the last N captions
-  transcripts = transcripts.slice(-CAPTION_LIMIT);
 
   let i = 0;
   return transcripts.map((t) => {
@@ -79,6 +85,22 @@ export const getSpeechVoices = () => {
   );
 };
 
+// The languages to offer: getSpeechVoices(), but with local or auto the configured languages the
+// browser can transcribe on the device. With auto, also the ones it cannot, as getSpeechVoices()
+// offers them for cloud. undefined while checking.
+export const useSpeechVoices = (): string[] | null | undefined => {
+  const onDevice = isWebSpeechApi() && isOnDeviceTranscription() && hasOnDeviceSupport()
+    && hasSpeechRecognitionSupport();
+  const LANGUAGES = window.meetingClientSettings.public.app.audioCaptions.language.available;
+  const onDeviceVoices = useOnDeviceLanguages(LANGUAGES, onDevice);
+
+  if (!onDevice) return getSpeechVoices();
+  if (!onDeviceVoices || !isCloudFallbackAllowed()) return onDeviceVoices;
+
+  const cloudVoices = getSpeechVoices() || [];
+  return LANGUAGES.filter((locale) => onDeviceVoices.includes(locale) || cloudVoices.includes(locale));
+};
+
 export const setAudioCaptions = (value: boolean) => {
   setAudioCaptionEnable(value);
   // @ts-ignore - Exist while we have meteor in the project
@@ -105,14 +127,32 @@ export const getLocaleName = (locale: string) => {
     return '';
   }
 
-  const languageNames = new Intl.DisplayNames([locale], {
-    type: 'language',
-  });
-  return languageNames.of(locale);
+  try {
+    const languageNames = new Intl.DisplayNames([locale], {
+      type: 'language',
+    });
+    return languageNames.of(locale) ?? locale;
+  } catch {
+    return locale;
+  }
+};
+
+export const getCaptionsTermsLink = (locale: string) => {
+  const DEFAULT_LOCALE = 'en-US';
+  // @ts-ignore
+  const terms = window.meetingClientSettings.public.app.audioCaptions.terms || {};
+  if (Object.keys(terms).includes(locale)) return terms[locale];
+  return terms[DEFAULT_LOCALE];
+};
+
+export const showInSidebarNavigation = () => {
+  const SHOW_IN_SIDEBAR_NAVIGATION = window.meetingClientSettings.public.app.audioCaptions.showInSidebarNavigation;
+  return SHOW_IN_SIDEBAR_NAVIGATION;
 };
 
 export default {
   getSpeechVoices,
+  useSpeechVoices,
   useIsAudioTranscriptionEnabled,
   setUserLocaleProperty,
   setSpeechLocale,
@@ -122,4 +162,7 @@ export default {
   isGladia,
   splitTranscript,
   getLocaleName,
+  getCaptionsTermsLink,
+  showInSidebarNavigation,
+  captionLimit,
 };

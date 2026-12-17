@@ -4,6 +4,8 @@ import {
   toastIconSide,
   smPaddingX,
   smPaddingY,
+  contentSidebarMarginToMedia,
+  lgBorderRadius,
 } from '/imports/ui/stylesheets/styled-components/general';
 import {
   colorPrimary,
@@ -16,14 +18,9 @@ import {
 } from '/imports/ui/stylesheets/styled-components/typography';
 import FullscreenButtonContainer from '/imports/ui/components/common/fullscreen-button/container';
 import ToastStyled from '/imports/ui/components/common/toast/styles';
+import VisuallyHiddenStyles from '/imports/ui/components/common/visually-hidden/styles';
 
-const VisuallyHidden = styled.span`
-  position: absolute;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  height: 1px; width: 1px;
-  margin: -1px; padding: 0; border: 0;
-`;
+const { VisuallyHidden } = VisuallyHiddenStyles;
 
 const PresentationSvg = styled.svg`
   object-fit: contain;
@@ -141,6 +138,7 @@ const Presentation = styled.div`
   width: 100%;
   overflow: hidden;
   position: relative;
+  border-radius: ${lgBorderRadius};
 `;
 
 const SvgContainer = styled.div`
@@ -160,10 +158,14 @@ const WhiteboardSizeAvailable = styled.div`
 
 const PresentationToolbar = styled.div`
   display: flex;
+  justify-content: center;
   overflow-x: visible;
   order: 2;
   position: absolute;
   bottom: 0;
+  left: 0;
+  width: 100%;
+  pointer-events: none;
   z-index: 0;
 `;
 

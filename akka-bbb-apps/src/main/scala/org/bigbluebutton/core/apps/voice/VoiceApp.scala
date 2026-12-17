@@ -162,9 +162,16 @@ object VoiceApp extends SystemConfiguration {
       voiceUserId: String,
       muted:       Boolean
   )(implicit context: ActorContext): Unit = {
+    val wasTalking = VoiceUsers.findWithVoiceUserId(liveMeeting.voiceUsers, voiceUserId).exists(_.talking)
+
     for {
       mutedUser <- VoiceUsers.userMuted(liveMeeting.voiceUsers, voiceUserId, muted)
     } yield {
+      // userMuted clears talking: announce that the talk ended at the mute.
+      if (muted && wasTalking) {
+        broadcastTalkingChanged(liveMeeting, outGW, mutedUser, talking = false)
+      }
+
       if (!muted) {
         // Make sure lock settings are in effect (ralam dec 6, 2019)
         LockSettingsUtil.enforceLockSettingsForVoiceUser(
@@ -199,6 +206,16 @@ object VoiceApp extends SystemConfiguration {
           liveMeeting.props.voiceProp.voiceConf,
           outGW
         )
+
+        val eventUserVoiceStatus = MsgBuilder.buildUserVoiceStateEvtMsg(
+          liveMeeting.props.meetingProp.intId,
+          liveMeeting.props.voiceProp.voiceConf,
+          mutedUser.intId,
+          Some(mutedUser),
+          leftVoiceConf = false,
+          hideUserList = MeetingStatus2x.getPermissions(liveMeeting.status).hideUserList
+        )
+        outGW.send(eventUserVoiceStatus)
       }
     }
   }
@@ -227,6 +244,27 @@ object VoiceApp extends SystemConfiguration {
               VoiceUsers.setLastStatusUpdate(liveMeeting.voiceUsers, vu)
             }
 
+            // Talking is edge-triggered (FS only emits start/stop-talking
+            // transitions), so a missed or overridden edge vent would
+            // desync until the next transition, which never comes if the
+            // member kept talking throughout. Reconcile talking state here
+            // as well.
+            for {
+              current <- VoiceUsers.findWithVoiceUserId(
+                liveMeeting.voiceUsers,
+                cvu.voiceUserId
+              )
+            } yield {
+              if (current.talking != cvu.talking) {
+                handleUserTalking(
+                  liveMeeting,
+                  outGW,
+                  cvu.voiceUserId,
+                  cvu.talking
+                )
+              }
+            }
+
             // Purge voice users that don't have a matching user record
             // Avoid this if the meeting is a breakout room since might be real
             // voice users participating
@@ -241,7 +279,22 @@ object VoiceApp extends SystemConfiguration {
               }
             }
           case None =>
-            if (!cvu.intId.startsWith(IntIdPrefixType.DIAL_IN)) {
+            if (cvu.intId.startsWith(IntIdPrefixType.DIAL_IN)) {
+              // Dial-in users get their user record from the voice join itself.
+            } else {
+              // Same rule as in UserJoinedVoiceConfEvtMsgHdlr: the VU is created
+              // either way. If orphaned, with downgraded media permissions.
+              if (liveMeeting.voiceUserReconciler.isOrphanedVoiceJoin(liveMeeting, cvu.intId)) {
+                liveMeeting.voiceUserReconciler.fenceVoiceJoin(
+                  liveMeeting,
+                  outGW,
+                  cvu.intId,
+                  cvu.voiceUserId
+                )
+              }
+              val userRole = Users2x.findWithIntId(liveMeeting.users2x, cvu.intId)
+                .map(_.role)
+                .getOrElse(Roles.VIEWER_ROLE)
               handleUserJoinedVoiceConfEvtMsg(
                 liveMeeting,
                 outGW,
@@ -252,13 +305,15 @@ object VoiceApp extends SystemConfiguration {
                 cvu.callingWith,
                 cvu.callerIdName,
                 cvu.callerIdNum,
+                role = userRole,
                 ColorPicker.nextColor(liveMeeting.props.meetingProp.intId),
+                speechLocale = "",
                 cvu.muted,
-                false,
-                false,
-                cvu.talking,
+                listenOnlyInputDevice = false,
+                deafened = false,
+                talking = cvu.talking,
                 cvu.calledInto,
-                cvu.hold,
+                hold = cvu.hold,
                 cvu.uuid,
               )
             }
@@ -286,13 +341,17 @@ object VoiceApp extends SystemConfiguration {
       userid:      String,
       liveMeeting: LiveMeeting,
       outGW:       OutMsgRouter
-  ): Unit = {
-    for {
-      u <- VoiceUsers.findWithIntId(liveMeeting.voiceUsers, userid)
-      oldU <- VoiceUsers.removeWithIntId(liveMeeting.voiceUsers, u.meetingId, u.intId)
-    } yield {
-      val event = MsgBuilder.buildEjectUserFromVoiceConfSysMsg(liveMeeting.props.meetingProp.intId, liveMeeting.props.voiceProp.voiceConf, oldU.voiceUserId)
-      outGW.send(event)
+  )(implicit context: ActorContext): Unit = {
+    VoiceUsers.findWithIntId(liveMeeting.voiceUsers, userid) foreach { u =>
+      // The replaced voice user goes without a leave: end its talk here, before
+      // removing it, so a floor release this triggers can still find it.
+      if (u.talking) {
+        broadcastTalkingChanged(liveMeeting, outGW, u, talking = false)
+      }
+      VoiceUsers.removeWithIntId(liveMeeting.voiceUsers, u.meetingId, u.intId) foreach { oldU =>
+        val event = MsgBuilder.buildEjectUserFromVoiceConfSysMsg(liveMeeting.props.meetingProp.intId, liveMeeting.props.voiceProp.voiceConf, oldU.voiceUserId)
+        outGW.send(event)
+      }
     }
   }
 
@@ -306,7 +365,9 @@ object VoiceApp extends SystemConfiguration {
       callingWith:  String,
       callerIdName: String,
       callerIdNum:  String,
+      role:         String,
       color:        String,
+      speechLocale: String,
       muted:        Boolean,
       listenOnlyInputDevice: Boolean,
       deafened:     Boolean,
@@ -358,6 +419,14 @@ object VoiceApp extends SystemConfiguration {
     checkAndEjectOldDuplicateVoiceConfUser(intId, liveMeeting, outGW)
 
     val isListenOnly = if (callerIdName.startsWith("LISTENONLY")) true else false
+    val isDialInUser = if (intId.startsWith(IntIdPrefixType.DIAL_IN)) {
+      true
+    } else {
+      Users2x.findWithIntId(liveMeeting.users2x, intId) match {
+        case Some(u) => u.clientType == ClientType.DIAL_IN
+        case None    => true // If no user is found, we assume it's dial-in (i.e. voice-only)
+      }
+    }
 
     val voiceUserState = VoiceUserState(
       intId,
@@ -366,7 +435,9 @@ object VoiceApp extends SystemConfiguration {
       callingWith,
       callerIdName,
       callerIdNum,
+      role,
       color,
+      speechLocale,
       muted,
       listenOnlyInputDevice,
       deafened,
@@ -387,6 +458,16 @@ object VoiceApp extends SystemConfiguration {
     VoiceUsers.add(liveMeeting.voiceUsers, voiceUserState)
     UserVoiceDAO.update(voiceUserState)
     UserDAO.updateVoiceUserJoined(voiceUserState)
+
+    val eventUserVoiceStatus = MsgBuilder.buildUserVoiceStateEvtMsg(
+      voiceUserState.meetingId,
+      liveMeeting.props.voiceProp.voiceConf,
+      voiceUserState.intId,
+      Some(voiceUserState),
+      leftVoiceConf = false,
+      hideUserList = MeetingStatus2x.getPermissions(liveMeeting.status).hideUserList
+    )
+    outGW.send(eventUserVoiceStatus)
 
     val newTransparentLOStatus = VoiceHdlrHelpers.transparentListenOnlyAllowed(
       liveMeeting
@@ -415,8 +496,17 @@ object VoiceApp extends SystemConfiguration {
     if (!isListenOnly) {
       enforceMuteOnStartThreshold(liveMeeting, outGW)
 
-      // if the meeting is muted tell freeswitch to mute the new person
-      if (MeetingStatus2x.isMeetingMuted(liveMeeting.status)) {
+      // If the meeting is muted tell freeswitch to mute the new person
+      // Dial-in users may skip this if dialInEnforceMuteOnStart=false (akka-apps config)
+      // Skip members that already joined muted (e.g. SFU's mute-on-start
+      // dialplans): the extra conference mute command is a no-op that FS may
+      // only execute when a held channel wakes up, and its stale mute-member
+      // event then races (and can override) a subsequent unmute.
+      // Dial-in is exempt: those channels are never held at creation, and
+      // for LiveKit SIP this is the only server-side mute hook.
+      if (MeetingStatus2x.isMeetingMuted(liveMeeting.status)
+        && (!muted || isDialInUser)
+        && (dialInEnforceMuteOnStart || !isDialInUser)) {
         val event = MsgBuilder.buildMuteUserInVoiceConfSysMsg(
           liveMeeting.props.meetingProp.intId,
           voiceConf,
@@ -443,7 +533,7 @@ object VoiceApp extends SystemConfiguration {
       voiceUserId:  String,
     ): Unit = {
     val guest = GuestApprovedVO(voiceUserId, GuestStatus.DENY)
-      UsersApp.approveOrRejectGuest(liveMeeting, outGW, guest, SystemUser.ID)
+      UsersApp.approveOrRejectGuest(liveMeeting, guest, SystemUser.ID)
       val event = MsgBuilder.buildEjectUserFromVoiceConfSysMsg(liveMeeting.props.meetingProp.intId, liveMeeting.props.voiceProp.voiceConf, voiceUserId)
       outGW.send(event)
   }
@@ -472,8 +562,21 @@ object VoiceApp extends SystemConfiguration {
     for {
       user <- VoiceUsers.findWithVoiceUserId(liveMeeting.voiceUsers, voiceUserId)
     } yield {
+      Users2x.resetUserUnmuteRequested(liveMeeting.users2x, user.intId)
+
       VoiceUsers.removeWithIntId(liveMeeting.voiceUsers, user.meetingId, user.intId)
       broadcastEvent(user)
+
+      val eventUserVoiceStatus = MsgBuilder.buildUserVoiceStateEvtMsg(
+        liveMeeting.props.meetingProp.intId,
+        liveMeeting.props.voiceProp.voiceConf,
+        user.intId,
+        None,
+        leftVoiceConf = true,
+        hideUserList = MeetingStatus2x.getPermissions(liveMeeting.status).hideUserList
+      )
+      outGW.send(eventUserVoiceStatus)
+
 
       if (!user.listenOnly) {
         enforceMuteOnStartThreshold(liveMeeting, outGW)
@@ -582,7 +685,16 @@ object VoiceApp extends SystemConfiguration {
     )
     outGW.send(muteEvent)
 
-    deafenUserInVoiceConf(liveMeeting, outGW, intId, !enabled)
+    // Directly deafen the user here as guest lobby policies mean an user
+    // might not be fully registered yet.
+    val deafEvent = MsgBuilder.buildDeafUserInVoiceConfSysMsg(
+      liveMeeting.props.meetingProp.intId,
+      liveMeeting.props.voiceProp.voiceConf,
+      intId,
+      voiceUserId,
+      !enabled
+    )
+    outGW.send(deafEvent)
   }
 
   def removeToggleListenOnlyTask(userId: String): Unit = {
@@ -722,8 +834,44 @@ object VoiceApp extends SystemConfiguration {
             outGW
           )
         }
+
+        val eventUserVoiceStatus = MsgBuilder.buildUserVoiceStateEvtMsg(
+          liveMeeting.props.meetingProp.intId,
+          liveMeeting.props.voiceProp.voiceConf,
+          vu.intId,
+          Some(vu),
+          leftVoiceConf = false,
+          hideUserList = MeetingStatus2x.getPermissions(liveMeeting.status).hideUserList
+        )
+        outGW.send(eventUserVoiceStatus)
+
       case _ =>
     }
+  }
+
+  def requestUnmute(
+    liveMeeting:  LiveMeeting,
+    userId:       String,
+  )(implicit context: ActorContext): Unit = {
+    for {
+      u <- VoiceUsers.findWithIntId(
+        liveMeeting.voiceUsers,
+        userId
+      )
+      } yield {
+        if (u.muted == true && !u.deafened) {
+          Users2x.setUserUnmuteRequested(liveMeeting.users2x, userId)
+        }
+      }
+  }
+
+  def withdrawUnmuteRequest(
+    liveMeeting: LiveMeeting,
+    userId:      String,
+  ): Unit = {
+    Users2x.findWithIntId(liveMeeting.users2x, userId)
+      .filter(_.requestedUnmuteByMod)
+      .foreach(_ => Users2x.resetUserUnmuteRequested(liveMeeting.users2x, userId))
   }
 
   def muteUserInVoiceConf(
@@ -738,6 +886,8 @@ object VoiceApp extends SystemConfiguration {
         userId
       )
       } yield {
+        if (muted) withdrawUnmuteRequest(liveMeeting, u.intId)
+
         if (u.muted != muted && (muted || !u.deafened)) {
           val muteEvent = MsgBuilder.buildMuteUserInVoiceConfSysMsg(
             liveMeeting.props.meetingProp.intId,
@@ -796,6 +946,10 @@ object VoiceApp extends SystemConfiguration {
     }
   }
 
+  /*
+   * Deafens a web conference user in the voice conference.
+   * Does not apply to voice-only users (e.g.: dial-in)
+   */
   def deafenUserInVoiceConf(
     liveMeeting: LiveMeeting,
     outGW:       OutMsgRouter,
@@ -846,8 +1000,9 @@ object VoiceApp extends SystemConfiguration {
         outGW
       )
 
-      if (deafened && !du.muted) {
-        muteUserInVoiceConf(liveMeeting, outGW, du.intId, true)
+      if (deafened) {
+        if (du.muted) withdrawUnmuteRequest(liveMeeting, du.intId)
+        else muteUserInVoiceConf(liveMeeting, outGW, du.intId, true)
       }
     }
   }
@@ -859,6 +1014,10 @@ object VoiceApp extends SystemConfiguration {
     talking:     Boolean
   )(implicit context: ActorContext): Unit = {
     for {
+      current <- VoiceUsers.findWithVoiceUserId(liveMeeting.voiceUsers, voiceUserId)
+      // Talking is consumed as edges (floor control, learning dashboard,
+      // recording): a repeated state would restart their talk counters.
+      if current.talking != talking
       talkingUser <- VoiceUsers.userTalking(liveMeeting.voiceUsers, voiceUserId, talking)
     } yield {
       // Make sure lock settings are in effect
@@ -867,22 +1026,42 @@ object VoiceApp extends SystemConfiguration {
         liveMeeting,
         outGW
       )
-      AudioFloorManager.handleUserTalking(
-        talkingUser.intId,
-        talking,
-        System.currentTimeMillis(),
-        liveMeeting,
-        outGW
-      )
-      val event = MsgBuilder.buildUserTalkingVoiceEvtMsg(
+      broadcastTalkingChanged(liveMeeting, outGW, talkingUser, talking)
+
+      val eventUserVoiceStatus = MsgBuilder.buildUserVoiceStateEvtMsg(
         liveMeeting.props.meetingProp.intId,
         liveMeeting.props.voiceProp.voiceConf,
         talkingUser.intId,
-        talkingUser.voiceUserId,
-        talking
+        Some(talkingUser),
+        leftVoiceConf = false,
+        hideUserList = MeetingStatus2x.getPermissions(liveMeeting.status).hideUserList
       )
-      outGW.send(event)
+      outGW.send(eventUserVoiceStatus)
+
+
     }
+  }
+
+  private def broadcastTalkingChanged(
+    liveMeeting: LiveMeeting,
+    outGW:       OutMsgRouter,
+    voiceUser:   VoiceUserState,
+    talking:     Boolean
+  )(implicit context: ActorContext): Unit = {
+    liveMeeting.audioFloorManager.handleUserTalking(
+      voiceUser.intId,
+      talking,
+      System.currentTimeMillis(),
+      liveMeeting,
+      outGW
+    )
+    outGW.send(MsgBuilder.buildUserTalkingVoiceEvtMsg(
+      liveMeeting.props.meetingProp.intId,
+      liveMeeting.props.voiceProp.voiceConf,
+      voiceUser.intId,
+      voiceUser.voiceUserId,
+      talking
+    ))
   }
 
   def becameFloor(
@@ -924,6 +1103,31 @@ object VoiceApp extends SystemConfiguration {
         lastFloorTime
       )
       outGW.send(event)
+    }
+  }
+
+  def setUserRole(
+    liveMeeting: LiveMeeting,
+    outGW:       OutMsgRouter,
+    userId:      String,
+    role:        String
+  ): Unit = {
+    for {
+      u <- VoiceUsers.setUserRole(
+        liveMeeting.voiceUsers,
+        userId,
+        role
+      )
+    } yield {
+      val eventUserVoiceStatus = MsgBuilder.buildUserVoiceStateEvtMsg(
+        liveMeeting.props.meetingProp.intId,
+        liveMeeting.props.voiceProp.voiceConf,
+        u.intId,
+        Some(u),
+        leftVoiceConf = false,
+        hideUserList = MeetingStatus2x.getPermissions(liveMeeting.status).hideUserList
+      )
+      outGW.send(eventUserVoiceStatus)
     }
   }
 }

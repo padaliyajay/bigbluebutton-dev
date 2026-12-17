@@ -10,6 +10,7 @@ const updateCountState = (
 ) => {
   const mutationIdentifier = makeCustomHookIdentifier(mutation, options);
   const newMutationCountObject = { ...mutationObject };
+
   newMutationCountObject[mutationIdentifier] = {
     count: (mutationObject[mutationIdentifier]?.count || 0) + delta,
     options: options ? { ...options } : options,

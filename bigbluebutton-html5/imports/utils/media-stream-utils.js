@@ -48,15 +48,41 @@ const getDeviceIdFromTrack = (track) => {
   return null;
 };
 
+// Maps WASM-processed tracks back to the real device they were captured from.
+// WASM-processed streams (from AudioContext.createMediaStreamDestination) have
+// no real device behind them. Chromium invents a synthetic WebAudio-* device ID
+// per AudioContext; Firefox reports an empty getSettings() and so has no
+// synthetic ID at all. Track IDs are the only key every browser exposes, so keep
+// both: the synthetic ID survives cloning and the track ID does not, so a cloned
+// processed stream resolves only where the browser supplies the synthetic one.
+// doGUM is in charge of registering the mappings after WASM processing
+const wasmDeviceIdMap = new Map();
+
+const registerWasmDeviceId = (processedStream, realDeviceId) => {
+  if (!processedStream || !realDeviceId) return;
+
+  getAudioTracks(processedStream).forEach((track) => {
+    const syntheticDeviceId = getDeviceIdFromTrack(track);
+
+    if (syntheticDeviceId) wasmDeviceIdMap.set(syntheticDeviceId, realDeviceId);
+    if (track.id) wasmDeviceIdMap.set(track.id, realDeviceId);
+  });
+};
+
+const resolveTrackDeviceId = (track) => {
+  const deviceId = getDeviceIdFromTrack(track);
+
+  return wasmDeviceIdMap.get(deviceId) ?? wasmDeviceIdMap.get(track?.id) ?? deviceId;
+};
+
 const extractDeviceIdFromStream = (stream, kind) => {
-  // An empty string is the browser's default...
   let tracks = [];
 
   switch (kind) {
     case 'audio':
       tracks = getAudioTracks(stream);
       if (tracks.length === 0) return 'listen-only';
-      return getDeviceIdFromTrack(tracks[0]);
+      return resolveTrackDeviceId(tracks[0]);
     case 'video':
       tracks = getVideoTracks(stream);
       return getDeviceIdFromTrack(tracks[0]);
@@ -100,4 +126,5 @@ export default {
   getMediaStreamLogData,
   getVideoTracks,
   extractDeviceIdFromStream,
+  registerWasmDeviceId,
 };

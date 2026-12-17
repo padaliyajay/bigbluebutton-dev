@@ -115,14 +115,22 @@ class StatusTable extends React.Component {
 
   render() {
     const {
-      allUsers, slides, meetingId, intl,
+      allUsers, slides, meetingId, sessionToken, presentationBase, intl,
     } = this.props;
 
     const usersPeriods = {};
     Object.values(allUsers || {}).forEach((user) => {
       usersPeriods[user.userKey] = [];
-      Object.values(user.intIds || {}).forEach((intId, index, intIdsArray) => {
-        intId.sessions.forEach((session, sessionIndex, sessionArray) => {
+      // The session merge below consumes entries as it walks them. Copy the session arrays first:
+      // they belong to the polled payload held in App's state, and splicing them there
+      // deletes sessions for every other consumer until the next poll replaces it.
+      const intIdsArray = Object.values(user.intIds || {})
+        .map((intId) => ({ ...intId, sessions: [...(intId.sessions || [])] }));
+
+      for (let index = 0; index < intIdsArray.length; index += 1) {
+        const sessionArray = intIdsArray[index].sessions;
+        for (let sessionIndex = 0; sessionIndex < sessionArray.length; sessionIndex += 1) {
+          const session = sessionArray[sessionIndex];
           let { leftOn } = session;
           const nextSession = sessionArray[sessionIndex + 1];
           if (nextSession && Math.abs(leftOn - nextSession.registeredOn) <= 30000) {
@@ -140,8 +148,8 @@ class StatusTable extends React.Component {
             registeredOn: session.registeredOn,
             leftOn,
           });
-        });
-      });
+        }
+      }
     });
 
     const usersRegisteredTimes = Object
@@ -220,9 +228,21 @@ class StatusTable extends React.Component {
                 const { slide, start, end } = period;
                 const padding = isRTL ? 'paddingLeft' : 'paddingRight';
                 const URLPrefix = `/bigbluebutton/presentation/${meetingId}/${meetingId}`;
-                const { presentationId, pageNum, presentationName } = slide || {};
+                const {
+                  presentationId, pageNum, pageToken, presentationName,
+                } = slide || {};
+                const tokenParams = pageToken && sessionToken
+                  ? `?${new URLSearchParams({ pageToken, sessionToken })}`
+                  : '';
+                const slideUrl = presentationBase
+                  ? `${presentationBase}/${presentationId}/svgs/slide${pageNum}.svg`
+                  : `${URLPrefix}/${presentationId}/svg/${pageNum}${tokenParams}`;
+                const thumbUrl = presentationBase
+                  ? `${presentationBase}/${presentationId}/thumbnails/thumb-${pageNum}.png`
+                  : `${URLPrefix}/${presentationId}/thumbnail/${pageNum}${tokenParams}`;
                 return (
                   <td
+                    key={start}
                     style={{
                       [padding]: `${(end - start) / 1000}px`,
                     }}
@@ -231,14 +251,14 @@ class StatusTable extends React.Component {
                       <div className="flex">
                         <div className="my-4">
                           <a
-                            href={`${URLPrefix}/${presentationId}/svg/${pageNum}`}
+                            href={slideUrl}
                             className="block border-2 border-gray-300"
                             target="_blank"
                             rel="noreferrer"
                             aria-describedby={`thumb-desc-${presentationId}`}
                           >
                             <img
-                              src={`${URLPrefix}/${presentationId}/thumbnail/${pageNum}`}
+                              src={thumbUrl}
                               alt={`${intl.formatMessage(intlMessages.thumbnail)} - ${intl.formatMessage(intlMessages.presentation)} ${presentationName} - ${intl.formatMessage(intlMessages.pageNumber)} ${pageNum}`}
                               style={{
                                 maxWidth: '150px',
@@ -270,7 +290,7 @@ class StatusTable extends React.Component {
                 return 0;
               })
               .map((user) => (
-                <tr className="text-gray-700 bg-inherit">
+                <tr className="text-gray-700 bg-inherit" key={user.userKey}>
                   <th
                     className={`z-30 px-4 py-3 bg-inherit sticky ${isRTL ? 'right-0' : 'left-0'}`}
                     scope="row"
@@ -294,7 +314,7 @@ class StatusTable extends React.Component {
                     const boundaryRight = period.end;
                     const interval = period.end - period.start;
                     return (
-                      <td className="relative px-3.5 2xl:px-4 py-3 text-sm col-text-left">
+                      <td className="relative px-3.5 2xl:px-4 py-3 text-sm col-text-left" key={period.start}>
                         { usersPeriods[user.userKey].length > 0 ? (
                           usersPeriods[user.userKey].map((userPeriod) => {
                             const { registeredOn, leftOn } = userPeriod;
@@ -304,7 +324,7 @@ class StatusTable extends React.Component {
                               leftOn >= boundaryLeft && leftOn <= boundaryRight
                                 ? leftOn : boundaryRight);
                             return (
-                              <>
+                              <React.Fragment key={`${registeredOn}-${leftOn}`}>
                                 { (registeredOn >= boundaryLeft && registeredOn <= boundaryRight)
                                   || (leftOn >= boundaryLeft && leftOn <= boundaryRight)
                                   || (boundaryLeft > registeredOn && boundaryRight < leftOn)
@@ -318,6 +338,7 @@ class StatusTable extends React.Component {
                                   const redress = '(0.875rem / 2 + 0.25rem + 2px)';
                                   return (
                                     <div
+                                      key={`${reaction.sentOn}-${reaction.name}`}
                                       className="flex absolute p-1 border-white border-2 rounded-full text-sm z-20 bg-purple-500 text-purple-200 timeline-reaction select-none"
                                       role="generic"
                                       style={{
@@ -329,7 +350,7 @@ class StatusTable extends React.Component {
                                     </div>
                                   );
                                 }) }
-                              </>
+                              </React.Fragment>
                             );
                           })
                         ) : null }

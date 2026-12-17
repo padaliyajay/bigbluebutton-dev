@@ -56,12 +56,18 @@ trait RegisterUserReqMsgHdlr {
       }
     }
 
+    if (RegisteredUsers.isExtIdRevoked(liveMeeting.registeredUsers, msg.body.extUserId)) {
+      log.info("Ignoring register user request. meetingId=" + liveMeeting.props.meetingProp.intId
+        + " userId=" + msg.body.extUserId)
+      return
+    }
+
     val guestStatus = msg.body.guestStatus
 
     val regUser = RegisteredUsers.create(liveMeeting.props.meetingProp.intId, msg.body.intUserId, msg.body.extUserId,
       msg.body.name, msg.body.firstName, msg.body.lastName, msg.body.role, msg.body.authToken, Vector(msg.body.sessionToken),
       msg.body.avatarURL, msg.body.webcamBackgroundURL, ColorPicker.nextColor(liveMeeting.props.meetingProp.intId), msg.body.bot,
-      msg.body.guest, msg.body.authed, guestStatus, msg.body.excludeFromDashboard, msg.body.enforceLayout, msg.body.logoutUrl, msg.body.userMetadata, loggedOut = false)
+      msg.body.guest, msg.body.authed, guestStatus, msg.body.excludeFromDashboard, msg.body.enforceLayout, msg.body.logoutUrl, msg.body.joinRequestMetadata, msg.body.userMetadata, loggedOut = false)
 
     checkUserConcurrentAccesses(regUser)
     RegisteredUsers.add(liveMeeting.registeredUsers, regUser, liveMeeting.props.meetingProp.intId)
@@ -73,16 +79,7 @@ trait RegisterUserReqMsgHdlr {
       regUser.role, regUser.excludeFromDashboard, regUser.registeredOn)
     outGW.send(event)
 
-    def notifyModeratorsOfGuestWaiting(guests: Vector[GuestWaiting], users: Users2x, meetingId: String): Unit = {
-      val mods = Users2x.findAll(users).filter(p => p.role == Roles.MODERATOR_ROLE && p.clientType == ClientType.FLASH)
-      mods foreach { m =>
-        val event = MsgBuilder.buildGuestsWaitingForApprovalEvtMsg(meetingId, m.intId, guests)
-        outGW.send(event)
-      }
-      // Meteor should only listen for this single message
-      val event = MsgBuilder.buildGuestsWaitingForApprovalEvtMsg(meetingId, "nodeJSapp", guests)
-      outGW.send(event)
-
+    def notifyModeratorsOfGuestWaiting(): Unit = {
       val notifyEvent = MsgBuilder.buildNotifyRoleInMeetingEvtMsg(
         Roles.MODERATOR_ROLE,
 
@@ -104,14 +101,19 @@ trait RegisterUserReqMsgHdlr {
     guestStatus match {
       case GuestStatus.ALLOW =>
         val g = GuestApprovedVO(regUser.id, GuestStatus.ALLOW)
-        UsersApp.approveOrRejectGuest(liveMeeting, outGW, g, SystemUser.ID)
+        UsersApp.approveOrRejectGuest(liveMeeting, g, SystemUser.ID)
+      case GuestStatus.WAIT if GuestsWaiting.getGuestPolicy(liveMeeting.guestsWaiting).policy == GuestPolicyType.ALWAYS_ACCEPT =>
+        // bbb-web decided WAIT before it learned that the meeting now accepts everyone
+        val g = GuestApprovedVO(regUser.id, GuestStatus.ALLOW)
+        UsersApp.approveOrRejectGuest(liveMeeting, g, SystemUser.ID)
+        outGW.send(MsgBuilder.buildGuestsWaitingApprovedEvtMsg(liveMeeting.props.meetingProp.intId, "nodeJSapp", Vector(g), SystemUser.ID))
       case GuestStatus.WAIT =>
         val guest = GuestWaiting(regUser.id, regUser.name, regUser.role, regUser.guest, regUser.avatarURL, regUser.webcamBackgroundURL, regUser.color, regUser.authed, regUser.registeredOn)
         addGuestToWaitingForApproval(guest, liveMeeting.guestsWaiting)
-        notifyModeratorsOfGuestWaiting(Vector(guest), liveMeeting.users2x, liveMeeting.props.meetingProp.intId)
+        notifyModeratorsOfGuestWaiting()
       case GuestStatus.DENY =>
         val g = GuestApprovedVO(regUser.id, GuestStatus.DENY)
-        UsersApp.approveOrRejectGuest(liveMeeting, outGW, g, SystemUser.ID)
+        UsersApp.approveOrRejectGuest(liveMeeting, g, SystemUser.ID)
     }
 
   }

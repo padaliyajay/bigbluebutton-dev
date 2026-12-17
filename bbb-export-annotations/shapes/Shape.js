@@ -1,7 +1,39 @@
 import {Pattern, Line, Defs, Rect, G, Text, Tspan} from '@svgdotjs/svg.js';
 import {radToDegree} from '../shapes/helpers.js';
-import opentype from 'opentype.js';
+import * as harfbuzz from 'harfbuzzjs';
+import wawoff2 from 'wawoff2';
 import fs from 'fs';
+
+// Text is measured by shaping it with HarfBuzz, which applies the same
+// OpenType features browsers apply (kerning, contextual alternates,
+// ligatures), so widths match the client's layout. Fonts are loaded once
+// and one scratch buffer is reused for every measurement.
+const shapingFonts = new Map();
+const shapingBuffer = new harfbuzz.Buffer();
+
+/**
+ * Loads a woff2 font into HarfBuzz, caching the result per path.
+ * @param {string} fontPath - Path to the woff2 font file.
+ * @return {Promise<{font: Object, upem: number}>} The HarfBuzz font and
+ * its units per em.
+ */
+async function loadShapingFont(fontPath) {
+  if (shapingFonts.has(fontPath)) return shapingFonts.get(fontPath);
+
+  const fontBuffer = fs.readFileSync(fontPath);
+  const arrayBuffer = fontBuffer.buffer.slice(
+      fontBuffer.byteOffset,
+      fontBuffer.byteOffset + fontBuffer.byteLength);
+  const decompressed = await wawoff2.decompress(arrayBuffer);
+  const sfnt = decompressed.buffer.slice(
+      decompressed.byteOffset,
+      decompressed.byteOffset + decompressed.byteLength);
+
+  const face = new harfbuzz.Face(new harfbuzz.Blob(sfnt));
+  const entry = {font: new harfbuzz.Font(face), upem: face.upem};
+  shapingFonts.set(fontPath, entry);
+  return entry;
+}
 /**
  * Represents a basic Tldraw shape on the whiteboard.
  *
@@ -11,6 +43,7 @@ import fs from 'fs';
  * @property {'fill'} FillColor - Solid fill color inside the shape.
  * @property {'semi'} SemiFillColor - Semi fill shape color.
  * @property {'sticky'} StickyColor - Color for sticky notes.
+ * @property {'highlight'} HighlightColor - Color for highlight drawings.
  */
 export class Shape {
   /**
@@ -31,6 +64,7 @@ export class Shape {
     rotation,
     opacity,
     props,
+    type,
   }) {
     this.id = id;
     this.x = x;
@@ -38,6 +72,7 @@ export class Shape {
     this.rotation = rotation;
     this.opacity = opacity;
     this.props = props;
+    this.type = type;
 
     this.size = this.props?.size;
     this.color = this.props?.color;
@@ -45,6 +80,7 @@ export class Shape {
     this.fill = this.props?.fill;
     this.text = this.props?.text;
     this.padding = this.props?.padding ?? 0;
+    this.scale = this.props?.scale ?? 1;
 
     // Derived SVG properties
     this.thickness = Shape.getStrokeWidth(this.size);
@@ -129,7 +165,8 @@ export class Shape {
     const translate = `translate(${x} ${y})`;
     const transformOrigin = 'transform-origin: center';
     const rotate = `rotate(${rotation})`;
-    const transform = `${translate}; ${transformOrigin}; ${rotate}`;
+    const scale = `scale(${this.scale})`;
+    const transform = `${translate}; ${transformOrigin}; ${rotate}; ${scale}`;
 
     return transform;
   }
@@ -159,6 +196,21 @@ export class Shape {
       'light-green': '#38B845',
       'light-red': '#FC7075',
       'red': '#D61A25',
+    };
+
+    const highlightMap = {
+      'black': '#fddd00',
+      'blue': '#10acff',
+      'green': '#00ffc8',
+      'grey': '#cbe7f1',
+      'light-blue': '#00f4ff',
+      'light-green': '#65f641',
+      'light-red': '#ff7fa3',
+      'light-violet': '#ff88ff',
+      'orange': '#ffa500',
+      'red': '#ff636e',
+      'violet': '#c77cff',
+      'yellow': '#fddd00',
     };
 
     const fillMap = {
@@ -200,6 +252,7 @@ export class Shape {
       fill: fillMap,
       semi: semiFillMap,
       sticky: stickyMap,
+      highlight: highlightMap,
     };
 
     return colors[colorType][color] || '#0d0d0d';
@@ -266,17 +319,31 @@ export class Shape {
    * Get the font size in pixels.
    *
    * @param {string} size - The size of the font ('s', 'm', 'l', 'xl').
+   * @param {string} [type='default'] The type of the shape
    * @return {number} - The corresponding font size, in pixels.
   */
-  static determineFontSize(size) {
-    const fontSizes = {
-      's': 26,
-      'm': 36,
-      'l': 54,
-      'xl': 64,
+  static determineFontSize(size, type = 'default') {
+    const textFontSizes = {
+      's': 18,
+      'm': 24,
+      'l': 36,
+      'xl': 44,
     };
 
-    return fontSizes[size] || 16;
+    const geoFontSizes = {
+      's': 18,
+      'm': 22,
+      'l': 26,
+      'xl': 32,
+    };
+
+    const fontSizeTypes = {
+      'geo': geoFontSizes,
+      'text': textFontSizes,
+      'default': textFontSizes,
+    };
+
+    return fontSizeTypes[type]?.[size] || 18;
   }
 
   /**
@@ -284,6 +351,7 @@ export class Shape {
    *
    * @param {string} align - One of ('start', 'middle', 'end').
    * @param {number} width - The width of the container.
+   * @param {number} [padding] - Optional padding from the left edge.
    * @return {string} The calculated horizontal position as a string with
    * two decimal places. Coordinates are relative to the container.
    * @static
@@ -301,22 +369,24 @@ export class Shape {
    *
    * @param {string} align - One of ('start', 'middle', 'end').
    * @param {number} height - The height of the container.
+   * @param {number} padding - The padding of the container.
+   * @param {number} lineHeight - Line height of the text.
    * @return {string} The calculated vertical position as a string with
    * two decimal places. Coordinates are relative to the container.
    * @static
   */
-  static alignVertically(align, height) {
+  static alignVertically(align, height, padding, lineHeight) {
     switch (align) {
-      case 'middle': return (height / 2).toFixed(2);
-      case 'end': return height.toFixed(2);
-      default: return '0';
+      case 'middle': return (height / 2 - lineHeight / 2).toFixed(2);
+      case 'end': return (height - lineHeight - (padding ?? 0)).toFixed(2);
+      default: return padding ?? '0';
     }
   }
 
   /**
    * Determines the font to use based on the specified font family.
    * Supported families are 'draw', 'sans', 'serif', and 'mono'. Any other input
-   * defaults to the Caveat Brush font.
+   * defaults to the Shantell Sans font.
    *
    * @param {string} family The name of the font family.
    * @return {string} The font that corresponds to the given family.
@@ -324,138 +394,146 @@ export class Shape {
  */
   static determineFontFromFamily(family) {
     switch (family) {
-      case 'sans': return 'Source Sans Pro';
-      case 'serif': return 'Crimson Pro';
-      case 'mono': return 'Source Code Pro';
+      case 'sans': return 'IBM Plex Sans Medm';
+      case 'serif': return 'IBM Plex Serif Medm';
+      case 'mono': return 'IBM Plex Mono Medm';
       case 'draw':
-      default: return 'Caveat Brush';
+      default: return 'Shantell Sans Informal';
     }
   }
 
   /**
-     * Measures the width of a given text string using font metrics.
-    * @param {string} text - The text to measure.
-    * @param {opentype.Font} font - The loaded font object.
-    * @param {number} fontSize - The size of the font.
-    * @return {number} The width of the text.
-    */
+   * Measures the width of a text string by shaping it with HarfBuzz.
+   * @param {string} text - The text to measure.
+   * @param {{font: Object, upem: number}} font - A loaded shaping font.
+   * @param {number} fontSize - The font size in px.
+   * @return {number} The width of the text in px.
+   */
   measureTextWidth(text, font, fontSize) {
-    const scale = 1 / font.unitsPerEm * fontSize;
-    const glyphs = font.stringToGlyphs(text);
-    let width = 0;
+    if (!text) return 0;
 
-    glyphs.forEach((glyph) => {
-      if (glyph.advanceWidth) {
-        width += glyph.advanceWidth * scale;
-      }
-    });
+    shapingBuffer.reset();
+    shapingBuffer.addText(text);
+    shapingBuffer.guessSegmentProperties();
+    harfbuzz.shape(font.font, shapingBuffer);
+    const advance = shapingBuffer.getGlyphPositions()
+        .reduce((sum, glyph) => sum + glyph.xAdvance, 0);
 
-    return width;
+    return advance * fontSize / font.upem;
   }
 
   /**
-   * Wraps text to fit within a specified width and height.
+   * Gets the width of the narrowest character in a text string.
+   * @param {string} text - The text to inspect.
+   * @param {{font: Object, upem: number}} font - A loaded shaping font.
+   * @param {number} fontSize - The font size in px.
+   * @return {number} The width of the narrowest character in px.
+   */
+  getSmallestCharWidth(text, font, fontSize) {
+    const widths = [...new Set(text)]
+        .map((char) => this.measureTextWidth(char, font, fontSize));
+    return Math.min(...widths);
+  }
+
+  /**
+   * Wraps text to fit within a specified width, breaking lines where a
+   * browser would: at whitespace or after a hyphen, and inside a word only
+   * when the word alone is wider than the line.
    * @param {string} text - The text to wrap.
    * @param {number} width - The width of the bounding box.
-   * @return {string[]} An array of strings, each being a line.
+   * @return {Promise<string[]>} An array of strings, each being a line.
   */
-  wrapText(text, width) {
+  async wrapText(text, width) {
     const config = JSON.parse(
         fs.readFileSync(
             './config/settings.json',
             'utf8'));
 
-    const font = this.props?.font || 'draw';
-    const fontPath = config.fonts[font];
+    const fontName = this.props?.font || 'draw';
+    const font = await loadShapingFont(config.fonts[fontName]);
+    const fontSize = Shape.determineFontSize(this.size, this.type);
 
-    const words = text.split(' ');
-    let line = '';
+    // Tolerance in the "keep on one line" direction only. Wrapping a line
+    // the client kept on one line makes the shape taller than the box the
+    // client stored and spills into whatever lies below (#24566); keeping a
+    // line the client wrapped only overflows horizontally by this amount.
+    width += this.getSmallestCharWidth(text, font, fontSize);
+
+    // Subtract inline padding
+    width -= (this.padding * 2);
+
+    const measure = (s) => this.measureTextWidth(s, font, fontSize);
     const lines = [];
 
-    // Read the font file into a Buffer
-    const fontBuffer = fs.readFileSync(fontPath);
-
-    // Convert the Buffer to an ArrayBuffer
-    const arrayBuffer = fontBuffer.buffer.slice(
-        fontBuffer.byteOffset,
-        fontBuffer.byteOffset + fontBuffer.byteLength);
-
-    // Parse the font using the ArrayBuffer
-    const parsedFont = opentype.parse(arrayBuffer);
-    const fontSize = Shape.determineFontSize(this.size);
-
-    for (const word of words) {
-      const testLine = line + word + ' ';
-      const testWidth = this.measureTextWidth(
-          testLine,
-          parsedFont,
-          fontSize);
-
-      if (testWidth > width) {
-        if (!(line + word).includes(' ')) {
-          let lineToWrap = line + word;
-          while (this.measureTextWidth(
-            lineToWrap,
-            parsedFont,
-            fontSize,
-          ) > width) {
-            let prefix = '';
-            let rest = '';
-            for (let i = 1; i < lineToWrap.length; i++) {
-              const textWidth = this.measureTextWidth(
-                lineToWrap.substring(0, i),
-                parsedFont,
-                fontSize,
-              );
-              if (textWidth > width) break;
-              prefix = lineToWrap.substring(0, i);
-              rest = lineToWrap.substring(i, lineToWrap.length);
-            }
-            if (prefix !== '') {
-              lines.push(prefix);
-            }
-            lineToWrap = rest;
-          }
-          line = lineToWrap + ' ';
-        } else {
-          if (line !== '') {
-            lines.push(line);
-          }
-          line = word + ' ';
-        }
-      } else {
-        line = testLine;
+    for (const paragraph of text.split('\n')) {
+      if (!paragraph) {
+        lines.push('');
+        continue;
       }
+
+      // Break opportunities: whitespace runs, and after a hyphen.
+      const tokens = paragraph.split(/(\s+)/)
+          .flatMap((token) => {
+            if (/\s/.test(token)) return [token];
+            return token.split(/(?<=-)/);
+          })
+          .filter((token) => token !== '');
+
+      let line = '';
+      for (const token of tokens) {
+        // Whitespace hangs at the end of a line; it never forces a wrap.
+        if (/^\s+$/.test(token)) {
+          line += token;
+          continue;
+        }
+
+        if (measure(line + token) <= width) {
+          line += token;
+          continue;
+        }
+
+        if (line.trim() !== '') {
+          lines.push(line.trimEnd());
+          line = '';
+        }
+
+        // The token starts a new line; split it only if it does not fit
+        // on a line of its own.
+        let rest = token;
+        while (rest.length > 1 && measure(rest) > width) {
+          let fit = 1;
+          while (fit < rest.length &&
+                 measure(rest.substring(0, fit + 1)) <= width) {
+            fit += 1;
+          }
+          lines.push(rest.substring(0, fit));
+          rest = rest.substring(fit);
+        }
+        line = rest;
+      }
+      lines.push(line.trimEnd());
     }
 
-    if (line !== '') {
-      lines.push(line.trim());
-    }
-
-    // Split newlines into separate lines
-    const brokenLines = lines
-        .map((line) => line.split('\n'))
-        .flat();
-
-    return brokenLines;
+    return lines;
   }
 
   /**
    * Draws label text on the SVG canvas.
    * @param {SVGG} group The SVG group element to add the label to.
   */
-  drawLabel(group) {
+  async drawLabel(group) {
     // Do nothing if there is no text
     if (!this.text) return;
 
-    // Sticky notes have a width and height of 200 and can't be resized,
-    // unless the text becomes too long.
+    // Sticky notes have a fixed width/height of 200 and can't be resized.
+    // For other shapes, use actual dimensions or a large fallback to avoid
+    // incorrect text wrapping (see issue #24566).
     if (!this.w) {
-      this.w = 200;
+      this.w = this.type === 'note' ? 200 : Number.MAX_SAFE_INTEGER;
     }
 
     if (!this.h) {
-      this.h = 200;
+      this.h = this.type === 'note' ? 200 : Number.MAX_SAFE_INTEGER;
     }
 
     if (!this.growY) {
@@ -465,14 +543,12 @@ export class Shape {
     const width = this.w;
     const height = this.h + this.growY;
 
-    const x = Shape.alignHorizontally(this.align, width, this.padding);
-    let y = Shape.alignVertically(this.verticalAlign, height);
-    const lineHeight = Shape.determineFontSize(this.size);
+    const lineHeight = Shape.determineFontSize(this.size, this.type);
     const fontFamily = Shape.determineFontFromFamily(this.props?.font);
-
-    if (this.verticalAlign === 'end' || this.verticalAlign === 'middle') {
-      y -= (lineHeight / 2);
-    }
+    const x = Shape.alignHorizontally(this.align, width, this.padding);
+    const y = Shape.alignVertically(
+        this.verticalAlign, height, this.padding, lineHeight,
+    );
 
     // Create a new SVG text element
     // Text is escaped by SVG.js
@@ -485,7 +561,7 @@ export class Shape {
           'alignment-baseline': 'baseline',
         });
 
-    const lines = this.wrapText(this.text, width);
+    const lines = await this.wrapText(this.text, width);
 
     lines.forEach((line) => {
       const tspan = new Tspan()
@@ -514,9 +590,9 @@ export class Shape {
    * Intended to be overridden by subclasses.
    *
    * @method draw
-   * @return {G} An empty SVG group element.
+   * @return {Promise<G>} An empty SVG group element.
    */
-  draw() {
+  async draw() {
     return new G();
   }
 }
@@ -532,4 +608,5 @@ export const ColorTypes = Object.freeze({
   FillColor: 'fill',
   SemiFillColor: 'semi',
   StickyColor: 'sticky',
+  HighlightColor: 'highlight',
 });

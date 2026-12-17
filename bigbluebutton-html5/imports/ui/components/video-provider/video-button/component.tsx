@@ -1,6 +1,5 @@
-import React, { memo, useEffect, useState } from 'react';
-import { FetchResult } from '@apollo/client';
-import ButtonEmoji from '/imports/ui/components/common/button/button-emoji/ButtonEmoji';
+import React, { memo, useState } from 'react';
+import cx from 'classnames';
 import { IntlShape, defineMessages, injectIntl } from 'react-intl';
 import deviceInfo from '/imports/utils/deviceInfo';
 import { debounce } from '/imports/utils/debounce';
@@ -9,10 +8,11 @@ import Button from '/imports/ui/components/common/button/component';
 import VideoPreviewContainer from '/imports/ui/components/video-preview/container';
 import PreviewService from '/imports/ui/components/video-preview/service';
 import { CameraSettingsDropdownItemType } from 'bigbluebutton-html-plugin-sdk/dist/cjs/extensible-areas/camera-settings-dropdown-item/enums';
-import { getSettingsSingletonInstance } from '/imports/ui/services/settings';
 import { CameraSettingsDropdownInterface } from 'bigbluebutton-html-plugin-sdk';
+import { listItemBgHover } from '/imports/ui/stylesheets/styled-components/palette';
 import VideoService from '../service';
 import Styled from './styles';
+import { useModalRegistration } from '/imports/ui/core/singletons/modalController';
 
 const intlMessages = defineMessages({
   videoSettings: {
@@ -58,14 +58,8 @@ const JOIN_VIDEO_DELAY_MILLISECONDS = 500;
 interface JoinVideoButtonProps {
   cameraSettingsDropdownItems: CameraSettingsDropdownInterface[];
   hasVideoStream: boolean;
-  updateSettings: (
-    obj: object,
-    msgDescriptor: object | null,
-    mutation: (settings: Record<string, unknown>) => void,
-  ) => void;
   disableReason: string | undefined;
   status: string;
-  setLocalSettings: (settings: Record<string, unknown>) => Promise<FetchResult<object>>;
   exitVideo: () => void;
   stopVideo: (cameraId?: string | undefined) => void;
   intl: IntlShape;
@@ -77,9 +71,7 @@ const JoinVideoButton: React.FC<JoinVideoButtonProps> = ({
   hasVideoStream,
   status,
   disableReason,
-  updateSettings,
   cameraSettingsDropdownItems,
-  setLocalSettings,
   exitVideo: exit,
   stopVideo,
   videoConnecting,
@@ -97,22 +89,20 @@ const JoinVideoButton: React.FC<JoinVideoButtonProps> = ({
 
   const [propsToPassModal, setPropsToPassModal] = useState<{ isVisualEffects?: boolean }>({});
   const [forceOpen, setForceOpen] = useState(false);
-  const [isVideoPreviewModalOpen, setIsVideoPreviewModalOpen] = useState(false);
-  const [wasSelfViewDisabled, setWasSelfViewDisabled] = useState(false);
 
-  useEffect(() => {
-    const Settings = getSettingsSingletonInstance();
-    const isSelfViewDisabled = Settings.application.selfViewDisable;
+  const {
+    isOpen: isVideoPreviewModalOpen,
+    open: openVideoPreviewModal,
+    close: closeVideoPreviewModal,
+  } = useModalRegistration({
+    id: 'videoPreviewModal',
+    priority: 'low',
+  });
 
-    if (isVideoPreviewModalOpen && isSelfViewDisabled) {
-      setWasSelfViewDisabled(true);
-      const obj = {
-        application:
-          { ...Settings.application, selfViewDisable: false },
-      };
-      updateSettings(obj, null, setLocalSettings);
-    }
-  }, [isVideoPreviewModalOpen]);
+  const setIsVideoPreviewModalOpen = (isOpen: boolean) => {
+    if (isOpen) openVideoPreviewModal();
+    else closeVideoPreviewModal();
+  };
 
   const handleOnClick = debounce(() => {
     switch (status) {
@@ -173,7 +163,6 @@ const JoinVideoButton: React.FC<JoinVideoButtonProps> = ({
             key: plugin.id,
             // @ts-expect-error -> Plugin-related.
             label: plugin.label,
-            // @ts-expect-error -> Plugin-related.
             dataTest: plugin.dataTest,
             // @ts-expect-error -> Plugin-related.
             onClick: plugin.onClick,
@@ -195,12 +184,11 @@ const JoinVideoButton: React.FC<JoinVideoButtonProps> = ({
       <BBBMenu
         customStyles={!isMobile ? customStyles : null}
         trigger={(
-          <ButtonEmoji
+          <Styled.VideoDropdown
             emoji="device_list_selector"
             data-test="videoDropdownMenu"
             hideLabel
             label={intl.formatMessage(intlMessages.videoSettings)}
-            rotate
             tabIndex={0}
           />
         )}
@@ -223,16 +211,18 @@ const JoinVideoButton: React.FC<JoinVideoButtonProps> = ({
     <>
       <Styled.OffsetBottom>
         <Button
+          className={cx('bbb-video-toggle', { 'bbb-video-toggle--off': !hasVideoStream })}
           label={label}
           data-test={hasVideoStream ? 'leaveVideo' : 'joinVideo'}
           onClick={handleOnClick}
           hideLabel
           color={hasVideoStream ? 'primary' : 'default'}
           icon={hasVideoStream ? 'video' : 'video_off'}
-          size="lg"
+          size={deviceInfo.isMobile ? 'md' : 'lg'}
           circle
           disabled={!!disableReason}
           loading={videoConnecting}
+          hoverColor={listItemBgHover}
         />
         {renderUserActions()}
       </Styled.OffsetBottom>
@@ -240,19 +230,6 @@ const JoinVideoButton: React.FC<JoinVideoButtonProps> = ({
         <VideoPreviewContainer
           {...{
             callbackToClose: () => {
-              if (wasSelfViewDisabled) {
-                setTimeout(() => {
-                  const obj = {
-                    application: {
-                      // @ts-expect-error -> Untyped object.
-                      ...Settings.application,
-                      selfViewDisable: true,
-                    },
-                  };
-                  updateSettings(obj, null, setLocalSettings);
-                  setWasSelfViewDisabled(false);
-                }, 100);
-              }
               setPropsToPassModal({});
               setForceOpen(false);
             },

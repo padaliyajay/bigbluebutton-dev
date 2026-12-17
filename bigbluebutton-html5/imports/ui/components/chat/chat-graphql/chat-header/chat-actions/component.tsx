@@ -64,6 +64,7 @@ const ChatActions: React.FC = () => {
     isBreakout: m.isBreakout,
     name: m.name,
   }));
+
   const [
     getChatMessageHistory,
     {
@@ -132,7 +133,7 @@ const ChatActions: React.FC = () => {
       {
         key: uniqueIdsRef.current[2],
         enable: true,
-        disabled: !userIsModerator || meetingIsBreakout,
+        disabled: !userIsModerator,
         icon: 'delete',
         dataTest: 'chatClear',
         label: intl.formatMessage(intlMessages.clear),
@@ -163,6 +164,7 @@ const ChatActions: React.FC = () => {
           onClick={() => {}}
         />
       )}
+      overrideMobileStyles
       opts={{
         id: 'chat-options-dropdown-menu',
         keepMounted: true,

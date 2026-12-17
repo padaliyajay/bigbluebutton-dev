@@ -40,8 +40,8 @@ begin
 end
 
 # Load parameters and set up paths
-props = YAML::load(File.open(File.expand_path('../../bigbluebutton.yml', __FILE__)))
-screenshare_props = YAML::load(File.open(File.expand_path('../../screenshare.yml', __FILE__)))
+props = BigBlueButton.read_props
+screenshare_props = BigBlueButton.load_yaml(File.expand_path('../../screenshare.yml', __FILE__))
 
 recording_dir = props['recording_dir']
 playback_dir = screenshare_props['playback_dir']
@@ -57,7 +57,7 @@ else
 end
 logger = BigBlueButton.logger
 
-if File.exists?(donefile)
+if File.exist?(donefile)
   logger.warn "This processing script has already been run"
   exit 0
 end
@@ -67,11 +67,11 @@ begin
 FileUtils.mkdir_p(process_dir)
 
 logger.info "Reading basic recording information"
-events = Nokogiri::XML(File.open("#{raw_archive_dir}/events.xml"))
+events = Nokogiri::XML(File.read("#{raw_archive_dir}/events.xml"))
 initial_timestamp = nil
 final_timestamp = nil
 metadata = events.at_xpath('/recording/metadata')
-meetingName = metadata['meetingName']
+meetingName = metadata['meetingName'].to_s
 begin
   event = events.at_xpath('/recording/event[position()=1]')
   initial_timestamp = event['timestamp'].to_i
@@ -113,6 +113,18 @@ audio_edl = BigBlueButton::AudioEvents.create_audio_edl(events, raw_archive_dir)
 logger.debug "Audio EDL:"
 BigBlueButton::EDL::Audio.dump(audio_edl)
 
+if BigBlueButton::Events.screenshare_has_audio?(events, "#{raw_archive_dir}/deskshare")
+  logger.info('Generating audio events list for deskshare')
+  deskshare_audio_edl = BigBlueButton::AudioEvents.create_deskshare_audio_edl(events, "#{raw_archive_dir}/deskshare")
+  logger.debug('Deskshare audio EDL:')
+  BigBlueButton::EDL::Audio.dump(deskshare_audio_edl)
+
+  audio_edl = BigBlueButton::EDL::Audio.merge(audio_edl, deskshare_audio_edl)
+
+  logger.debug 'Merged Audio EDL:'
+  BigBlueButton::EDL::Audio.dump(audio_edl)
+end
+
 logger.info "Applying recording start/stop events to audio"
 audio_edl = BigBlueButton::Events.edl_match_recording_marks_audio(audio_edl, events, start_time, end_time)
 logger.debug "Trimmed Audio EDL:"
@@ -152,7 +164,7 @@ ret = BigBlueButton.exec_ret('utils/gen_webvtt', '-i', raw_archive_dir, '-o', pr
 if ret != 0
   raise "Generating closed caption files failed"
 end
-captions = JSON.load(File.new("#{process_dir}/captions.json", 'r'))
+captions = JSON.parse(File.read("#{process_dir}/captions.json"))
 
 # Publishing support files
 
@@ -160,9 +172,7 @@ logger.info "Generating index page"
 index_template = "#{playback_dir}/index.html.erb"
 index_erb = ERB.new(File.read(index_template))
 index_erb.filename = index_template
-File.open("#{process_dir}/index.html", 'w') do |index_html|
-  index_html.write(index_erb.result)
-end
+File.write("#{process_dir}/index.html", index_erb.result)
 
 logger.info "Generating metadata xml"
 duration = BigBlueButton::Events.get_recording_length(events)
@@ -191,9 +201,7 @@ metadata_xml = Nokogiri::XML::Builder.new do |xml|
     }
   }
 end
-File.open("#{process_dir}/metadata.xml", 'w') do |metadata_file|
-  metadata_file.write(metadata_xml.to_xml)
-end
+File.write("#{process_dir}/metadata.xml", metadata_xml.to_xml)
 
 logger.info "Copying css and js support files"
 FileUtils.cp_r("#{playback_dir}/css", process_dir)
@@ -202,9 +210,7 @@ FileUtils.cp_r("#{playback_dir}/video-js", process_dir)
 
 logger.info "Processing successfully completed, writing done file"
 
-File.open(donefile, 'w') do |done|
-  done.write("Processed #{meeting_id}")
-end
+File.write(donefile, "Processed #{meeting_id}")
 
 rescue Exception => e
   warn e.message

@@ -15,6 +15,9 @@ import {
   colorSuccess,
   colorDanger,
   colorBackground,
+  colorUserViewer,
+  colorUserModerator,
+  colorUserYou,
 } from '/imports/ui/stylesheets/styled-components/palette';
 import {
   fontSizeBase,
@@ -59,6 +62,7 @@ const TalkingIndicatorButton = styled(Button)`
     text-overflow: ellipsis;
     white-space: nowrap;
     margin: 0 0 0 0 !important;
+    padding-bottom: 1em;
     max-width: ${talkerMaxWidth};
 
     @media ${phoneLandscape} {
@@ -112,10 +116,51 @@ const TalkingIndicatorButton = styled(Button)`
     }
   `}
 
-  ${({ $isViewer }) => $isViewer
-    && `
+  ${({ $isViewer }) => $isViewer && `
     cursor: default;
     pointer-events: none;
+  `}
+
+  ${({ $talkingUserIsViewer }) => $talkingUserIsViewer && `
+    border: solid 2px ${colorUserViewer} !important;
+    background-color: ${colorUserViewer} !important;
+    &:hover {
+      background-color: ${colorUserViewer} !important;
+      color: ${colorWhite} !important;
+    }
+    
+    &:focus {
+      background-color: ${colorUserViewer} !important;
+      color: ${colorWhite} !important;
+    }
+  `}
+  
+  ${({ $moderator }) => $moderator && `
+    border: solid 2px ${colorUserModerator} !important;
+    background-color: ${colorUserModerator} !important;
+    &:hover {
+      background-color: ${colorUserModerator} !important;
+      color: ${colorWhite} !important;
+    }
+    
+    &:focus {
+      background-color: ${colorUserModerator} !important;
+      color: ${colorWhite} !important;
+    }
+  `}
+
+  ${({ $you }) => $you && `
+    border: solid 2px ${colorUserYou} !important;
+    background-color: ${colorUserYou} !important;
+    &:hover {
+      background-color: ${colorUserYou} !important;
+      color: ${colorWhite} !important;
+    }
+    
+    &:focus {
+      background-color: ${colorUserYou} !important;
+      color: ${colorWhite} !important;
+    }
   `}
 `;
 
@@ -144,7 +189,7 @@ const IsTalkingWrapper = styled.div`
   flex-direction: row;
   position: relative;
   overflow: hidden;
-  margin-top: 0.5rem;
+  margin-top: 0.25rem;
 `;
 
 const Speaking = styled.div`

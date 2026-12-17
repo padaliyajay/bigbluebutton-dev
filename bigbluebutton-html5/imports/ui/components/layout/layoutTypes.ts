@@ -1,3 +1,5 @@
+import * as ReactDOM from 'react-dom/client';
+
 interface ActionBar {
     hasActionBar?: boolean;
     height: number;
@@ -48,6 +50,7 @@ interface CameraDock {
     focusedId: string;
     isDragging?: boolean;
     isResizing?: boolean;
+    isLocalOnly?: boolean;
     numCameras?: number;
     position: string;
     width: number;
@@ -125,6 +128,7 @@ interface CurrentSlide {
 interface Presentation {
     browserHeight?: number;
     browserWidth?: number;
+    contentUpdatedAt?: number;
     currentSlide?: CurrentSlide;
     isOpen?: boolean;
     slidesLength?: number;
@@ -152,7 +156,7 @@ interface ScreenShare {
     zIndex?: number;
 }
 
-interface SharedNotes {
+export interface SharedNotes {
     browserHeight?: number;
     browserWidth?: number;
     isPinned?: boolean;
@@ -160,6 +164,7 @@ interface SharedNotes {
     width: number;
     display?: boolean;
     left?: number;
+    right?: number;
     tabOrder?: number;
     top?: number;
     zIndex?: number;
@@ -191,23 +196,41 @@ interface SidebarContentHorizontalResizer {
     width: number;
 }
 
-interface SidebarNavigation {
+interface Widget {
+    name: string;
+    icon: string;
+    dataTest?: string;
+    uuid?: string;
+    pluginName?: string;
+    hasNotification: boolean;
+}
+
+export interface NativeWidget extends Widget {}
+
+export interface InjectedWidget extends Widget {
+    contentFunction: (element: HTMLElement) => ReactDOM.Root;
+}
+
+export interface InjectedAppGalleryItem extends Widget {
+    onClick: () => void;
+}
+
+export interface registeredApps {
+    [key: string]: NativeWidget | InjectedWidget | InjectedAppGalleryItem;
+}
+
+export interface SidebarNavigation {
     browserWidth?: number;
     isOpen?: boolean;
-    sidebarNavPanel?: string;
     width: number;
     height: number;
     display?: boolean;
-    isResizable?: boolean;
     left?: number;
-    maxHeight?: number;
-    maxWidth?: number;
-    minHeight?: number;
-    minWidth?: number;
-    resizableEdge?: ResizableEdge;
     tabOrder?: number;
     top?: number;
     zIndex?: number;
+    registeredApps?: registeredApps;
+    pinnedApps?: string[];
 }
 
 interface Fullscreen {
@@ -258,6 +281,7 @@ interface Input {
     sharedNotes: SharedNotes;
     sidebarContent: SidebarContent;
     sidebarContentHorizontalResizer: SidebarContentHorizontalResizer;
+    sidebarContentAuxiliary: SidebarContent;
     sidebarNavigation: SidebarNavigation;
 }
 
@@ -274,6 +298,7 @@ interface Output {
     screenShare: ScreenShare;
     sharedNotes: SharedNotes;
     sidebarContent: SidebarContent;
+    sidebarContentAuxiliary: SidebarContent;
     sidebarNavigation: SidebarNavigation;
 }
 
@@ -289,16 +314,30 @@ interface Layout {
     output: Output;
 }
 
+interface MeetingCameraDock {
+    position?: string;
+    videoRate: number;
+}
+
+interface CameraDockPropagationState {
+    isCameraDockPropagationSuppressed: boolean;
+    cameraIsResizing?: boolean;
+    cameraPosition: string;
+    presentationVideoRate: number;
+}
+
 interface ActionForDispatcher {
   type: string;
-  value: object;
+  value: object | boolean | string;
 }
 
 type DispatcherFunction = (action: ActionForDispatcher) => void;
 
 export {
+  CameraDockPropagationState,
   Input,
   Layout,
+  MeetingCameraDock,
   Output,
   DispatcherFunction,
 };

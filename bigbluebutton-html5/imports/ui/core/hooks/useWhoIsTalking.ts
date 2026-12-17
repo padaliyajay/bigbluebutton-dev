@@ -1,89 +1,81 @@
-import { useEffect } from 'react';
-import { isEqual } from 'radash';
-import { makeVar, useReactiveVar } from '@apollo/client';
-import { VoiceActivityResponse } from '/imports/ui/core/graphql/queries/whoIsTalking';
+import { useMemo } from 'react';
+import useShouldUseLiveKitAudioState from './livekit/useShouldUseLiveKitAudioState';
+import useWhoIsTalkingLiveKit, {
+  useWhoIsTalkingConsumersCount as useWhoIsTalkingConsumersCountLiveKit,
+  setWhoIsTalkingLoading as setWhoIsTalkingLoadingLiveKit,
+} from './livekit/useWhoIsTalkingLiveKit';
+import useWhoIsTalkingGraphql, {
+  useWhoIsTalkingConsumersCount as useWhoIsTalkingConsumersCountGraphql,
+  setWhoIsTalkingLoading as setWhoIsTalkingLoadingGraphql,
+  dispatchWhoIsTalkingUpdate as dispatchWhoIsTalkingUpdateGraphql,
+} from './useWhoIsTalkingGraphql';
 
-const createUseWhoIsTalking = () => {
-  const countVar = makeVar(0);
-  const stateVar = makeVar<Record<string, boolean>>({});
-  const loadingVar = makeVar(true);
-
-  const setWhoIsTalkingState = (newState: Record<string, boolean>) => stateVar(newState);
-
-  const setWhoIsTalkingLoading = (loading: boolean) => loadingVar(loading);
-
-  const getWhoIsTalking = () => stateVar();
-
-  const dispatchWhoIsTalkingUpdate = (data?: VoiceActivityResponse['user_voice_activity_stream']) => {
-    if (countVar() === 0) return;
-
-    if (!data) {
-      stateVar({});
-      return;
-    }
-
-    const newTalkingUsers: Record<string, boolean> = { ...getWhoIsTalking() };
-
-    data.forEach((voice) => {
-      const { userId, muted, talking } = voice;
-
-      if (muted) {
-        delete newTalkingUsers[userId];
-        return;
-      }
-
-      newTalkingUsers[userId] = talking;
-    });
-
-    if (isEqual(getWhoIsTalking(), newTalkingUsers)) {
-      return;
-    }
-
-    setWhoIsTalkingState(newTalkingUsers);
-  };
-
-  const useWhoIsTalkingConsumersCount = () => useReactiveVar(countVar);
-
-  const useWhoIsTalking = () => {
-    const talkingUsers = useReactiveVar(stateVar);
-    const loading = useReactiveVar(loadingVar);
-
-    useEffect(() => {
-      countVar(countVar() + 1);
-      return () => {
-        countVar(countVar() - 1);
-        if (countVar() === 0) {
-          setWhoIsTalkingState({});
-        }
-      };
-    }, []);
-
-    return {
-      data: talkingUsers,
-      loading,
-    };
-  };
-
-  return [
-    useWhoIsTalking,
-    useWhoIsTalkingConsumersCount,
-    setWhoIsTalkingLoading,
-    dispatchWhoIsTalkingUpdate,
-  ] as const;
+/**
+ * Return type for the useWhoIsTalking hook (full state).
+ */
+export type TalkingUsersState = {
+  data: Record<string, boolean>;
+  loading: boolean;
 };
 
-const [
-  useWhoIsTalking,
-  useWhoIsTalkingConsumersCount,
-  setWhoIsTalkingLoading,
-  dispatchWhoIsTalkingUpdate,
-] = createUseWhoIsTalking();
+/**
+ * Return type for the useWhoIsTalking hook (per-user).
+ */
+export type TalkingUserState = {
+  data: boolean | undefined;
+  loading: boolean;
+};
+
+/**
+ * Router hook that conditionally uses either BBB's GraphQL or LiveKit's
+ * client-side state to provide the talking users state.
+ *
+ * When `useLiveKitAudioState` is enabled AND `audioBridge === 'livekit'`,
+ * this hook uses LiveKit's participant speaking state, else BBB's.
+ *
+ * Supports two signatures:
+ * - useWhoIsTalking() - Returns all talking users
+ * - useWhoIsTalking(userId) - Returns a single user's talking state
+ */
+function useWhoIsTalking(): TalkingUsersState;
+function useWhoIsTalking(userId: string): TalkingUserState;
+function useWhoIsTalking(userId?: string): TalkingUsersState | TalkingUserState {
+  const shouldUseLiveKit = useShouldUseLiveKitAudioState();
+  const bbbTalkingState = useWhoIsTalkingGraphql(userId);
+  const liveKitTalkingState = useWhoIsTalkingLiveKit(userId);
+
+  return useMemo(() => {
+    if (shouldUseLiveKit) return liveKitTalkingState;
+
+    return bbbTalkingState;
+  }, [shouldUseLiveKit, bbbTalkingState, liveKitTalkingState]);
+}
+
+const useWhoIsTalkingConsumersCount = () => {
+  const shouldUseLiveKit = useShouldUseLiveKitAudioState();
+  const bbbCount = useWhoIsTalkingConsumersCountGraphql();
+  const livekitCount = useWhoIsTalkingConsumersCountLiveKit();
+
+  return useMemo(() => {
+    if (shouldUseLiveKit) return livekitCount;
+
+    return bbbCount;
+  }, [shouldUseLiveKit, bbbCount, livekitCount]);
+};
+
+const setWhoIsTalkingLoading = (loading: boolean) => {
+  setWhoIsTalkingLoadingGraphql(loading);
+  setWhoIsTalkingLoadingLiveKit(loading);
+};
+
+// Re-export GraphQL dispatch function for backward compatibility
+// Only used by adapters when BBB mode is active
+export const dispatchWhoIsTalkingUpdate = dispatchWhoIsTalkingUpdateGraphql;
 
 export {
   useWhoIsTalking,
   useWhoIsTalkingConsumersCount,
   setWhoIsTalkingLoading,
-  dispatchWhoIsTalkingUpdate,
 };
 
 export default useWhoIsTalking;

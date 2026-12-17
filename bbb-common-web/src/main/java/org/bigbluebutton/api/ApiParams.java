@@ -22,12 +22,14 @@ package org.bigbluebutton.api;
 public class ApiParams {
 
     public static final String ALLOW_START_STOP_RECORDING = "allowStartStopRecording";
+    public static final String SHARED_NOTES_INITIAL_CONTENT_JSON_URL = "sharedNotesInitialContentJsonUrl";
+    public static final String SHARED_NOTES_INITIAL_CONTENT_MARKDOWN = "sharedNotesInitialContentMarkdown";
+    public static final String SHARED_NOTES_INITIAL_CONTENT_MARKDOWN_URL = "sharedNotesInitialContentMarkdownUrl";
     public static final String ATTENDEE_PW = "attendeePW";
     public static final String AUTO_START_RECORDING = "autoStartRecording";
     public static final String BANNER_COLOR = "bannerColor";
     public static final String BANNER_TEXT = "bannerText";
     public static final String CHECKSUM = "checksum";
-    public static final String COPYRIGHT = "copyright";
     public static final String DIAL_NUMBER = "dialNumber";
     public static final String DURATION = "duration";
     public static final String FREE_JOIN = "freeJoin";
@@ -38,7 +40,6 @@ public class ApiParams {
     public static final String IS_BREAKOUT = "isBreakout";
     public static final String LOGO = "logo";
     public static final String DARK_LOGO = "darklogo";
-    public static final String LOGOUT_TIMER = "logoutTimer";
     public static final String LOGIN_URL = "loginURL";
     public static final String LOGOUT_URL = "logoutURL";
     public static final String MAX_PARTICIPANTS = "maxParticipants";
@@ -52,6 +53,7 @@ public class ApiParams {
     public static final String AUDIO_BRIDGE = "audioBridge";
     public static final String MEETING_KEEP_EVENTS = "meetingKeepEvents";
     public static final String ALLOW_MODS_TO_UNMUTE_USERS = "allowModsToUnmuteUsers";
+    public static final String REQUIRE_USER_CONSENT_BEFORE_UNMUTING = "requireUserConsentBeforeUnmuting";
     public static final String ALLOW_REQUESTS_WITHOUT_SESSION = "allowRequestsWithoutSession";
     public static final String ALLOW_MODS_TO_EJECT_CAMERAS = "allowModsToEjectCameras";
     public static final String NAME = "name";
@@ -62,9 +64,9 @@ public class ApiParams {
     public static final String REDIRECT = "redirect";
     public static final String SEQUENCE = "sequence";
     public static final String VOICE_BRIDGE = "voiceBridge";
-    public static final String WEB_VOICE = "webVoice";
     public static final String LEARNING_DASHBOARD_CLEANUP_DELAY_IN_MINUTES = "learningDashboardCleanupDelayInMinutes";
     public static final String WEBCAMS_ONLY_FOR_MODERATOR = "webcamsOnlyForModerator";
+    public static final String MULTIUSER_WHITEBOARD_ENABLED = "multiUserWhiteboardEnabled";
     public static final String MEETING_CAMERA_CAP = "meetingCameraCap";
     public static final String USER_CAMERA_CAP = "userCameraCap";
     public static final String MAX_PINNED_CAMERAS = "maxPinnedCameras";
@@ -76,8 +78,11 @@ public class ApiParams {
     public static final String DISABLED_FEATURES = "disabledFeatures";
     public static final String PLUGIN_MANIFESTS = "pluginManifests";
     public static final String PLUGIN_MANIFESTS_FETCH_URL = "pluginManifestsFetchUrl";
+    public static final String CLIENT_SETTINGS_OVERRIDE_JSON_URL = "clientSettingsOverrideJsonUrl";
     public static final String DISABLED_FEATURES_EXCLUDE = "disabledFeaturesExclude";
     public static final String NOTIFY_RECORDING_IS_ON = "notifyRecordingIsOn";
+    public static final String EXTRACT_PRESENTATION_SPEAKER_NOTES = "extractPresentationSpeakerNotes";
+    public static final String NOTIFY_RECORDING_APPEND = "notifyRecordingAppend";
 
     public static final String PRESENTATION_UPLOAD_EXTERNAL_DESCRIPTION = "presentationUploadExternalDescription";
     public static final String PRESENTATION_UPLOAD_EXTERNAL_URL = "presentationUploadExternalUrl";
@@ -94,13 +99,13 @@ public class ApiParams {
     public static final String LOCK_SETTINGS_DISABLE_MIC = "lockSettingsDisableMic";
     public static final String LOCK_SETTINGS_DISABLE_PRIVATE_CHAT = "lockSettingsDisablePrivateChat";
     public static final String LOCK_SETTINGS_DISABLE_PUBLIC_CHAT = "lockSettingsDisablePublicChat";
-    public static final String DEPRECATED_LOCK_SETTINGS_DISABLE_NOTES = "lockSettingsDisableNote";
     public static final String LOCK_SETTINGS_DISABLE_NOTES = "lockSettingsDisableNotes";
     public static final String LOCK_SETTINGS_HIDE_USER_LIST = "lockSettingsHideUserList";
     public static final String LOCK_SETTINGS_LOCK_ON_JOIN = "lockSettingsLockOnJoin";
     public static final String LOCK_SETTINGS_LOCK_ON_JOIN_CONFIGURABLE = "lockSettingsLockOnJoinConfigurable";
     public static final String LOCK_SETTINGS_HIDE_VIEWERS_CURSOR = "lockSettingsHideViewersCursor";
     public static final String LOCK_SETTINGS_HIDE_VIEWERS_ANNOTATION = "lockSettingsHideViewersAnnotation";
+    public static final String LOCK_SETTINGS_PRESENTER_POLICY = "lockSettingsPresenterPolicy";
 
     // New param passed on create call to callback when meeting ends.
     // This is a duplicate of the endCallbackUrl meta param as we want this

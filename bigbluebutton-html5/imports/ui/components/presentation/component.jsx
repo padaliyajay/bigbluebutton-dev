@@ -2,7 +2,7 @@ import React, { PureComponent } from 'react';
 import PropTypes from 'prop-types';
 import WhiteboardContainer from '/imports/ui/components/whiteboard/container';
 import { HUNDRED_PERCENT, MAX_PERCENT, MIN_PERCENT } from '/imports/utils/slideCalcUtils';
-import { SPACE } from '/imports/utils/keyCodes';
+import { SPACE } from '/imports/utils/keys';
 import { defineMessages, injectIntl } from 'react-intl';
 import Session from '/imports/ui/services/storage/in-memory';
 import PresentationToolbarContainer from './presentation-toolbar/container';
@@ -11,13 +11,10 @@ import DownloadPresentationButton from './download-presentation-button/component
 import Styled from './styles';
 import FullscreenService from '/imports/ui/components/common/fullscreen-button/service';
 import PollingContainer from '/imports/ui/components/polling/container';
-import { ACTIONS, LAYOUT_TYPE } from '../layout/enums';
-import DEFAULT_VALUES from '../layout/defaultValues';
-import { colorContentBackground } from '/imports/ui/stylesheets/styled-components/palette';
+import { ACTIONS } from '../layout/enums';
 import browserInfo from '/imports/utils/browserInfo';
 import { addAlert } from '../screenreader-alert/service';
 import { debounce } from '/imports/utils/debounce';
-import { throttle } from '/imports/utils/throttle';
 import LocatedErrorBoundary from '/imports/ui/components/common/error-boundary/located-error-boundary/component';
 import FallbackView from '/imports/ui/components/common/fallback-errors/fallback-view/component';
 import TooltipContainer from '/imports/ui/components/common/tooltip/container';
@@ -87,12 +84,9 @@ class Presentation extends PureComponent {
       ignorePresentationRestoring: true,
     };
 
-    const PAN_ZOOM_INTERV = window.meetingClientSettings.public.presentation.panZoomInterval || 200;
-
     this.getSvgRef = this.getSvgRef.bind(this);
     this.zoomChanger = debounce(this.zoomChanger.bind(this), 200);
     this.updateLocalPosition = this.updateLocalPosition.bind(this);
-    this.panAndZoomChanger = throttle(this.panAndZoomChanger.bind(this), PAN_ZOOM_INTERV);
     this.fitToWidthHandler = this.fitToWidthHandler.bind(this);
     this.onFullscreenChange = this.onFullscreenChange.bind(this);
     this.getPresentationSizesAvailable = this.getPresentationSizesAvailable.bind(this);
@@ -205,7 +199,7 @@ class Presentation extends PureComponent {
       slidePosition,
       presentationIsOpen,
       currentSlide,
-      setPresentationIsOpen,
+      reopenPresentation,
       restoreOnUpdate,
       layoutContextDispatch,
       userIsPresenter,
@@ -255,6 +249,11 @@ class Presentation extends PureComponent {
       );
     }
 
+    if (presentationBounds !== prevPresentationBounds
+      || (!presentationWidth && !presentationHeight)) {
+      this.onResize();
+    }
+
     if (prevProps?.slidePosition && slidePosition) {
       const { width: prevWidth, height: prevHeight } = prevProps.slidePosition;
       const { width: currWidth, height: currHeight } = slidePosition;
@@ -278,14 +277,14 @@ class Presentation extends PureComponent {
       ) {
         const slideChanged = currentSlide.id !== prevProps.currentSlide.id;
         const positionChanged = slidePosition.viewBoxHeight
-            !== prevProps.slidePosition.viewBoxHeight
+          !== prevProps.slidePosition.viewBoxHeight
           || slidePosition.viewBoxWidth !== prevProps.slidePosition.viewBoxWidth;
         if (
           slideChanged
           || positionChanged
           || (presentationChanged && (hadPresentation || !isDefaultPresentation))
         ) {
-          setPresentationIsOpen(layoutContextDispatch, !presentationIsOpen);
+          reopenPresentation(layoutContextDispatch);
         }
       }
 
@@ -295,11 +294,6 @@ class Presentation extends PureComponent {
           hadPresentation: true,
         });
       }
-
-      if (
-        presentationBounds !== prevPresentationBounds
-        || (!presentationWidth && !presentationHeight)
-      ) this.onResize();
     } else if (slidePosition) {
       const { width: currWidth, height: currHeight } = slidePosition;
 
@@ -362,7 +356,7 @@ class Presentation extends PureComponent {
   handlePanShortcut(e) {
     const { userIsPresenter } = this.props;
     const { isPanning } = this.state;
-    if (e.keyCode === SPACE && userIsPresenter) {
+    if (e.key === SPACE && userIsPresenter) {
       switch (e.type) {
         case 'keyup':
           return isPanning && this.setIsPanning();
@@ -452,6 +446,7 @@ class Presentation extends PureComponent {
   }
 
   getInitialPresentationSizes() {
+    Session.setItem('componentPresentationWillUnmount', false);
     // determining the presentationWidth and presentationHeight (available
     // space for the svg) on the initial load
 
@@ -467,7 +462,7 @@ class Presentation extends PureComponent {
 
   zoomChanger(zoom) {
     const { currentSlide } = this.props;
-    let boundZoom = parseInt(zoom, 10);
+    let boundZoom = Math.round(zoom);
     const min = currentSlide?.infiniteWhiteboard ? MIN_PERCENT : HUNDRED_PERCENT;
     if (boundZoom < min) {
       boundZoom = min;
@@ -552,24 +547,16 @@ class Presentation extends PureComponent {
     };
   }
 
-  panAndZoomChanger(w, h, x, y) {
-    const { zoomSlide } = this.props;
-    zoomSlide(w, h, x, y);
-  }
-
-  renderPresentationToolbar(svgWidth = 0) {
+  renderPresentationToolbar(toolbarWidth) {
     const {
       currentSlide,
-      isMobile,
-      layoutType,
-      numCameras,
       fullscreenElementId,
       fullscreenContext,
       layoutContextDispatch,
       presentationIsOpen,
       slidePosition,
-      addWhiteboardGlobalAccess,
-      removeWhiteboardGlobalAccess,
+      setMultiUserWhiteboardEnabled,
+      setMultiUserWhiteboardDisabled,
       multiUserSize,
       multiUser,
       fitToWidth,
@@ -582,13 +569,6 @@ class Presentation extends PureComponent {
 
     if (!currentSlide) return null;
 
-    const { presentationToolbarMinWidth } = DEFAULT_VALUES;
-
-    const toolbarWidth = (this.refWhiteboardArea && svgWidth > presentationToolbarMinWidth)
-      || isMobile
-      || (layoutType === LAYOUT_TYPE.VIDEO_FOCUS && numCameras > 0)
-      ? svgWidth
-      : presentationToolbarMinWidth;
     return (
       <PresentationToolbarContainer
         {...{
@@ -613,8 +593,8 @@ class Presentation extends PureComponent {
         isFullscreen={fullscreenContext}
         fullscreenAction={ACTIONS.SET_FULLSCREEN_ELEMENT}
         fullscreenRef={this.refPresentationContainer}
-        addWhiteboardGlobalAccess={addWhiteboardGlobalAccess}
-        removeWhiteboardGlobalAccess={removeWhiteboardGlobalAccess}
+        setMultiUserWhiteboardEnabled={setMultiUserWhiteboardEnabled}
+        setMultiUserWhiteboardDisabled={setMultiUserWhiteboardDisabled}
         multiUserSize={multiUserSize}
         multiUser={multiUser}
         whiteboardId={currentSlide?.id}
@@ -676,11 +656,9 @@ class Presentation extends PureComponent {
       hasWBAccess,
       currentSlide,
       slidePosition,
+      isRTL = false,
       presentationBounds,
       fullscreenContext,
-      isMobile,
-      layoutType,
-      numCameras,
       currentPresentationId,
       intl,
       fullscreenElementId,
@@ -689,6 +667,10 @@ class Presentation extends PureComponent {
       darkTheme,
       isViewersAnnotationsLocked,
       fitToWidth,
+      annotationStreamData,
+      initialPageAnnotations,
+      refetchInitialPageAnnotations,
+      restoreOnUpdate,
     } = this.props;
 
     const {
@@ -727,26 +709,12 @@ class Presentation extends PureComponent {
 
     const toolbarHeight = getToolbarHeight();
 
-    const { presentationToolbarMinWidth } = DEFAULT_VALUES;
-
-    const isLargePresentation = (svgWidth > presentationToolbarMinWidth || isMobile)
-      && !(
-        layoutType === LAYOUT_TYPE.VIDEO_FOCUS
-        && numCameras > 0
-        && !fullscreenContext
-      );
-
-    const containerWidth = isLargePresentation
-      ? svgWidth
-      : presentationToolbarMinWidth;
-
     const slideContent = currentSlide?.content
       ? `${intl.formatMessage(intlMessages.slideContentStart)}
     ${currentSlide.content}
     ${intl.formatMessage(intlMessages.slideContentEnd)}`
       : intl.formatMessage(intlMessages.noSlideContent);
 
-    const isVideoFocus = layoutType === LAYOUT_TYPE.VIDEO_FOCUS;
     const presentationZIndex = fullscreenContext ? presentationBounds.zIndex : undefined;
 
     const APP_CRASH_METADATA = {
@@ -758,14 +726,18 @@ class Presentation extends PureComponent {
       || presentationBounds.height === 0;
     if (!presentationIsOpen || presentationIsHidden) return null;
 
+    const toolbarWidth = Math.min(svgWidth || presentationBounds.width, presentationBounds.width);
+
     return (
       <>
         <Styled.PresentationContainer
+          className="bbb-presentation"
           role="region"
           data-test="presentationContainer"
           ref={(ref) => {
             this.refPresentationContainer = ref;
           }}
+          isRTL={isRTL}
           style={{
             top: presentationBounds.top,
             left: presentationBounds.left,
@@ -774,15 +746,13 @@ class Presentation extends PureComponent {
             height: presentationBounds.height,
             display: !presentationIsOpen ? 'none' : 'flex',
             overflow: 'hidden',
-            zIndex: !isVideoFocus ? presentationZIndex : 1,
-            background:
-              layoutType === isVideoFocus && !fullscreenContext
-                ? colorContentBackground
-                : null,
+            zIndex: presentationZIndex,
+            background: null,
           }}
         >
           <h2 className="sr-only">{intl.formatMessage(intlMessages.presentationHeader)}</h2>
           <Styled.Presentation
+            className="bbb-presentation__content"
             ref={(ref) => {
               this.refPresentation = ref;
             }}
@@ -807,26 +777,28 @@ class Presentation extends PureComponent {
                 <Styled.VisuallyHidden id="currentSlideText">
                   {slideContent}
                 </Styled.VisuallyHidden>
-                {((userIsPresenter || hasWBAccess) && (!tldrawIsMounting && presentationWidth > 0 && currentSlide)) && <Styled.ExtraTools {...{isToolbarVisible}}>
-                  <TooltipContainer title={intl?.messages["app.shortcut-help.undo"]}>
+                {((userIsPresenter || hasWBAccess) && (!tldrawIsMounting && presentationWidth > 0 && currentSlide)) && (
+                <Styled.ExtraTools {...{ isToolbarVisible }}>
+                  <TooltipContainer title={intl?.messages['app.shortcut-help.undo']}>
                     <Styled.Button
-                      aria-label={intl?.messages["app.shortcut-help.undo"]}
+                      aria-label={intl?.messages['app.shortcut-help.undo']}
                       onClick={() => tldrawAPI?.undo()}
                       className="tlui-undo"
                     >
                       <Styled.IconWithMask mask={`${window.meetingClientSettings.public.app.basename}/svgs/tldraw/undo.svg`} />
                     </Styled.Button>
                   </TooltipContainer>
-                  <TooltipContainer title={intl?.messages["app.shortcut-help.redo"]}>
+                  <TooltipContainer title={intl?.messages['app.shortcut-help.redo']}>
                     <Styled.Button
-                      aria-label={intl?.messages["app.shortcut-help.redo"]}
+                      aria-label={intl?.messages['app.shortcut-help.redo']}
                       onClick={() => tldrawAPI?.redo()}
                       className="tlui-redo"
                     >
                       <Styled.IconWithMask mask={`${window.meetingClientSettings.public.app.basename}/svgs/tldraw/redo.svg`} />
                     </Styled.Button>
                   </TooltipContainer>
-                </Styled.ExtraTools>}
+                </Styled.ExtraTools>
+                )}
                 {!tldrawIsMounting
                   && presentationWidth > 0
                   && currentSlide
@@ -860,6 +832,10 @@ class Presentation extends PureComponent {
                     darkTheme={darkTheme}
                     isToolbarVisible={isToolbarVisible}
                     isViewersAnnotationsLocked={isViewersAnnotationsLocked}
+                    annotationStreamData={annotationStreamData}
+                    initialPageAnnotations={initialPageAnnotations}
+                    refetchInitialPageAnnotations={refetchInitialPageAnnotations}
+                    restoreOnUpdate={restoreOnUpdate}
                   />
                 </LocatedErrorBoundary>
                 {isFullscreen && <PollingContainer />}
@@ -869,11 +845,8 @@ class Presentation extends PureComponent {
                   ref={(ref) => {
                     this.refPresentationToolbar = ref;
                   }}
-                  style={{
-                    width: containerWidth,
-                  }}
                 >
-                  {this.renderPresentationToolbar(svgWidth)}
+                  {this.renderPresentationToolbar(toolbarWidth)}
                 </Styled.PresentationToolbar>
               )}
             </Styled.SvgContainer>
@@ -909,12 +882,13 @@ Presentation.propTypes = {
   }),
   // current multi-user status
   multiUser: PropTypes.bool.isRequired,
-  setPresentationIsOpen: PropTypes.func.isRequired,
+  reopenPresentation: PropTypes.func.isRequired,
   layoutContextDispatch: PropTypes.func.isRequired,
   presentationIsDownloadable: PropTypes.bool,
   currentPresentationId: PropTypes.string,
   presentationIsOpen: PropTypes.bool,
   totalPages: PropTypes.number.isRequired,
+  isRTL: PropTypes.bool,
   presentationBounds: PropTypes.shape({
     top: PropTypes.number,
     left: PropTypes.number,
@@ -928,17 +902,14 @@ Presentation.propTypes = {
   intl: PropTypes.shape({
     formatMessage: PropTypes.func.isRequired,
   }).isRequired,
-  isMobile: PropTypes.bool.isRequired,
   fullscreenContext: PropTypes.bool.isRequired,
   presentationAreaSize: PropTypes.shape({
     presentationAreaWidth: PropTypes.number.isRequired,
     presentationAreaHeight: PropTypes.number.isRequired,
   }),
-  zoomSlide: PropTypes.func.isRequired,
-  addWhiteboardGlobalAccess: PropTypes.func.isRequired,
-  removeWhiteboardGlobalAccess: PropTypes.func.isRequired,
+  setMultiUserWhiteboardEnabled: PropTypes.func.isRequired,
+  setMultiUserWhiteboardDisabled: PropTypes.func.isRequired,
   multiUserSize: PropTypes.number.isRequired,
-  layoutType: PropTypes.string.isRequired,
   fullscreenElementId: PropTypes.string.isRequired,
   downloadPresentationUri: PropTypes.string,
   darkTheme: PropTypes.bool.isRequired,

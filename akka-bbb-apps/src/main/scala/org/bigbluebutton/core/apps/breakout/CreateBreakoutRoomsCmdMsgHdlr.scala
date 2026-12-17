@@ -1,14 +1,15 @@
 package org.bigbluebutton.core.apps.breakout
 
-import org.bigbluebutton.ClientSettings.{getConfigPropertyValueByPath, getConfigPropertyValueByPathAsIntOrElse}
+import org.bigbluebutton.ClientSettings.{ getConfigPropertyValueByPath, getConfigPropertyValueByPathAsIntOrElse }
 import org.bigbluebutton.common2.msgs._
-import org.bigbluebutton.core.apps.{BreakoutModel, PermissionCheck, RightsManagementTrait}
+import org.bigbluebutton.core.apps.{ BreakoutModel, PermissionCheck, RightsManagementTrait }
 import org.bigbluebutton.core.db.BreakoutRoomDAO
-import org.bigbluebutton.core.domain.{BreakoutRoom2x, MeetingState2x}
+import org.bigbluebutton.core.domain.{ BreakoutRoom2x, MeetingState2x }
 import org.bigbluebutton.core.models.PluginModel.getPlugins
-import org.bigbluebutton.core.models.{Plugin, PresentationInPod}
-import org.bigbluebutton.core.running.{LiveMeeting, OutMsgRouter}
+import org.bigbluebutton.core.models.{ Plugin, PresentationInPod }
+import org.bigbluebutton.core.running.{ LiveMeeting, OutMsgRouter }
 import org.bigbluebutton.core.running.MeetingActor
+import org.bigbluebutton.core2.MeetingStatus2x
 
 import java.util
 import scala.jdk.CollectionConverters._
@@ -21,8 +22,7 @@ trait CreateBreakoutRoomsCmdMsgHdlr extends RightsManagementTrait {
 
   def handleCreateBreakoutRoomsCmdMsg(msg: CreateBreakoutRoomsCmdMsg, state: MeetingState2x): MeetingState2x = {
 
-
-    val minOfRooms = 2
+    val minOfRooms = getConfigPropertyValueByPathAsIntOrElse(liveMeeting.clientSettings, "public.app.breakouts.breakoutRoomMinimum", 2)
     val maxOfRooms = getConfigPropertyValueByPathAsIntOrElse(liveMeeting.clientSettings, "public.app.breakouts.breakoutRoomLimit", 16)
 
     if (liveMeeting.props.meetingProp.disabledFeatures.contains("breakoutRooms")) {
@@ -36,7 +36,7 @@ trait CreateBreakoutRoomsCmdMsgHdlr extends RightsManagementTrait {
       PermissionCheck.ejectUserForFailedPermission(meetingId, msg.header.userId,
         reason, outGW, liveMeeting)
       state
-    } else if(msg.body.rooms.length > maxOfRooms || msg.body.rooms.length < minOfRooms) {
+    } else if (msg.body.rooms.length > maxOfRooms || msg.body.rooms.length < minOfRooms) {
       log.warning(
         "Attempt to create breakout rooms with invalid number of rooms (rooms: {}, max: {}, min: {}) in meeting {}",
         msg.body.rooms.size,
@@ -66,8 +66,8 @@ trait CreateBreakoutRoomsCmdMsgHdlr extends RightsManagementTrait {
     val filteredPluginProp = liveMeeting.props.pluginProp.asScala
       .filter { case (key, _) =>
         getPlugins(liveMeeting.plugins).get(key).exists(_.manifest.content match {
-          case Some(pluginManifestContent) => pluginManifestContent.enabledForBreakoutRooms
-          case None => false
+          case Some(pluginManifestContent)   => pluginManifestContent.enabledForBreakoutRooms
+          case None                          => false
         })
       }
       .asJava
@@ -91,8 +91,32 @@ trait CreateBreakoutRoomsCmdMsgHdlr extends RightsManagementTrait {
     for (breakout <- rooms.values.toVector) {
 
       val roomSlides = if (breakout.allPages) -1 else presSlide;
-      val roomDetail = new BreakoutRoomDetail(
-        breakout.id, breakout.name,
+
+      // get lock settings from parent meeting
+      val lockSettings = MeetingStatus2x.getPermissions(liveMeeting.status)
+
+      val (lsPrivChat, lsCam, lsMic, lsPubChat, lsNotes, lsHideUsers, lsLockOnJoin, lsLockOnJoinCfg, lsHideCursor, lsHideAnnotation) =
+        if (msg.body.inheritLockSettings)
+          (lockSettings.disablePrivChat, lockSettings.disableCam, lockSettings.disableMic, lockSettings.disablePubChat,
+            lockSettings.disableNotes, lockSettings.hideUserList, lockSettings.lockOnJoin,
+            lockSettings.lockOnJoinConfigurable, lockSettings.hideViewersCursor, lockSettings.hideViewersAnnotation)
+        else
+          // No restriction, but lockOnJoin stays on: it is what makes the locks a moderator
+          // applies later in the room bind the attendees (they join with locked = lockOnJoin).
+          (false, false, false, false, false, false, true, false, false, false)
+
+      // webcamsOnlyForModerator ("See other viewers webcams") is not part of
+      // LockSettingsProps, so propagate it from the parent's live status too.
+      // When not inheriting we send `false` explicitly (like the restrictions in the
+      // tuple above), which overrides the bbb-web server-config default for the breakout.
+      val webcamsOnlyForModerator =
+        if (msg.body.inheritLockSettings)
+          MeetingStatus2x.webcamsOnlyForModeratorEnabled(liveMeeting.status)
+        else false
+
+      val roomDetail = BreakoutRoomDetail(
+        breakout.id,
+        breakout.name,
         liveMeeting.props.meetingProp.intId,
         breakout.sequence,
         breakout.shortName,
@@ -100,12 +124,14 @@ trait CreateBreakoutRoomsCmdMsgHdlr extends RightsManagementTrait {
         breakout.freeJoin,
         liveMeeting.props.voiceProp.dialNumber,
         breakout.voiceConf,
-        msg.body.durationInMinutes,
+        msg.body.durationInSeconds,
         liveMeeting.props.password.moderatorPass,
         liveMeeting.props.password.viewerPass,
         breakout.presId,
         roomSlides,
-        msg.body.record,
+        msg.body.record && liveMeeting.props.breakoutProps.record,
+        liveMeeting.props.recordProp.autoStartRecording,
+        liveMeeting.props.recordProp.allowStartStopRecording,
         liveMeeting.props.breakoutProps.privateChatEnabled,
         breakout.captureNotes,
         breakout.captureSlides,
@@ -116,13 +142,24 @@ trait CreateBreakoutRoomsCmdMsgHdlr extends RightsManagementTrait {
         liveMeeting.props.meetingProp.audioBridge,
         liveMeeting.props.meetingProp.cameraBridge,
         liveMeeting.props.meetingProp.screenShareBridge,
+        lsPrivChat,
+        lsCam,
+        lsMic,
+        lsPubChat,
+        lsNotes,
+        lsHideUsers,
+        lsLockOnJoin,
+        lsLockOnJoinCfg,
+        lsHideCursor,
+        lsHideAnnotation,
+        webcamsOnlyForModerator
       )
 
       val event = buildCreateBreakoutRoomSysCmdMsg(liveMeeting.props.meetingProp.intId, roomDetail)
       outGW.send(event)
     }
 
-    val breakoutModel = new BreakoutModel(None, msg.body.durationInMinutes * 60, rooms, msg.body.sendInviteToModerators)
+    val breakoutModel = new BreakoutModel(None, msg.body.durationInSeconds, rooms, msg.body.sendInviteToModerators)
     BreakoutRoomDAO.insert(breakoutModel, liveMeeting)
     state.update(Some(breakoutModel))
   }

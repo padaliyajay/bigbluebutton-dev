@@ -1,6 +1,8 @@
 import React from 'react';
 import PropTypes from 'prop-types';
-import { getSettingsSingletonInstance } from '/imports/ui/services/settings';
+import cx from 'classnames';
+import useSettings from '/imports/ui/services/settings/hooks/useSettings';
+import { SETTINGS } from '/imports/ui/services/settings/enums';
 import Styled from './styles';
 import browserInfo from '/imports/utils/browserInfo';
 
@@ -8,11 +10,9 @@ const propTypes = {
   children: PropTypes.node,
   moderator: PropTypes.bool,
   presenter: PropTypes.bool,
+  you: PropTypes.bool,
   talking: PropTypes.bool,
   muted: PropTypes.bool,
-  listenOnly: PropTypes.bool,
-  voice: PropTypes.bool,
-  noVoice: PropTypes.bool,
   color: PropTypes.string,
   emoji: PropTypes.bool,
   avatar: PropTypes.string,
@@ -23,23 +23,19 @@ const propTypes = {
 const { isChrome, isFirefox, isEdge } = browserInfo;
 
 const UserAvatar = ({
-  children = <></>,
+  children = null,
   moderator = false,
   presenter = false,
+  you = false,
   className = '',
   talking = false,
   muted = false,
-  listenOnly = false,
   color = '#000',
-  voice = false,
   emoji = false,
   avatar = '',
-  noVoice = false,
-  whiteboardAccess = false,
   isSkeleton = false,
 }) => {
-  const Settings = getSettingsSingletonInstance();
-  const { animations } = Settings.application;
+  const { animations } = useSettings(SETTINGS.APPLICATION);
 
   return (
     <>
@@ -51,24 +47,27 @@ const UserAvatar = ({
           data-test={moderator ? 'moderatorAvatar' : 'viewerAvatar'}
           moderator={moderator}
           presenter={presenter}
-          className={className}
-          whiteboardAccess={whiteboardAccess && !presenter}
-          muted={muted}
-          listenOnly={listenOnly}
-          voice={voice}
-          noVoice={noVoice && !listenOnly}
+          you={you}
+          viewer={!you && !moderator}
+          className={cx('bbb-avatar', {
+            'bbb-avatar--moderator': moderator,
+            'bbb-avatar--presenter': presenter,
+            'bbb-avatar--you': you,
+            'bbb-avatar--talking': talking && !muted,
+          }, className)}
           isChrome={isChrome}
           isFirefox={isFirefox}
           isEdge={isEdge}
-          style={{
-            backgroundColor: color,
-            color, // We need the same color on both for the border
-          }}
+          color={color}
         >
 
-          <Styled.Talking talking={talking && !muted} animations={animations} />
+          <Styled.Talking
+            className="bbb-avatar__talking"
+            talking={talking && !muted}
+            animations={animations}
+          />
 
-          {avatar.length !== 0 && !emoji
+          {avatar != null && avatar.length !== 0 && !emoji
             ? (
               <Styled.Image>
                 <Styled.Img
@@ -84,7 +83,7 @@ const UserAvatar = ({
         </Styled.Avatar>
       )}
     </>
-  )
+  );
 };
 
 UserAvatar.propTypes = propTypes;

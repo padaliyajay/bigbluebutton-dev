@@ -15,7 +15,7 @@ import {
   notify,
   truncateDeviceName,
 } from '../service';
-import MuteToggle from './muteToggle';
+import MuteToggle, { type MuteToggleProps } from './muteToggle';
 import ListenOnly from './listenOnly';
 import { PluginsContext } from '/imports/ui/components/components-data/plugin-context/context';
 
@@ -78,16 +78,8 @@ const intlMessages = defineMessages({
   },
 });
 
-interface MuteToggleProps {
-  talking: boolean;
-  muted: boolean;
-  disabled: boolean;
-  isAudioLocked: boolean;
-  toggleMuteMicrophone: (muted: boolean, toggleVoice: (userId: string, muted: boolean) => void) => void;
-  away: boolean;
-}
-
-interface LiveSelectionProps extends MuteToggleProps {
+interface LiveSelectionProps extends Pick<MuteToggleProps,
+  'talking' | 'muted' | 'disabled' | 'mediaInterrupted' | 'isAudioLocked' | 'toggleMuteMicrophone' | 'away'> {
   listenOnly: boolean;
   inputDevices: MediaDeviceInfo[];
   outputDevices: MediaDeviceInfo[];
@@ -97,6 +89,10 @@ interface LiveSelectionProps extends MuteToggleProps {
   away: boolean;
   openAudioSettings: (props?: { unmuteOnExit?: boolean }) => void;
   supportsTransparentListenOnly: boolean;
+  showMutedAlert: boolean;
+  inputStream: string;
+  isModerator: boolean;
+  isPresenter: boolean;
 }
 
 export const LiveSelection: React.FC<LiveSelectionProps> = ({
@@ -109,11 +105,16 @@ export const LiveSelection: React.FC<LiveSelectionProps> = ({
   talking,
   muted,
   disabled,
+  mediaInterrupted,
   isAudioLocked,
   toggleMuteMicrophone,
   away,
   openAudioSettings,
   supportsTransparentListenOnly,
+  showMutedAlert,
+  inputStream,
+  isModerator,
+  isPresenter,
 }) => {
   const intl = useIntl();
 
@@ -174,14 +175,17 @@ export const LiveSelection: React.FC<LiveSelectionProps> = ({
         // Section 9.2, enumerateDevices algorithm.
         const isCurrentDevice = (device.deviceId === currentDeviceId)
           || (!currentDeviceId && index === 0);
+        const label = truncateDeviceName(device.label || getFallbackLabel(device, index + 1));
 
         return {
           key: `${device.deviceId}-${deviceKind}`,
           dataTest: `${deviceKind}-${index + 1}`,
-          label: truncateDeviceName(device.label || getFallbackLabel(device, index + 1)),
+          label,
+          ariaLabel: `${title}: ${label}`,
           customStyles: isCurrentDevice ? Styled.SelectedLabel : Styled.DeviceLabel,
           iconStyles: isCurrentDevice ? Styled.SelectedLabelIcon : null,
           iconRight: isCurrentDevice ? 'check' : null,
+          checked: isCurrentDevice,
           onClick: () => onDeviceListClick(device.deviceId, deviceKind, callback),
         } as MenuOptionItemType;
       });
@@ -212,14 +216,17 @@ export const LiveSelection: React.FC<LiveSelectionProps> = ({
       // "None" option for audio input devices - aka listen-only
       const listenOnly = deviceKind === AUDIO_INPUT
         && currentDeviceId === 'listen-only';
+      const label = intl.formatMessage(intlMessages.noMicListenOnlyLabel);
 
       deviceList.push({
         key: `listenOnly-${deviceKind}`,
         dataTest: `${deviceKind}-listenOnly`,
-        label: intl.formatMessage(intlMessages.noMicListenOnlyLabel),
+        label,
+        ariaLabel: `${title}: ${label}`,
         customStyles: listenOnly ? Styled.SelectedLabel : Styled.DeviceLabel,
         iconStyles: listenOnly ? Styled.SelectedLabelIcon : null,
         iconRight: listenOnly ? 'check' : null,
+        checked: listenOnly,
         onClick: () => onDeviceListClick('listen-only', deviceKind, callback),
       } as MenuOptionItemType);
     }
@@ -347,28 +354,38 @@ export const LiveSelection: React.FC<LiveSelectionProps> = ({
           talking={talking}
           muted={muted}
           disabled={disabled || isAudioLocked}
+          mediaInterrupted={mediaInterrupted}
           isAudioLocked={isAudioLocked}
           toggleMuteMicrophone={toggleMuteMicrophone}
           away={away}
           noInputDevice={noInputDevice}
           openAudioSettings={openAudioSettings}
+          showMutedAlert={showMutedAlert}
+          inputStream={inputStream}
+          isModerator={isModerator}
+          isPresenter={isPresenter}
         />
       )}
       <BBBMenu
         customStyles={!isMobile ? customStyles : null}
         trigger={(
-          <>
+          <Styled.RelativePositioningContainer>
             {shouldTreatAsMicrophone() && !isMobile
               ? (
                 <MuteToggle
                   talking={talking}
                   muted={muted}
                   disabled={disabled || isAudioLocked}
+                  mediaInterrupted={mediaInterrupted}
                   isAudioLocked={isAudioLocked}
                   toggleMuteMicrophone={toggleMuteMicrophone}
                   away={away}
                   noInputDevice={noInputDevice}
                   openAudioSettings={openAudioSettings}
+                  showMutedAlert={showMutedAlert}
+                  inputStream={inputStream}
+                  isModerator={isModerator}
+                  isPresenter={isPresenter}
                 />
               )
               : (
@@ -380,14 +397,15 @@ export const LiveSelection: React.FC<LiveSelectionProps> = ({
                 />
               )}
             <Styled.AudioDropdown
+              aria-haspopup="menu"
+              className="bbb-audio-dropdown"
               data-test="audioDropdownMenu"
               emoji="device_list_selector"
               label={intl.formatMessage(intlMessages.changeAudioDevice)}
               hideLabel
               tabIndex={0}
-              rotate
             />
-          </>
+          </Styled.RelativePositioningContainer>
         )}
         actions={!isAudioLocked ? dropdownListComplete : [leaveAudioOption]}
         opts={{

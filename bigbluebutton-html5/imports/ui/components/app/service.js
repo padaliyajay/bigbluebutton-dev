@@ -19,10 +19,11 @@ export function useMeetingIsBreakout() {
     isBreakout: m.isBreakout,
   }));
 
-  return meeting && meeting.isBreakout;
+  return !!(meeting && meeting.isBreakout);
 }
 
 export const setDarkTheme = (value) => {
+  document.documentElement.dataset.bbbTheme = value ? 'dark' : 'light';
   let invert = [Styled.DtfInvert];
 
   if (equalURLs()) {
@@ -31,10 +32,10 @@ export const setDarkTheme = (value) => {
 
   if (value && !DarkReader.isEnabled()) {
     DarkReader.enable(
-      { brightness: 100, contrast: 90 },
+      { brightness: 100, contrast: 90, sepia: 0 },
       {
         invert,
-        ignoreInlineStyle: [Styled.DtfCss],
+        ignoreInlineStyle: [Styled.DtfCss, Styled.DtfAvatars],
         ignoreImageAnalysis: [Styled.DtfImages],
       },
     );

@@ -33,7 +33,11 @@ case class PresentationPage(
     height:             Double              = 1080D,
     converted:          Boolean             = false,
     infiniteWhiteboard: Boolean             = false,
-    fitToWidth:         Boolean             = false
+    fitToWidth:         Boolean             = false,
+    pageToken:          String              = "",
+    speakerNotes:       String              = "",
+    speakerNotesJson:   String              = "",
+    slideTitle:         String              = ""
 )
 
 object PresentationInPod {
@@ -43,10 +47,10 @@ object PresentationInPod {
   }
 
   def makePageCurrent(pres: PresentationInPod, pageId: String): Option[PresentationInPod] = {
-    PresPageDAO.setCurrentPage(pres, pageId)
-
     pres.pages.get(pageId) match {
       case Some(newCurPage) =>
+        PresPageDAO.setCurrentPage(pres, pageId)
+
         val page = newCurPage.copy(current = true)
         val newPages = pres.pages + (page.id -> page)
         val newPres = pres.copy(pages = newPages)
@@ -124,24 +128,11 @@ case class PresentationPod(id: String, currentPresenter: String,
     }
   }
 
-  def setPresentationDownloadable(presentationId: String, downloadable: Boolean, downloadFileExtension: String): Option[PresentationPod] = {
-    var tempPod: PresentationPod = this
-    presentations.values foreach (curPres => { // unset previous current presentation
-      if (curPres.id != presentationId) {
-        val newPres = curPres.copy(downloadable = downloadable, downloadFileExtension = downloadFileExtension)
-        tempPod = tempPod.addPresentation(newPres)
-      }
-    })
-
-    presentations.get(presentationId) match { // set new current presentation
-      case Some(pres) =>
-        val cp = pres.copy(downloadable = downloadable, downloadFileExtension = downloadFileExtension)
-        tempPod = tempPod.addPresentation(cp)
-      case None => None
+  // Only the target presentation changes; each presentation's download state is its own.
+  def setPresentationDownloadable(presentationId: String, downloadable: Boolean, downloadFileExtension: String): Option[PresentationPod] =
+    presentations.get(presentationId) map { pres =>
+      addPresentation(pres.copy(downloadable = downloadable, downloadFileExtension = downloadFileExtension))
     }
-
-    Some(tempPod)
-  }
 
   def setCurrentPage(presentationId: String, pageId: String): Option[PresentationPod] = {
     for {

@@ -8,7 +8,7 @@ export interface getUserResponse {
 export interface breakoutRoom {
   sequence: number;
   name: string;
-  breakoutRoomId: string;
+  breakoutRoomMeetingId: string;
   participants: Array<{
     user: {
       name: string;
@@ -25,8 +25,8 @@ export interface getBreakoutsResponse {
 export interface LastBreakoutData {
   user: {
     lastBreakoutRoom: {
-      breakoutRoomId: string;
-      currentlyInRoom: boolean;
+      breakoutRoomMeetingId: string;
+      isUserCurrentlyInRoom: boolean;
       sequence: number;
       shortName: string;
       userId: string;
@@ -47,34 +47,12 @@ export interface getMeetingGroupResponse {
   }[];
 }
 
-export const getUser = gql`
-  query getUser {
-    user(
-      where: { bot: {_eq: false } }
-      order_by: [
-        {presenter: desc},
-        {role: asc},
-        {raiseHandTime: asc_nulls_last},
-        {isDialIn: desc},
-        {hasDrawPermissionOnCurrentPage: desc},
-        {nameSortable: asc},
-        {registeredAt: asc},
-        {userId: asc}
-      ]) {
-      extId
-      userId
-      name
-      isModerator
-    }
-  }
-`;
-
 export const getBreakouts = gql`
   query getBreakouts {
     breakoutRoom {
       sequence
       name
-      breakoutRoomId
+      breakoutRoomMeetingId
       participants {
         user {
           name
@@ -90,8 +68,8 @@ export const getLastBreakouts = gql`
   query getLastBreakouts {
     user {
       lastBreakoutRoom {
-        breakoutRoomId
-        currentlyInRoom
+        breakoutRoomMeetingId
+        isUserCurrentlyInRoom
         sequence
         shortName
         userId
@@ -115,8 +93,53 @@ export const getMeetingGroup = gql`
  }
 `;
 
+export const getUser = gql`
+  query getUser {
+    user(
+      where: { bot: {_eq: false } }
+      order_by: [
+        {presenter: desc},
+        {role: asc},
+        {isDialIn: desc},
+        {whiteboardWriteAccess: desc},
+        {nameSortable: asc},
+        {registeredAt: asc},
+        {userId: asc}
+      ]) {
+      meetingId
+      extId
+      userId
+      name
+      isModerator
+    }
+  }
+`;
+
+export const getUserSubscription = gql`
+  subscription getUserSubscription {
+    user(
+      where: { bot: {_eq: false } }
+      order_by: [
+        {presenter: desc},
+        {role: asc},
+        {isDialIn: desc},
+        {whiteboardWriteAccess: desc},
+        {nameSortable: asc},
+        {registeredAt: asc},
+        {userId: asc}
+      ]) {
+      meetingId
+      extId
+      userId
+      name
+      isModerator
+    }
+  }
+`;
+
 export default {
   getUser,
+  getUserSubscription,
   getBreakouts,
   getLastBreakouts,
   getMeetingGroup,

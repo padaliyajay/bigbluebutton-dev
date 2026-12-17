@@ -1,11 +1,19 @@
 import React from 'react';
-import {
-  FormattedMessage, FormattedDate, FormattedNumber, injectIntl,
-} from 'react-intl';
+import { FormattedMessage, injectIntl } from 'react-intl';
 import { getUserReactionsSummary } from '../services/ReactionService';
-import { getActivityScore, getSumOfTime, tsToHHmmss } from '../services/UserService';
+import {
+  getActivityScore, getSumOfTime, tsToHHmmss, isUserOnline,
+} from '../services/UserService';
 import UserAvatar from './UserAvatar';
 import { UserDetailsContext } from './UserDetails/context';
+
+const SESSION_DATE_FORMAT = {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+};
 
 function renderArrow(order = 'asc') {
   return (
@@ -182,7 +190,7 @@ class UsersTable extends React.Component {
 
   render() {
     const {
-      allUsers, tab,
+      allUsers, tab, intl,
     } = this.props;
 
     const {
@@ -221,28 +229,69 @@ class UsersTable extends React.Component {
               className={`px-3.5 2xl:px-4 py-3 text-center ${tab === 'overview' ? 'cursor-pointer' : ''}`}
               onClick={() => { if (tab === 'overview') this.toggleOrder('talkTimeOrder'); }}
             >
-              <FormattedMessage id="app.learningDashboard.usersTable.colTalk" defaultMessage="Talk time" />
-              { tab === 'overview' && lastFieldClicked === 'talkTimeOrder'
-                ? renderArrow(talkTimeOrder)
-                : null }
+              <span className="flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 1 1 6 0v8.25a3 3 0 0 1-3 3Z" />
+                </svg>
+                <FormattedMessage id="app.learningDashboard.usersTable.colTalk" defaultMessage="Talk time" />
+                { tab === 'overview' && lastFieldClicked === 'talkTimeOrder'
+                  ? renderArrow(talkTimeOrder)
+                  : null }
+              </span>
             </th>
             <th
               className={`px-3.5 2xl:px-4 py-3 text-center ${tab === 'overview' ? 'cursor-pointer' : ''}`}
               onClick={() => { if (tab === 'overview') this.toggleOrder('webcamTimeOrder'); }}
             >
-              <FormattedMessage id="app.learningDashboard.usersTable.colWebcam" defaultMessage="Webcam Time" />
-              { tab === 'overview' && lastFieldClicked === 'webcamTimeOrder'
-                ? renderArrow(webcamTimeOrder)
-                : null }
+              <span className="flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="m15.75 10.5 4.72-4.72a.75.75 0 0 1 1.28.53v11.38a.75.75 0 0 1-1.28.53l-4.72-4.72M4.5 18.75h9a2.25 2.25 0 0 0 2.25-2.25v-9a2.25 2.25 0 0 0-2.25-2.25h-9A2.25 2.25 0 0 0 2.25 7.5v9a2.25 2.25 0 0 0 2.25 2.25Z" />
+                </svg>
+                <FormattedMessage id="app.learningDashboard.usersTable.colWebcam" defaultMessage="Webcam Time" />
+                { tab === 'overview' && lastFieldClicked === 'webcamTimeOrder'
+                  ? renderArrow(webcamTimeOrder)
+                  : null }
+              </span>
             </th>
             <th className="px-3.5 2xl:px-4 py-3 text-center">
-              <FormattedMessage id="app.learningDashboard.usersTable.colMessages" defaultMessage="Messages" />
+              <span className="flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 20.25c4.97 0 9-3.694 9-8.25s-4.03-8.25-9-8.25S3 7.444 3 12c0 2.104.859 4.023 2.273 5.48.432.447.74 1.04.586 1.641a4.483 4.483 0 0 1-.923 1.785A5.969 5.969 0 0 0 6 21c1.282 0 2.47-.402 3.445-1.087.81.22 1.668.337 2.555.337Z" />
+                </svg>
+                <FormattedMessage id="app.learningDashboard.usersTable.colMessages" defaultMessage="Messages" />
+              </span>
             </th>
             <th className="px-3.5 2xl:px-4 py-3 col-text-left">
-              <FormattedMessage id="app.learningDashboard.usersTable.colReactions" defaultMessage="Reactions" />
+              <span className="flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.182 15.182a4.5 4.5 0 0 1-6.364 0M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM9.75 9.75c0 .414-.168.75-.375.75S9 10.164 9 9.75 9.168 9 9.375 9s.375.336.375.75Zm-.375 0h.008v.015h-.008V9.75Zm5.625 0c0 .414-.168.75-.375.75s-.375-.336-.375-.75.168-.75.375-.75.375.336.375.75Zm-.375 0h.008v.015h-.008V9.75Z" />
+                </svg>
+                <FormattedMessage id="app.learningDashboard.usersTable.colReactions" defaultMessage="Reactions" />
+              </span>
             </th>
             <th className="px-3.5 2xl:px-4 py-3 text-center">
-              <FormattedMessage id="app.learningDashboard.usersTable.colRaiseHands" defaultMessage="Raise Hand" />
+              <span className="flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M10.05 4.575a1.575 1.575 0 1 0-3.15 0v3m3.15-3v-1.5a1.575 1.575 0 0 1 3.15 0v1.5m-3.15 0 .075 5.925m3.075.75V4.575m0 0a1.575 1.575 0 0 1 3.15 0V15M6.9 7.575a1.575 1.575 0 1 0-3.15 0v8.175a6.75 6.75 0 0 0 6.75 6.75h2.018a5.25 5.25 0 0 0 3.712-1.538l1.732-1.732a5.25 5.25 0 0 0 1.538-3.712l.003-2.024a.668.668 0 0 1 .198-.471 1.575 1.575 0 1 0-2.228-2.228 3.818 3.818 0 0 0-1.12 2.687M6.9 7.575V12m6.27 4.318A4.49 4.49 0 0 1 16.35 15m.002 0h-.002" />
+                </svg>
+                <FormattedMessage id="app.learningDashboard.usersTable.colRaiseHands" defaultMessage="Raise Hand" />
+              </span>
+            </th>
+            <th className="px-3.5 2xl:px-4 py-3 text-center">
+              <span className="flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L6.832 19.82a4.5 4.5 0 0 1-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 0 1 1.13-1.897L16.863 4.487Zm0 0L19.5 7.125" />
+                </svg>
+                <FormattedMessage id="app.learningDashboard.usersTable.colTotalOfWhiteboardAnnotations" defaultMessage="Whiteboard Annotations" />
+              </span>
+            </th>
+            <th className="px-3.5 2xl:px-4 py-3 text-center">
+              <span className="flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-4 h-4">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" />
+                </svg>
+                <FormattedMessage id="app.learningDashboard.usersTable.colTotalOfSharedNotes" defaultMessage="Shared Notes" />
+              </span>
             </th>
             <th
               className={`px-3.5 2xl:px-4 py-3 text-center ${tab === 'overview_activityscore' ? 'cursor-pointer' : ''}`}
@@ -265,7 +314,7 @@ class UsersTable extends React.Component {
               .map((user) => {
                 const opacity = user.leftOn > 0 ? 'opacity-75' : '';
                 return (
-                  <tr key={user} className="text-gray-700">
+                  <tr key={user.userKey} className="text-gray-700">
                     <td className={`flex items-center px-4 py-3 col-text-left text-sm ${opacity}`} data-test="userLabelDashboard">
                       <div className="inline-block relative w-8 h-8 rounded-full">
                         <UserAvatar user={user} />
@@ -280,9 +329,10 @@ class UsersTable extends React.Component {
                         >
                           {user.name}
                         </button>
-                        { Object.values(user.intIds || {}).map((intId, index) => intId.sessions
+                        { Object.entries(user.intIds || {}).map(([intIdKey, intId], index) => intId
+                          .sessions
                           .map((session, sessionIndex) => (
-                            <>
+                            <React.Fragment key={`${intIdKey}-${session.registeredOn}`}>
                               <p className="text-xs text-gray-700 dark:text-gray-400">
                                 <svg
                                   xmlns="http://www.w3.org/2000/svg"
@@ -298,14 +348,9 @@ class UsersTable extends React.Component {
                                     d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1"
                                   />
                                 </svg>
-                                <FormattedDate
-                                  value={session.registeredOn}
-                                  month="short"
-                                  day="numeric"
-                                  hour="2-digit"
-                                  minute="2-digit"
-                                  second="2-digit"
-                                />
+                                <span>
+                                  {intl.formatDate(session.registeredOn, SESSION_DATE_FORMAT)}
+                                </span>
                               </p>
                               { session.leftOn > 0
                                 ? (
@@ -325,14 +370,9 @@ class UsersTable extends React.Component {
                                       />
                                     </svg>
 
-                                    <FormattedDate
-                                      value={session.leftOn}
-                                      month="short"
-                                      day="numeric"
-                                      hour="2-digit"
-                                      minute="2-digit"
-                                      second="2-digit"
-                                    />
+                                    <span>
+                                      {intl.formatDate(session.leftOn, SESSION_DATE_FORMAT)}
+                                    </span>
                                   </p>
                                 )
                                 : null }
@@ -342,7 +382,7 @@ class UsersTable extends React.Component {
                                 : (
                                   <hr className="my-1" />
                                 ) }
-                            </>
+                            </React.Fragment>
                           ))) }
                       </div>
                     </td>
@@ -362,10 +402,12 @@ class UsersTable extends React.Component {
                         />
                       </svg>
                       &nbsp;
-                      { tsToHHmmss(Object.values(user.intIds).reduce((prev, intId) => (
-                        prev + intId.sessions.reduce((prev2, session) => ((session.leftOn > 0
-                          ? prev2 + session.leftOn
-                          : prev2 + (new Date()).getTime()) - session.registeredOn), 0)), 0)) }
+                      <span>
+                        { tsToHHmmss(Object.values(user.intIds).reduce((prev, intId) => (
+                          prev + intId.sessions.reduce((prev2, session) => ((session.leftOn > 0
+                            ? prev2 + session.leftOn
+                            : prev2 + (new Date()).getTime()) - session.registeredOn), 0)), 0)) }
+                      </span>
                       <br />
                       {
                         ((function getPercentage() {
@@ -382,7 +424,7 @@ class UsersTable extends React.Component {
                               title={`${percentage.toString()}%`}
                             >
                               <div
-                                aria-label=" "
+                                aria-label="Online time"
                                 className="bg-gradient-to-br from-green-100 to-green-600 transition-colors duration-900 h-1.5"
                                 style={{ width: `${percentage.toString()}%` }}
                                 role="progressbar"
@@ -411,7 +453,7 @@ class UsersTable extends React.Component {
                               />
                             </svg>
                             &nbsp;
-                            { tsToHHmmss(user.talk.totalTime) }
+                            <span>{ tsToHHmmss(user.talk.totalTime) }</span>
                           </span>
                         ) : null }
                     </td>
@@ -434,7 +476,7 @@ class UsersTable extends React.Component {
                               />
                             </svg>
                             &nbsp;
-                            { tsToHHmmss(getSumOfTime(user.webcams)) }
+                            <span>{ tsToHHmmss(getSumOfTime(user.webcams)) }</span>
                           </span>
                         ) : null }
                     </td>
@@ -457,17 +499,17 @@ class UsersTable extends React.Component {
                               />
                             </svg>
                             &nbsp;
-                            {user.totalOfMessages}
+                            <span>{user.totalOfMessages}</span>
                           </span>
                         ) : null }
                     </td>
                     <td className={`px-4 py-3 text-sm col-text-left ${opacity}`} data-test="userTotalReactionsDashboard">
                       {
                         Object.keys(usersReactionsSummary[user.userKey] || {}).map((reaction) => (
-                          <div className="text-xs whitespace-nowrap">
-                            {reaction}
+                          <div className="text-xs whitespace-nowrap" key={reaction}>
+                            <span>{reaction}</span>
                             &nbsp;
-                            { usersReactionsSummary[user.userKey][reaction] }
+                            <span>{ usersReactionsSummary[user.userKey][reaction] }</span>
                             &nbsp;
                           </div>
                         ))
@@ -479,13 +521,29 @@ class UsersTable extends React.Component {
                           <span>
                             ✋
                             &nbsp;
-                            {user.raiseHand.length}
+                            <span>{user.raiseHand.length}</span>
+                          </span>
+                        ) : null }
+                    </td>
+                    <td className={`px-4 py-3 text-sm text-center ${opacity}`} data-test="userTotalOfWhiteboardAnnotationsDashboard">
+                      { user.totalOfWhiteboardAnnotations > 0
+                        ? (
+                          <span>
+                            {user.totalOfWhiteboardAnnotations}
+                          </span>
+                        ) : null }
+                    </td>
+                    <td className={`px-4 py-3 text-sm text-center ${opacity}`} data-test="userTotalOfSharedNotesDashboard">
+                      { user.totalOfSharedNotes > 0
+                        ? (
+                          <span>
+                            {user.totalOfSharedNotes}
                           </span>
                         ) : null }
                     </td>
                     {
                       !user.isModerator ? (
-                        <td className={`px-4 py-3 text-sm text-center items ${opacity}`} data-test="userActivityScoreDashboard">
+                        <td key="activity-score" className={`px-4 py-3 text-sm text-center items ${opacity}`} data-test="userActivityScoreDashboard">
                           <svg viewBox="0 0 82 12" width="82" height="12" className="flex-none m-auto inline">
                             <rect width="12" height="12" fill={usersActivityScore[user.userKey] > 0 ? '#4BA381' : '#e4e4e7'} />
                             <rect width="12" height="12" x="14" fill={usersActivityScore[user.userKey] > 2 ? '#338866' : '#e4e4e7'} />
@@ -494,29 +552,37 @@ class UsersTable extends React.Component {
                             <rect width="12" height="12" x="56" fill={usersActivityScore[user.userKey] > 8 ? '#023B34' : '#e4e4e7'} />
                             <rect width="12" height="12" x="70" fill={usersActivityScore[user.userKey] === 10 ? '#02362B' : '#e4e4e7'} />
                           </svg>
-                          &nbsp;
+                          <span>&nbsp;</span>
                           <span className="text-xs bg-gray-200 rounded-full px-2">
-                            <FormattedNumber value={usersActivityScore[user.userKey]} minimumFractionDigits="0" maximumFractionDigits="1" />
+                            {intl.formatNumber(usersActivityScore[user.userKey], {
+                              minimumFractionDigits: 0,
+                              maximumFractionDigits: 1,
+                            })}
                           </span>
                         </td>
                       ) : (
-                        <td className="px-4 py-3 text-sm text-center">
+                        <td key="activity-score-na" className="px-4 py-3 text-sm text-center">
                           <FormattedMessage id="app.learningDashboard.usersTable.notAvailable" defaultMessage="N/A" />
                         </td>
                       )
                     }
                     <td className="px-3.5 2xl:px-4 py-3 text-xs text-center" data-test="userStatusDashboard">
                       {
-                        Object.values(user.intIds)[Object.values(user.intIds).length - 1]
-                          .sessions.slice(-1)[0].leftOn > 0
+                        !isUserOnline(user)
                           ? (
                             <span className="px-2 py-1 font-semibold leading-tight text-red-700 bg-red-100 rounded-full">
-                              <FormattedMessage id="app.learningDashboard.usersTable.userStatusOffline" defaultMessage="Offline" />
+                              {intl.formatMessage({
+                                id: 'app.learningDashboard.usersTable.userStatusOffline',
+                                defaultMessage: 'Offline',
+                              })}
                             </span>
                           )
                           : (
                             <span className="px-2 py-1 font-semibold leading-tight text-green-700 bg-green-100 rounded-full">
-                              <FormattedMessage id="app.learningDashboard.usersTable.userStatusOnline" defaultMessage="Online" />
+                              {intl.formatMessage({
+                                id: 'app.learningDashboard.usersTable.userStatusOnline',
+                                defaultMessage: 'Online',
+                              })}
                             </span>
                           )
                       }

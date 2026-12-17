@@ -27,6 +27,7 @@
 - `meetingCameraCap`
 - `meetingId`
 - `name`
+- `notifyRecordingAppend`
 - `notifyRecordingIsOn`
 - `presentationUploadExternalDescription`
 - `presentationUploadExternalUrl`
@@ -34,6 +35,7 @@
 ### Relationships:
 - `breakoutPolicies: Object` [Type meeting_breakoutPolicies](#type-meeting_breakoutPolicies)
 - `clientSettings: Object` [Type meeting_clientSettings](#type-meeting_clientSettings)
+- `chat: Object` [Type meeting_chat](#type-meeting_chat)
 - `componentsFlags: Object` **Type meeting_componentsFlags**
   - `hasBreakoutRoom: Boolean`
   - `hasCameraAsContent: Boolean`
@@ -66,6 +68,7 @@ Permission: Restricted to User Viewing Self-Related Data
 - `avatar`
 - `away`
 - `banned`
+- `bot`
 - `captionLocale`
 - `clientType`
 - `color`
@@ -82,15 +85,17 @@ Permission: Restricted to User Viewing Self-Related Data
 - `firstNameSortable`
 - `guest`
 - `guestStatus`
-- `hasDrawPermissionOnCurrentPage`
+- `whiteboardWriteAccess`
 - `inactivityWarningDisplay`
 - `inactivityWarningTimeoutSecs`
 - `isDialIn`
 - `isModerator`
 - `isRunningEchoTest`
+- `isSharingCamera`
 - `joinErrorCode`
 - `joinErrorMessage`
 - `joined`
+- `lastFloorTime`
 - `lastName`
 - `lastNameSortable`
 - `locked`
@@ -100,6 +105,7 @@ Permission: Restricted to User Viewing Self-Related Data
 - `name`
 - `nameSortable`
 - `pinned`
+- `pinnedTime`
 - `presenter`
 - `raiseHand`
 - `reactionEmoji`
@@ -115,19 +121,19 @@ Permission: Restricted to User Viewing Self-Related Data
 - `chats: Array` [Type chat](#type-chat)
 - `connectionStatus: Object` [Type user_connectionStatus](#type-user_connectionstatus)
 - `guestStatusDetails: Object` [Type user_guest](#type-user_guest)
-- `lastBreakoutRoom: Object` [Type user_breakoutroom](#type-user_breakoutroom)
-- `livekit: Object` [Type user_livekit](#type-user_livekit)
+- `lastBreakoutRoom: Object` [Type breakoutRoom_user](#type-breakoutroom_user)
+- `lastBreakoutRoomAssigned: Object` [Type breakoutRoom_user](#type-breakoutroom_user)
+- `livekitRooms: Array` [Type user_livekit_room](#type-user_livekit_room)
 - `meeting: Object` [Type meeting](#type-meeting)
 - `presPagesWritable: Array` [Type pres_page_writers](#type-pres_page_writers)
 - `sessionCurrent: Object` [Type user_session_current](#type-user_session_current)
-- `sharedNotesSession: Object` [Type sharedNotes_session](#type-sharedNotes_session)
-- `transcriptionError: Object` [Type user_transcriptionError](#type-user_transcriptionError)
-- `userClientSettings: Object` [Type user_clientSettings](#type-user_clientSettings)
+- `transcriptionError: Object` [Type user_transcriptionError](#type-user_transcriptionerror)
+- `userClientSettings: Object` [Type user_clientSettings](#type-user_clientsettings)
 - `userLockSettings: Object` **Type user_lockSettings**
   - `disablePublicChat`
 - `userMetadata: Object` [Type user_metadata](#type-user_metadata)
 - `voice: Object` [Type user_voice](#type-user_voice)
-- `welcomeMsgs: Object` [Type user_welcomeMsgs](#type-user_welcomeMsgs)
+- `welcomeMsgs: Object` [Type user_welcomeMsgs](#type-user_welcomemsgs)
 
 ## Type: chat_message_private
 Permission: Restricted to User Viewing Self-Related Data
@@ -139,6 +145,7 @@ Permission: Restricted to User Viewing Self-Related Data
 - `deletedAt`
 - `editedAt`
 - `message`
+- `messageAsHtml`
 - `messageId`
 - `messageMetadata`
 - `messageSequence`
@@ -166,6 +173,7 @@ Permission: Restricted to User Viewing Self-Related Data
 - `deletedAt`
 - `editedAt`
 - `message`
+- `messageAsHtml`
 - `messageId`
 - `messageMetadata`
 - `messageSequence`
@@ -203,11 +211,13 @@ Permission: Restricted by Lock Settings
 - `firstNameSortable`
 - `guest`
 - `guestStatus`
-- `hasDrawPermissionOnCurrentPage`
+- `whiteboardWriteAccess`
 - `isDialIn`
 - `isModerator`
 - `isRunningEchoTest`
+- `isSharingCamera`
 - `joined`
+- `lastFloorTime`
 - `lastName`
 - `lastNameSortable`
 - `locked`
@@ -216,6 +226,7 @@ Permission: Restricted by Lock Settings
 - `name`
 - `nameSortable`
 - `pinned`
+- `pinnedTime`
 - `presenter`
 - `raiseHand`
 - `raiseHandTime`
@@ -226,14 +237,15 @@ Permission: Restricted by Lock Settings
 - `speechLocale`
 - `userId`
 ### Relationships:
-- `cameras: Array` [Type user_camera](#type-user_camera)
+- `cameras: Array` **Type user_list_camera** (same fields as [user_camera](#type-user_camera), meeting-scoped permission: never filtered by the current user)
 - `connectionStatus: Object` [Type user_connectionstatus](#type-user_connectionstatus)
-- `lastBreakoutRoom: Object` [Type user_breakoutRoom](#type-user_breakoutRoom)
+- `lastBreakoutRoom: Object` [Type breakoutRoom_user](#type-breakoutroom_user)
+- `lastBreakoutRoomAssigned: Object` [Type breakoutRoom_user](#type-breakoutroom_user)
 - `meeting: Object` [Type meeting](#type-meeting)
 - `presPagesWritable: Array` [Type pres_page_writers](#type-pres_page_writers)
 - `userLockSettings: Object` **Type user_lockSettings**
   - `disablePublicChat`
-- `voice: Object` [Type user_voice](#type-user_voice)
+- `voice: Object` **Type user_list_voice** (same fields as [user_voice](#type-user_voice), meeting-scoped permission: never filtered by the current user)
 
 ## Type: pres_annotation_curr
 ### Fields:
@@ -273,7 +285,7 @@ Permission: Restricted by Lock Settings
 Permission: Restricted to User Viewing Self-Related Data
 ### Fields:
 - `assignedAt`
-- `breakoutRoomId`
+- `breakoutRoomMeetingId`
 - `inviteDismissedAt`
 - `joinURL`
 - `joinedAt`
@@ -327,6 +339,17 @@ Permission: Restricted to Presenter
 ### Relationships:
 - `presentation: Object` [Type pres_presentation](#type-pres_presentation)
 
+## Type: pres_page_speakerNotes
+Permission: Restricted to presenters and moderators
+### Fields:
+- `isCurrentPage`
+- `num`
+- `pageId`
+- `presentationId`
+- `speakerNotes`
+- `speakerNotesJson`
+- `slideTitle`
+
 ## Type: pres_page_curr
 ### Fields:
 - `content`
@@ -366,8 +389,8 @@ Permission: Restricted to User Viewing Self-Related Data
 - `userId`
 
 ## Type: user_voice
+Permission: Restricted by Lock Settings
 ### Fields:
-- `callerName`
 - `callerNum`
 - `callingWith`
 - `endTime`
@@ -376,6 +399,7 @@ Permission: Restricted to User Viewing Self-Related Data
 - `lastFloorTime`
 - `listenOnly`
 - `muted`
+- `listenOnlyInputDevice`
 - `deafened`
 - `spoke`
 - `startTime`
@@ -406,6 +430,7 @@ Permission: Restricted to User Viewing Self-Related Data
 - `createdAt`
 - `ended`
 - `multipleResponses`
+- `numResponders`
 - `ownerId`
 - `pollId`
 - `published`
@@ -455,7 +480,7 @@ Permission: Restricted to Poll Owner or User Viewing Self-Related Data
 ## Type: breakoutRoom
 ### Fields:
 - `assignedAt`
-- `breakoutRoomId`
+- `breakoutRoomMeetingId`
 - `durationInSeconds`
 - `endedAt`
 - `freeJoin`
@@ -486,7 +511,6 @@ Permission: Restricted to Poll Owner or User Viewing Self-Related Data
 - `running`
 - `songTrack`
 - `startedAt`
-- `startedOn`
 - `stopwatch`
 - `time`
 
@@ -552,6 +576,8 @@ Permission: Restricted to Presenter
 - `moderatorsCanUnmuteAudio`
 - `userCameraCap`
 - `webcamsOnlyForModerator`
+- `multiUserWhiteboardEnabled`
+- `requireUserConsentBeforeUnmuting`
 
 ## Type: chat
 ### Fields:
@@ -562,6 +588,7 @@ Permission: Restricted to Presenter
 - `totalMessages`
 - `totalUnread`
 - `visible`
+- `pinnedMessageId`
 ### Relationships:
 - `participant: Object` [Type User](#type-user)
 
@@ -577,6 +604,17 @@ Permission: Restricted to Presenter
 - `toRoles`
 ### Relationships:
 - `creator: Object` [Type User](#type-user)
+
+## Type: pluginDataChannelEntry_public
+### Fields:
+- `channelName`
+- `createdAt`
+- `createdBy`
+- `entryId`
+- `payloadJson`
+- `pluginName`
+- `subChannelName`
+- `toRoles`
 
 ## Type: user_connectionStatus
 ### Fields:
@@ -677,7 +715,6 @@ Permission: Restricted to Moderators or the User Viewing Self-Related Data
 Permission: Restricted to User Viewing Self-Related Data
 ### Fields:
 - `chatId`
-- `isCurrentlyTyping`
 - `lastTypingAt`
 - `startedTypingAt`
 - `userId`
@@ -687,7 +724,6 @@ Permission: Restricted to User Viewing Self-Related Data
 ## Type: user_typing_public
 ### Fields:
 - `chatId`
-- `isCurrentlyTyping`
 - `lastTypingAt`
 - `startedTypingAt`
 - `userId`
@@ -718,30 +754,12 @@ Permission: Restricted to User Viewing Self-Related Data
 
 ## Type: sharedNotes
 ### Fields:
-- `lastRev`
+- `lastUpdatedAt`
 - `model`
 - `name`
 - `padId`
 - `pinned`
 - `sharedNotesExtId`
-
-## Type: sharedNotes_session
-Permission: Restricted to User Viewing Self-Related Data
-### Fields:
-- `padId`
-- `sessionId`
-- `sharedNotesExtId`
-### Relationships:
-- `sharedNotes: Object` [Type sharednotes](#type-sharednotes)
-
-## Type: user_breakoutRoom
-### Fields:
-- `breakoutRoomId`
-- `currentlyInRoom`
-- `isDefaultName`
-- `sequence`
-- `shortName`
-- `userId`
 
 ## Type: user_connectionStatusHistory
 Permission: Restricted to Moderators or the User Viewing Self-Related Data
@@ -766,16 +784,10 @@ Permission: Restricted to Moderators or the User Viewing Self-Related Data
 - `user: Object` [Type User](#type-user)
 
 ## Type: user_reaction
+Permission: Restricted by Lock Settings
 ### Fields:
 - `createdAt`
 - `expiresAt`
-- `reactionEmoji`
-- `userId`
-### Relationships:
-- `user: Object` [Type User](#type-user)
-
-## Type: user_reaction_current
-### Fields:
 - `reactionEmoji`
 - `userId`
 ### Relationships:
@@ -823,15 +835,6 @@ Permission: Restricted to User Viewing Self-Related Data
 - `uploadTemporaryId`
 - `uploadToken`
 
-## Type: sharedNotes_diff
-### Fields:
-- `diff`
-- `end`
-- `rev`
-- `sharedNotesExtId`
-- `start`
-- `userId`
-
 ## Type: user_metadata
 Permission: Restricted to User Viewing Self-Related Data
 ### Fields:
@@ -839,8 +842,10 @@ Permission: Restricted to User Viewing Self-Related Data
 - `value`
 
 ## Type: user_voice_activity
+Permission: Restricted by Lock Settings
 ### Fields:
 - `endTime`
+- `meetingId`
 - `muted`
 - `startTime`
 - `talking`
@@ -885,7 +890,7 @@ Permission: Restricted by Lock Settings
 ## Type: breakoutRoom_createdLatest
 Permission: Restricted to Moderators
 ### Fields:
-- `breakoutRoomId`
+- `breakoutRoomMeetingId`
 - `captureNotes`
 - `captureSlides`
 - `createdAt`
@@ -899,10 +904,12 @@ Permission: Restricted to Moderators
 - `shortName`
 - `startedAt`
 
-## Type: user_livekit
+## Type: user_livekit_room
 Permission: Restricted to User Viewing Self-Related Data
 ### Fields:
-- `livekitToken`
+- `roomName`
+- `purpose`
+- `token`
 
 ## Type: user_session
 Permission: Restricted to User Viewing Self-Related Data

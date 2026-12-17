@@ -1,41 +1,99 @@
 import { useMutation } from '@apollo/client';
 import React, { useEffect, useRef, useState } from 'react';
+import cx from 'classnames';
+import { defineMessages, useIntl } from 'react-intl';
 import Styled from './styles';
 import Icon from '/imports/ui/components/common/icon/icon-ts/component';
 import humanizeSeconds from '/imports/utils/humanizeSeconds';
-import useTimeSync from '/imports/ui/core/local-states/useTimeSync';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
 import { layoutSelectInput } from '../../layout/context';
 import { Input } from '../../layout/layoutTypes';
 import { TIMER_START, TIMER_STOP } from '../mutations';
-import useTimer from '/imports/ui/core/hooks/useTImer';
+import useTimer from '/imports/ui/core/hooks/useTimer';
+import usePreviousValue from '/imports/ui/hooks/usePreviousValue';
+
+const intlMessages = defineMessages({
+  hoursSingular: {
+    id: 'app.timer.aria.hoursSingular',
+    description: 'Accessible timer duration in hours, singular',
+  },
+  hoursPlural: {
+    id: 'app.timer.aria.hoursPlural',
+    description: 'Accessible timer duration in hours, plural',
+  },
+  minutesSingular: {
+    id: 'app.timer.aria.minutesSingular',
+    description: 'Accessible timer duration in minutes, singular',
+  },
+  minutesPlural: {
+    id: 'app.timer.aria.minutesPlural',
+    description: 'Accessible timer duration in minutes, plural',
+  },
+  secondsSingular: {
+    id: 'app.timer.aria.secondsSingular',
+    description: 'Accessible timer duration in seconds, singular',
+  },
+  secondsPlural: {
+    id: 'app.timer.aria.secondsPlural',
+    description: 'Accessible timer duration in seconds, plural',
+  },
+  timerRunningModerator: {
+    id: 'app.timer.aria.timerRunningModerator',
+    description: 'Accessible name for a running timer that a moderator can pause',
+  },
+  timerStoppedModerator: {
+    id: 'app.timer.aria.timerStoppedModerator',
+    description: 'Accessible name for a stopped timer that a moderator can start',
+  },
+  stopwatchRunningModerator: {
+    id: 'app.timer.aria.stopwatchRunningModerator',
+    description: 'Accessible name for a running stopwatch that a moderator can pause',
+  },
+  stopwatchStoppedModerator: {
+    id: 'app.timer.aria.stopwatchStoppedModerator',
+    description: 'Accessible name for a stopped stopwatch that a moderator can start',
+  },
+  timerRunningAttendee: {
+    id: 'app.timer.aria.timerRunningAttendee',
+    description: 'Accessible name for a running timer shown to an attendee',
+  },
+  timerStoppedAttendee: {
+    id: 'app.timer.aria.timerStoppedAttendee',
+    description: 'Accessible name for a stopped timer shown to an attendee',
+  },
+  stopwatchRunningAttendee: {
+    id: 'app.timer.aria.stopwatchRunningAttendee',
+    description: 'Accessible name for a running stopwatch shown to an attendee',
+  },
+  stopwatchStoppedAttendee: {
+    id: 'app.timer.aria.stopwatchStoppedAttendee',
+    description: 'Accessible name for a stopped stopwatch shown to an attendee',
+  },
+});
 
 interface TimerIndicatorProps {
-  passedTime: number;
-  stopwatch: boolean;
+  timePassed: number;
   songTrack: string;
   elapsed?: boolean;
   running: boolean;
+  stopwatch: boolean;
   isModerator: boolean;
   sidebarNavigationIsOpen: boolean;
   sidebarContentIsOpen: boolean;
-  startedOn: number;
 }
 
 const TimerIndicator: React.FC<TimerIndicatorProps> = ({
-  passedTime,
-  stopwatch,
+  timePassed,
   songTrack,
   elapsed,
   running,
+  stopwatch,
   isModerator,
   sidebarNavigationIsOpen,
   sidebarContentIsOpen,
-  startedOn,
 }) => {
-  const [time, setTime] = useState<number>(0);
+  const intl = useIntl();
   const timeRef = useRef<HTMLSpanElement>(null);
-  const intervalRef = useRef<ReturnType<typeof setInterval>>();
   const alarm = useRef<HTMLAudioElement>();
   const music = useRef<HTMLAudioElement>();
   const triggered = useRef<boolean>(true);
@@ -43,11 +101,13 @@ const TimerIndicator: React.FC<TimerIndicatorProps> = ({
   const [startTimerMutation] = useMutation(TIMER_START);
   const [stopTimerMutation] = useMutation(TIMER_STOP);
   const [songTrackState, setSongTrackState] = useState<string>(songTrack);
+  const prevElapsed = usePreviousValue<boolean | undefined>(elapsed);
 
   const CDN = window.meetingClientSettings.public.app.cdn;
   const BASENAME = window.meetingClientSettings.public.app.basename;
   const HOST = CDN + BASENAME;
   const trackName = window.meetingClientSettings.public.timer.music;
+  const MUSIC_VOLUME = window.meetingClientSettings.public.timer.music.volume;
 
   type ObjectKey = keyof typeof trackName;
 
@@ -65,6 +125,7 @@ const TimerIndicator: React.FC<TimerIndicatorProps> = ({
     }
     if (songTrack in trackName) {
       music.current = new Audio(`${HOST}/resources/sounds/${trackName[songTrack as ObjectKey]}.mp3`);
+      music.current.volume = MUSIC_VOLUME;
       setSongTrackState(songTrack);
       music.current.addEventListener('timeupdate', () => {
         const buffer = 0.19;
@@ -84,34 +145,14 @@ const TimerIndicator: React.FC<TimerIndicatorProps> = ({
   }, [songTrack]);
 
   useEffect(() => {
-    setTime(passedTime);
-  }, []);
-
-  useEffect(() => {
     alarm.current = new Audio(`${HOST}/resources/sounds/alarm.mp3`);
   }, []);
 
   useEffect(() => {
-    if (running) {
-      setTime(passedTime);
-      intervalRef.current = setInterval(() => {
-        setTime((prev) => {
-          if (stopwatch) return (Math.round(prev / 1000) * 1000) + 1000;
-          const t = (Math.floor(prev / 1000) * 1000) - 1000;
-          return t < 0 ? 0 : t;
-        });
-      }, 1000);
-    } else if (!running) {
-      clearInterval(intervalRef.current);
-    }
-
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, [running]);
-
-  useEffect(() => {
-    if (elapsed) {
+    // Prevent the alarm from triggering for users that join the conference
+    // after the timer has elapsed. It only triggers for users that see the
+    // elapsed property of timer change from false to true
+    if (elapsed && prevElapsed === false) {
       if (!alreadyNotified.current) {
         triggered.current = false;
         alreadyNotified.current = true;
@@ -121,24 +162,11 @@ const TimerIndicator: React.FC<TimerIndicatorProps> = ({
   }, [elapsed]);
 
   useEffect(() => {
-    if (!running) return;
-
-    const timePassed = passedTime >= 0 ? passedTime : 0;
-
-    setTime((prev) => {
-      if (timePassed < prev) return timePassed;
-      if (timePassed > prev) return timePassed;
-      return prev;
-    });
-  }, [passedTime, stopwatch, startedOn]);
-
-  useEffect(() => {
     if (!timeRef.current) {
-      if (intervalRef.current) clearInterval(intervalRef.current);
       if (music.current) music.current.pause();
       if (alarm.current) alarm.current.pause();
     }
-  }, [time]);
+  }, [timePassed]);
 
   useEffect(() => {
     if (running && songTrack !== 'noTrack') {
@@ -151,24 +179,52 @@ const TimerIndicator: React.FC<TimerIndicatorProps> = ({
     }
   }, [running, songTrackState]);
 
-  useEffect(() => {
-    if (startedOn === 0) {
-      setTime(passedTime);
-    }
-  }, [startedOn]);
-
   const onClick = running ? stopTimer : startTimer;
+  const timeInSeconds = Math.max(0, Math.floor(timePassed / 1000));
+  const hours = Math.floor(timeInSeconds / 3600);
+  const minutes = Math.floor((timeInSeconds % 3600) / 60);
+  const seconds = timeInSeconds % 60;
+  const timeParts = [
+    hours > 0 && intl.formatMessage(
+      hours === 1 ? intlMessages.hoursSingular : intlMessages.hoursPlural,
+      { count: hours },
+    ),
+    minutes > 0 && intl.formatMessage(
+      minutes === 1 ? intlMessages.minutesSingular : intlMessages.minutesPlural,
+      { count: minutes },
+    ),
+    (seconds > 0 || timeInSeconds === 0) && intl.formatMessage(
+      seconds === 1 ? intlMessages.secondsSingular : intlMessages.secondsPlural,
+      { count: seconds },
+    ),
+  ].filter((part): part is string => Boolean(part));
+  const accessibleTime = intl.formatList(timeParts, { type: 'unit' });
+  let accessibleMessage = intlMessages.timerStoppedAttendee;
+  if (stopwatch && running && isModerator) accessibleMessage = intlMessages.stopwatchRunningModerator;
+  else if (stopwatch && running) accessibleMessage = intlMessages.stopwatchRunningAttendee;
+  else if (stopwatch && isModerator) accessibleMessage = intlMessages.stopwatchStoppedModerator;
+  else if (stopwatch) accessibleMessage = intlMessages.stopwatchStoppedAttendee;
+  else if (running && isModerator) accessibleMessage = intlMessages.timerRunningModerator;
+  else if (running) accessibleMessage = intlMessages.timerRunningAttendee;
+  else if (isModerator) accessibleMessage = intlMessages.timerStoppedModerator;
+  const accessibleName = intl.formatMessage(accessibleMessage);
 
   return (
-    <Styled.TimerWrapper>
+    <Styled.TimerWrapper
+      className={cx('bbb-timer-indicator', { 'bbb-timer-indicator--running': running })}
+    >
       <Styled.Timer>
         <Styled.TimerButton
           running={running}
-          disabled={!isModerator}
-          hide={sidebarNavigationIsOpen && sidebarContentIsOpen}
+          $disabled={!isModerator}
+          hide={sidebarNavigationIsOpen && sidebarContentIsOpen && !running}
           role="button"
+          aria-label={accessibleName}
+          aria-describedby="timerIndicatorAccessibleTime"
+          aria-disabled={!isModerator}
           tabIndex={0}
           onClick={isModerator ? onClick : () => {}}
+          className="bbb-timer-indicator__button"
           data-test="timeIndicator"
         >
           <Styled.TimerContent>
@@ -179,10 +235,13 @@ const TimerIndicator: React.FC<TimerIndicatorProps> = ({
               aria-hidden
               ref={timeRef}
             >
-              {humanizeSeconds(Math.floor(time / 1000))}
+              {humanizeSeconds(timeInSeconds)}
             </Styled.TimerTime>
           </Styled.TimerContent>
         </Styled.TimerButton>
+        <span id="timerIndicatorAccessibleTime" className="sr-only" data-test="timerIndicatorAccessibleTime">
+          {accessibleTime}
+        </span>
       </Styled.Timer>
     </Styled.TimerWrapper>
   );
@@ -195,9 +254,7 @@ const TimerIndicatorContainer: React.FC = () => {
 
   const {
     data: timerData,
-  } = useTimer();
-
-  const [timeSync] = useTimeSync();
+  } = useTimer(true);
 
   const sidebarNavigation = layoutSelectInput((i: Input) => i.sidebarNavigation);
   const sidebarContent = layoutSelectInput((i: Input) => i.sidebarContent);
@@ -206,37 +263,24 @@ const TimerIndicatorContainer: React.FC = () => {
 
   const currentTimer = timerData;
   if (!currentTimer?.active) return null;
-
   const {
-    accumulated,
+    timePassed = 0,
+    songTrack,
     elapsed,
     running,
-    startedOn,
     stopwatch,
-    songTrack,
-    time,
   } = currentTimer;
-  const currentDate: Date = new Date();
-  const startedAtDate: Date = new Date(startedOn || Date.now());
-  const adjustedCurrent: Date = new Date(currentDate.getTime() + timeSync);
-  const timeDifferenceMs: number = adjustedCurrent.getTime() - startedAtDate.getTime();
-
-  const timePassed = stopwatch ? (
-    Math.floor(((running ? timeDifferenceMs : 0) + (accumulated ?? 0)))
-  ) : (
-    Math.floor(((time ?? 0) - ((accumulated ?? 0) + (running ? timeDifferenceMs : 0)))));
 
   return (
     <TimerIndicator
-      passedTime={timePassed}
-      stopwatch={stopwatch ?? false}
-      songTrack={songTrack ?? 'noTrack'}
+      timePassed={timePassed}
+      songTrack={songTrack}
       elapsed={elapsed}
-      running={running ?? false}
+      running={running}
+      stopwatch={stopwatch}
       isModerator={currentUser?.isModerator ?? false}
       sidebarNavigationIsOpen={sidebarNavigationIsOpen}
       sidebarContentIsOpen={sidebarContentIsOpen}
-      startedOn={startedOn ?? 0}
     />
   );
 };

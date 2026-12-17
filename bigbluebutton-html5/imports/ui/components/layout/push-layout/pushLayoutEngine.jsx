@@ -1,9 +1,9 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import PropTypes from 'prop-types';
 import {
   useReactiveVar,
 } from '@apollo/client';
-import getFromUserSettings from '/imports/ui/services/users-settings';
+import getFromUserSettings, { getTextFromUserSettings } from '/imports/ui/services/users-settings';
 import { getSettingsSingletonInstance } from '/imports/ui/services/settings';
 import MediaService from '/imports/ui/components/media/service';
 import {
@@ -12,9 +12,14 @@ import {
   SYNC,
   LAYOUT_ELEMENTS,
   PANELS,
+  HIDDEN_LAYOUTS,
 } from '../enums';
-import { isMobile, LAYOUTS_SYNC } from '../utils';
-import { updateSettings, isKeepPushingLayoutEnabled } from '/imports/ui/components/settings/service';
+import {
+  getInitialSidebarContentPanel,
+  isPhoneLandscape,
+  isValidSynchronizationLayout,
+  LAYOUTS_SYNC,
+} from '../utils';
 import Session from '/imports/ui/services/storage/in-memory';
 import usePreviousValue from '/imports/ui/hooks/usePreviousValue';
 import useMeeting from '/imports/ui/core/hooks/useMeeting';
@@ -27,18 +32,12 @@ import {
   layoutSelectInput,
   layoutSelectOutput,
 } from '../context';
-import { calculatePresentationVideoRate } from './service';
-import { useMeetingLayoutUpdater, usePushLayoutUpdater } from './hooks';
+import { calculatePresentationVideoRate, equalDouble, hasCameraDockChanged } from './service';
+import { useMeetingLayoutUpdater, usePushLayoutUpdater, useLayoutUpdater } from './hooks';
 import { setEnforcedLayout } from '/imports/ui/components/plugins-engine/ui-commands/layout/handler';
 import { useIsChatEnabled } from '/imports/ui/services/features';
-import Auth from '/imports/ui/services/auth';
-import Storage from '/imports/ui/services/storage/session';
-
-const equalDouble = (n1, n2) => {
-  const precision = 0.01;
-
-  return Math.abs(n1 - n2) <= precision;
-};
+import DEFAULT_VALUES from '/imports/ui/components/layout/defaultValues';
+import deviceInfo from '/imports/utils/deviceInfo';
 
 const propTypes = {
   cameraWidth: PropTypes.number,
@@ -50,14 +49,16 @@ const propTypes = {
   isMeetingLayoutResizing: PropTypes.bool,
   isPresenter: PropTypes.bool,
   isModerator: PropTypes.bool,
+  isChatEnabled: PropTypes.bool,
+  isCameraDockPropagationSuppressed: PropTypes.bool,
   layoutContextDispatch: PropTypes.func,
   meetingLayout: PropTypes.string,
   meetingLayoutCameraPosition: PropTypes.string,
   meetingLayoutFocusedCamera: PropTypes.string,
   meetingLayoutVideoRate: PropTypes.number,
   meetingPresentationIsOpen: PropTypes.bool,
-  meetingLayoutUpdatedAt: PropTypes.number,
   presentationIsOpen: PropTypes.bool,
+  presentationContentUpdatedAt: PropTypes.number,
   presentationVideoRate: PropTypes.number,
   pushLayout: PropTypes.bool,
   pushLayoutMeeting: PropTypes.bool,
@@ -69,10 +70,13 @@ const propTypes = {
   enforceLayoutResult: PropTypes.string,
   setLocalSettings: PropTypes.func.isRequired,
   hasMeetingLayout: PropTypes.bool,
+  meetingLayoutSetByUserId: PropTypes.string,
 };
 
 const PushLayoutEngine = (props) => {
   const prevProps = usePreviousValue(props) || {};
+  const setLayoutType = useLayoutUpdater();
+  const hasInitiallyPropagated = useRef(false);
 
   const {
     cameraWidth,
@@ -95,7 +99,7 @@ const PushLayoutEngine = (props) => {
     isModerator,
     isPresenter,
     layoutContextDispatch,
-    meetingLayoutUpdatedAt,
+    presentationContentUpdatedAt,
     presentationIsOpen,
     presentationVideoRate,
     pushLayout,
@@ -104,42 +108,44 @@ const PushLayoutEngine = (props) => {
     setPushLayout,
     hasMeetingLayout,
     isChatEnabled,
+    isCameraDockPropagationSuppressed,
+    meetingLayoutSetByUserId,
   } = props;
 
   useEffect(() => {
     const Settings = getSettingsSingletonInstance();
+    const { selectedLayout: currentLayout } = Settings.layout;
     const hasLayoutEngineLoadedOnce = Session.getItem('hasLayoutEngineLoadedOnce');
 
-    const changeLayout = LAYOUT_TYPE[getFromUserSettings('bbb_change_layout', null)];
-    const defaultLayout = LAYOUT_TYPE[getFromUserSettings('bbb_default_layout', null)];
+    const defaultLayoutName = getTextFromUserSettings('bbb_default_layout');
+    const defaultLayout = Object.hasOwn(LAYOUT_TYPE, defaultLayoutName)
+      ? LAYOUT_TYPE[defaultLayoutName] : null;
     const enforcedLayout = LAYOUT_TYPE[enforceLayoutResult] || null;
+    const contextLayout = enforcedLayout || defaultLayout
+      || meetingLayout || currentLayout;
 
-    Settings.application.selectedLayout = enforcedLayout
-      || changeLayout
-      || defaultLayout
-      || meetingLayout;
+    // What follows keys off the layout this pass applied, not the one in effect before
+    // it: the two differ whenever the meeting layout arrives after the mount.
+    const appliedLayout = setLayoutType(
+      contextLayout,
+      setLocalSettings,
+    );
 
-    let { selectedLayout: actualLayout } = Settings.application;
-    if (isMobile()) {
-      actualLayout = actualLayout === 'custom' ? 'smart' : actualLayout;
-      Settings.application.selectedLayout = actualLayout;
-    }
-    Session.setItem('isGridEnabled', actualLayout === LAYOUT_TYPE.VIDEO_FOCUS);
-
-    Settings.save(setLocalSettings);
+    Session.setItem('isGridEnabled', appliedLayout === LAYOUT_TYPE.UNIFIED_LAYOUT && !presentationIsOpen);
 
     const HIDE_PRESENTATION = window.meetingClientSettings.public.layout.hidePresentationOnJoin;
-    const HIDE_CHAT = window.meetingClientSettings.public.chat.startClosed;
-
     const shouldOpenPresentation = shouldShowScreenshare || shouldShowExternalVideo;
-    const shouldOpenChat = isChatEnabled && getFromUserSettings('bbb_show_public_chat_on_login', !HIDE_CHAT);
+    const initialSidebarContentPanel = getInitialSidebarContentPanel(isChatEnabled);
+    // Same phone guard the layout observer applies: the sidebar content covers the
+    // whole screen on phones, so no panel is opened automatically on join.
+    const shouldOpenChatPanel = initialSidebarContentPanel === PANELS.CHAT && !deviceInfo.isPhone;
     let presentationLastState = !getFromUserSettings('bbb_hide_presentation_on_join', HIDE_PRESENTATION);
     presentationLastState = pushLayoutMeeting ? meetingPresentationIsOpen : presentationLastState;
     presentationLastState = shouldOpenPresentation || presentationLastState;
     MediaService.setPresentationIsOpen(layoutContextDispatch, presentationLastState);
     Session.setItem('presentationLastState', presentationLastState);
 
-    if (actualLayout === 'custom') {
+    if (appliedLayout === LAYOUT_TYPE.UNIFIED_LAYOUT) {
       setTimeout(() => {
         layoutContextDispatch({
           type: ACTIONS.SET_FOCUSED_CAMERA_ID,
@@ -148,9 +154,10 @@ const PushLayoutEngine = (props) => {
 
         layoutContextDispatch({
           type: ACTIONS.SET_CAMERA_DOCK_POSITION,
-          value: meetingLayoutCameraPosition || 'contentTop',
+          value: meetingLayoutCameraPosition || DEFAULT_VALUES.cameraPosition,
+          isLocalChange: false,
         });
-        if (shouldOpenChat && !hasLayoutEngineLoadedOnce) {
+        if (shouldOpenChatPanel && !hasLayoutEngineLoadedOnce) {
           layoutContextDispatch({
             type: ACTIONS.SET_SIDEBAR_CONTENT_IS_OPEN,
             value: true,
@@ -182,7 +189,7 @@ const PushLayoutEngine = (props) => {
         }
       }, 0);
     }
-    if (actualLayout === 'participantsAndChatOnly') {
+    if (appliedLayout === LAYOUT_TYPE.PARTICIPANTS_AND_CHAT_ONLY) {
       layoutContextDispatch({
         type: ACTIONS.SET_SIDEBAR_CONTENT_IS_OPEN,
         value: true,
@@ -195,75 +202,64 @@ const PushLayoutEngine = (props) => {
   }, [hasMeetingLayout, enforceLayoutResult]);
 
   useEffect(() => {
-    if (!selectedLayout) return () => {};
-    const meetingLayoutDidChange = meetingLayout !== prevProps.meetingLayout;
-    const pushLayoutMeetingDidChange = pushLayoutMeeting !== prevProps.pushLayoutMeeting;
-    const enforceLayoutDidChange = enforceLayoutResult !== prevProps.enforceLayoutResult;
+    if (!isValidSynchronizationLayout(selectedLayout)) return () => {};
+    const meetingLayoutDidChange = prevProps.meetingLayout !== undefined
+      && meetingLayout !== prevProps.meetingLayout;
+    const pushLayoutMeetingDidChange = prevProps.pushLayoutMeeting !== undefined
+      && pushLayoutMeeting !== prevProps.pushLayoutMeeting;
+    const enforceLayoutDidChange = enforceLayoutResult !== undefined
+      && enforceLayoutResult !== prevProps.enforceLayoutResult;
     const shouldSwitchLayout = isPresenter
       ? meetingLayoutDidChange || enforceLayoutDidChange
       : ((meetingLayoutDidChange || pushLayoutMeetingDidChange) && pushLayoutMeeting)
         || enforceLayoutDidChange;
     const layoutReplicateElements = LAYOUTS_SYNC[selectedLayout][SYNC.REPLICATE_ELEMENTS];
     const layoutPropagateElements = LAYOUTS_SYNC[selectedLayout][SYNC.PROPAGATE_ELEMENTS];
-    const Settings = getSettingsSingletonInstance();
 
     const replicateLayoutType = () => {
-      let contextLayout = LAYOUT_TYPE[enforceLayoutResult] || meetingLayout;
-      if (isMobile()) {
-        if (contextLayout === LAYOUT_TYPE.CUSTOM_LAYOUT) {
-          contextLayout = LAYOUT_TYPE.SMART_LAYOUT;
-        }
-      }
-
-      layoutContextDispatch({
-        type: ACTIONS.SET_LAYOUT_TYPE,
-        value: contextLayout,
-      });
-
-      // Shouldn't run when enforceLayoutDidChange
-      if (pushLayoutMeeting) {
-        updateSettings({
-          application: {
-            ...Settings.application,
-            selectedLayout: contextLayout,
-          },
-        }, null, setLocalSettings);
-      }
+      const contextLayout = LAYOUT_TYPE[enforceLayoutResult] || meetingLayout;
+      setLayoutType(
+        contextLayout,
+        setLocalSettings,
+      );
     };
 
+    // A change that arrived while still presenter was skipped: catch up on losing the role.
+    const lostPresenter = !isPresenter && prevProps.isPresenter === true;
     const replicatePresentationState = () => {
       if (meetingPresentationIsOpen !== prevProps.meetingPresentationIsOpen
-        || meetingLayoutUpdatedAt !== prevProps.meetingLayoutUpdatedAt) {
+        || (lostPresenter && presentationIsOpen !== meetingPresentationIsOpen)) {
         layoutContextDispatch({
           type: ACTIONS.SET_PRESENTATION_IS_OPEN,
           value: meetingPresentationIsOpen,
         });
+        Session.setItem('presentationLastState', meetingPresentationIsOpen);
       }
     };
 
     const replicateFocusedCamera = () => {
-      if (meetingLayoutFocusedCamera !== prevProps.meetingLayoutFocusedCamera
-        || meetingLayoutUpdatedAt !== prevProps.meetingLayoutUpdatedAt) {
+      if (meetingLayoutFocusedCamera !== prevProps.meetingLayoutFocusedCamera) {
         layoutContextDispatch({
           type: ACTIONS.SET_FOCUSED_CAMERA_ID,
           value: meetingLayoutFocusedCamera,
+          isLocalChange: false,
         });
       }
     };
 
     const replicateCameraDockPosition = () => {
-      if (meetingLayoutCameraPosition !== prevProps.meetingLayoutCameraPosition
-        || meetingLayoutUpdatedAt !== prevProps.meetingLayoutUpdatedAt) {
+      if (meetingLayoutCameraPosition !== prevProps.meetingLayoutCameraPosition) {
         layoutContextDispatch({
           type: ACTIONS.SET_CAMERA_DOCK_POSITION,
-          value: meetingLayoutCameraPosition,
+          value: meetingLayoutCameraPosition || DEFAULT_VALUES.cameraPosition,
+          isLocalChange: false,
         });
       }
     };
 
     const replicateCameraDockSize = () => {
       if (!equalDouble(meetingLayoutVideoRate, prevProps.meetingLayoutVideoRate)
-        || meetingLayoutUpdatedAt !== prevProps.meetingLayoutUpdatedAt) {
+        || isMeetingLayoutResizing !== prevProps.isMeetingLayoutResizing) {
         let w; let h;
         if (horizontalPosition) {
           w = window.innerWidth * meetingLayoutVideoRate;
@@ -277,6 +273,7 @@ const PushLayoutEngine = (props) => {
           layoutContextDispatch({
             type: ACTIONS.SET_CAMERA_DOCK_IS_RESIZING,
             value: isMeetingLayoutResizing,
+            isLocalChange: false,
           });
         }
 
@@ -288,50 +285,63 @@ const PushLayoutEngine = (props) => {
             browserWidth: window.innerWidth,
             browserHeight: window.innerHeight,
           },
+          isLocalChange: false,
         });
       }
     };
-    // Sync local state of push layout
-    if ((isModerator || isPresenter)
-      && pushLayoutMeetingDidChange
-      && pushLayoutMeeting !== pushLayout) {
-      updateSettings({
-        application: {
-          ...Settings.application,
-          pushLayout: pushLayoutMeeting,
-        },
-      }, null, setLocalSettings);
-    }
+
+    const notInitialValues = meetingLayoutSetByUserId && meetingLayoutSetByUserId !== 'system';
 
     // REPLICATE LAYOUT
     if (shouldSwitchLayout && layoutReplicateElements.includes(LAYOUT_ELEMENTS.LAYOUT_TYPE)) {
       replicateLayoutType();
     }
-    if (!isPresenter) {
+    if (!isPresenter && notInitialValues) {
+      const { syncCameraDockSizeAndPosition } = window.meetingClientSettings.public.layout;
+
       if (layoutReplicateElements.includes(LAYOUT_ELEMENTS.PRESENTATION_STATE)) {
         replicatePresentationState();
       }
       if (layoutReplicateElements.includes(LAYOUT_ELEMENTS.FOCUSED_CAMERA)) {
         replicateFocusedCamera();
       }
-      if (layoutReplicateElements.includes(LAYOUT_ELEMENTS.CAMERA_DOCK_POSITION)) {
-        replicateCameraDockPosition();
-      }
-      if (layoutReplicateElements.includes(LAYOUT_ELEMENTS.CAMERA_DOCK_SIZE)) {
-        replicateCameraDockSize();
+
+      // Not guarded on the enforcing device: the layout manager overrides the position
+      // it renders, and a guard here would drop the push for good, nothing replays it.
+      if (syncCameraDockSizeAndPosition) {
+        if (layoutReplicateElements.includes(LAYOUT_ELEMENTS.CAMERA_DOCK_POSITION)) {
+          replicateCameraDockPosition();
+        }
+        if (layoutReplicateElements.includes(LAYOUT_ELEMENTS.CAMERA_DOCK_SIZE)) {
+          replicateCameraDockSize();
+        }
       }
     }
 
     // PROPAGATE LAYOUT
     const layoutChanged = presentationIsOpen !== prevProps.presentationIsOpen
       || selectedLayout !== prevProps.selectedLayout
-      || cameraIsResizing !== prevProps.cameraIsResizing
-      || cameraPosition !== prevProps.cameraPosition
+      || hasCameraDockChanged({
+        isCameraDockPropagationSuppressed,
+        cameraIsResizing,
+        cameraPosition,
+        presentationVideoRate,
+      }, prevProps)
       || focusedCamera !== prevProps.focusedCamera
       || enforceLayoutResult !== prevProps.enforceLayoutResult
-      || !equalDouble(presentationVideoRate, prevProps.presentationVideoRate);
+      || presentationContentUpdatedAt !== prevProps.presentationContentUpdatedAt;
+    // A follower's presentation state is local (never propagated) and its restore
+    // memory may be stale: on becoming presenter, adopt what is being shown.
+    const becamePresenter = isPresenter && prevProps.isPresenter === false;
+    if (becamePresenter) {
+      Session.setItem('presentationLastState', presentationIsOpen);
+    }
+    const presenterStateDiverged = becamePresenter
+      && presentationIsOpen !== meetingPresentationIsOpen;
 
-    if (pushLayout !== prevProps.pushLayout) {
+    if (pushLayoutMeeting !== undefined
+      && pushLayout !== prevProps.pushLayout
+      && pushLayout !== pushLayoutMeeting) {
       if (isModerator) {
         setPushLayout(pushLayout);
       }
@@ -342,15 +352,32 @@ const PushLayoutEngine = (props) => {
       // since all meeting layout properties are pushed together in a
       // single call just check whether there is any element to be propagate
       && layoutPropagateElements.length > 0
+      // Only propagate after the meeting layout has been applied locally at
+      // least once. This prevents intermediate renders (while the meeting data
+      // is still loading) from pushing the default value to the
+      // server and overwriting the meeting configured layout type.
+      && hasInitiallyPropagated.current
     ) {
-      if (pushLayout && (layoutChanged || pushLayout !== prevProps.pushLayout)) {
-        setMeetingLayout();
+      if (pushLayout
+        && (layoutChanged || presenterStateDiverged || pushLayout !== prevProps.pushLayout)) {
+        setMeetingLayout(pushLayout);
       }
     }
-
-    if (selectedLayout !== prevProps.selectedLayout) {
-      Session.setItem('isGridEnabled', selectedLayout === LAYOUT_TYPE.VIDEO_FOCUS);
+    if (!hasInitiallyPropagated.current && hasMeetingLayout) {
+      hasInitiallyPropagated.current = true;
     }
+
+    if (selectedLayout !== prevProps.selectedLayout
+      && selectedLayout !== LAYOUT_TYPE.UNIFIED_LAYOUT) {
+      Session.setItem('isGridEnabled', false);
+    }
+
+    if (selectedLayout === LAYOUT_TYPE.UNIFIED_LAYOUT
+      && (selectedLayout !== prevProps.selectedLayout
+        || presentationIsOpen !== prevProps.presentationIsOpen)) {
+      Session.setItem('isGridEnabled', !presentationIsOpen);
+    }
+
     return () => {};
   });
 
@@ -360,42 +387,48 @@ const PushLayoutEngine = (props) => {
 const PushLayoutEngineContainer = (props) => {
   const cameraDockOutput = layoutSelectOutput((i) => i.cameraDock);
   const cameraDockInput = layoutSelectInput((i) => i.cameraDock);
+  const browserInput = layoutSelectInput((i) => i.browser);
   const presentationInput = layoutSelectInput((i) => i.presentation);
   const layoutContextDispatch = layoutDispatch();
   const isChatEnabled = useIsChatEnabled();
 
-  const applicationSettings = useSettings(SETTINGS.APPLICATION);
+  const layoutSettings = useSettings(SETTINGS.LAYOUT);
   const {
     selectedLayout,
-  } = applicationSettings;
-
-  const isPushLayoutEnabled = isKeepPushingLayoutEnabled();
-
-  const getKeepPushingLayout = () => {
-    if (!isPushLayoutEnabled) return false;
-
-    const storageKey = `keepPushingLayout_${Auth.meetingID}`;
-    return Storage.getItem(storageKey) === true;
-  };
+  } = layoutSettings;
 
   const {
     width: cameraWidth,
     height: cameraHeight,
-    position: cameraPosition,
+    position: cameraDockPosition,
     focusedId: focusedCamera,
   } = cameraDockOutput;
+
+  const getKeepPushingLayout = () => {
+    // check if current layout is a hidden layout
+    if (selectedLayout
+      && selectedLayout !== LAYOUT_TYPE.UNIFIED_LAYOUT
+      && HIDDEN_LAYOUTS.includes(selectedLayout)) {
+      return false;
+    }
+
+    return true;
+  };
+
+  const pushLayout = getKeepPushingLayout();
 
   const {
     isResizing: cameraIsResizing,
   } = cameraDockInput;
 
-  const horizontalPosition = cameraPosition === 'contentLeft' || cameraPosition === 'contentRight';
+  const horizontalPosition = cameraDockPosition === 'contentLeft'
+    || cameraDockPosition === 'contentRight';
 
   const currentPluginLayoutRaw = useReactiveVar(setEnforcedLayout);
 
   const validatePluginLayout = (layout) => {
     const layoutTypes = Object.keys(LAYOUT_TYPE);
-    return layout && layoutTypes.includes(layout) ? layout : null;
+    return layout && layoutTypes.includes(layout) ? layout : undefined;
   };
   const pluginEnforcedLayout = validatePluginLayout(
     currentPluginLayoutRaw.pluginEnforcedLayout,
@@ -405,18 +438,23 @@ const PushLayoutEngineContainer = (props) => {
   } = useMeeting((m) => ({
     layout: m.layout,
   }));
-  const meetingLayout = LAYOUT_TYPE[currentMeeting?.layout.currentLayoutType];
-  const meetingLayoutUpdatedAt = new Date(currentMeeting?.layout.updatedAt).getTime();
+  const meetingLayout = LAYOUT_TYPE[currentMeeting?.layout?.currentLayoutType];
   const {
     propagateLayout: pushLayoutMeeting,
     cameraDockIsResizing: isMeetingLayoutResizing,
     cameraDockPlacement: meetingLayoutCameraPosition,
-    cameraDockAspectRatio: meetingLayoutVideoRate,
+    cameraDockAspectRatio,
     cameraWithFocus: meetingLayoutFocusedCamera,
     presentationMinimized: meetingPresentationMinimized,
+    setByUserId: meetingLayoutSetByUserId,
   } = (currentMeeting?.layout || {});
+  // A numeric column: it arrives as a string, or not at all while loading.
+  const meetingLayoutVideoRate = Number(cameraDockAspectRatio) || 0;
 
-  const { isOpen: presentationIsOpen } = presentationInput;
+  const {
+    isOpen: presentationIsOpen,
+    contentUpdatedAt: presentationContentUpdatedAt,
+  } = presentationInput;
 
   const { data: currentUserData, loading: enforcedLayoutLoading } = useCurrentUser((user) => ({
     enforceLayout: user.sessionCurrent?.enforceLayout,
@@ -431,26 +469,30 @@ const PushLayoutEngineContainer = (props) => {
     });
   }, [enforcedLayoutLoading]);
 
-  const isModerator = currentUserData?.isModerator;
-  const isPresenter = currentUserData?.presenter;
-
+  // The output lags a rotation by one layout pass, in both directions.
+  const isCameraDockPropagationSuppressed = cameraDockOutput.isLocalOnly
+    || isPhoneLandscape(browserInput);
   const presentationVideoRate = calculatePresentationVideoRate(cameraDockOutput);
-
-  const pushLayout = getKeepPushingLayout();
 
   const setLocalSettings = useUserChangedLocalSettings();
   const setPushLayout = usePushLayoutUpdater(pushLayout);
-  const setMeetingLayout = useMeetingLayoutUpdater(
+  const setMeetingLayout = useMeetingLayoutUpdater({
     cameraDockOutput,
     cameraDockInput,
     presentationInput,
-    applicationSettings,
-  );
+    layoutSettings,
+    isCameraDockPropagationSuppressed,
+    meetingCameraDock: { position: meetingLayoutCameraPosition, videoRate: meetingLayoutVideoRate },
+  });
+
+  if (!currentUserData || currentUserData === null) return null;
+  const isModerator = currentUserData?.isModerator;
+  const isPresenter = currentUserData?.presenter;
 
   const validateEnforceLayout = (currUser) => {
     const layoutTypes = Object.keys(LAYOUT_TYPE);
     const enforceLayout = currUser?.enforceLayout;
-    return enforceLayout && layoutTypes.includes(enforceLayout) ? enforceLayout : null;
+    return enforceLayout && layoutTypes.includes(enforceLayout) ? enforceLayout : undefined;
   };
 
   const enforceLayout = validateEnforceLayout(currentUserData);
@@ -472,14 +514,15 @@ const PushLayoutEngineContainer = (props) => {
         setLocalSettings,
         pushLayoutMeeting,
         cameraIsResizing,
-        cameraPosition,
         focusedCamera,
         isMeetingLayoutResizing,
+        cameraPosition: cameraDockPosition,
         isModerator,
         isPresenter,
         isChatEnabled,
+        isCameraDockPropagationSuppressed,
         layoutContextDispatch,
-        meetingLayoutUpdatedAt,
+        presentationContentUpdatedAt,
         presentationIsOpen,
         presentationVideoRate,
         pushLayout,
@@ -487,6 +530,7 @@ const PushLayoutEngineContainer = (props) => {
         setMeetingLayout,
         setPushLayout,
         hasMeetingLayout: !!meetingLayout,
+        meetingLayoutSetByUserId,
         ...props,
       }}
     />

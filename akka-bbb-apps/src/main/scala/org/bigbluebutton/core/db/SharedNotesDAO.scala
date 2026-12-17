@@ -24,14 +24,14 @@ class SharedNotesDbTableDef(tag: Tag) extends Table[SharedNotesDbModel](tag, Non
 }
 
 object SharedNotesDAO {
-  def insert(meetingId: String, group: PadGroup, padId: String, name: String) = {
+  def insert(meetingId: String, sharedNotesExtId: String, model: String, padId: String, name: String) = {
     DatabaseConnection.enqueue(
       TableQuery[SharedNotesDbTableDef].insertOrUpdate(
         SharedNotesDbModel(
           meetingId = meetingId,
-          sharedNotesExtId = group.externalId,
+          sharedNotesExtId = sharedNotesExtId,
           padId = padId,
-          model = group.model,
+          model = model,
           name = name,
           pinned = false
         )

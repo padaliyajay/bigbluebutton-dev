@@ -41,7 +41,6 @@ interface ChatListPageCommonProps {
   currentUserIsLocked: boolean;
   currentUserId: string;
   currentUserDisablePublicChat: boolean;
-  isBreakoutRoom: boolean;
   messageToolbarIsEnabled: boolean;
   chatReplyEnabled: boolean;
   chatDeleteEnabled: boolean;
@@ -88,6 +87,7 @@ const messagePropsToCompare = [
   'user.currentlyInMeeting',
   'recipientHasSeen',
   'message',
+  'deletedAt',
   'reactions.length',
 ] as const;
 
@@ -123,7 +123,6 @@ const ChatListPage: React.FC<ChatListPageProps> = ({
   currentUserDisablePublicChat,
   currentUserIsLocked,
   currentUserIsModerator,
-  isBreakoutRoom,
   isPublicChat,
   messageToolbarIsEnabled,
   chatDeleteEnabled,
@@ -142,30 +141,37 @@ const ChatListPage: React.FC<ChatListPageProps> = ({
   const scrollHeightBeforeRender = useRef(scrollRef.current?.scrollHeight || 0);
 
   const [renderedChatMessages, setRenderedChatMessages] = useState<MessageDetails[]>([]);
+
+  // Deleted messages render no content element, so they never register a dom element
+  const manipulableMessageCount = messages.filter((message) => !message.deletedAt).length;
+
   useEffect(() => {
     const requestedMessages = renderedChatMessages.filter((
       chatMessageRequested,
     ) => domElementManipulationIdentifiers.CHAT_MESSAGE?.includes(chatMessageRequested.messageId));
 
-    if (renderedChatMessages.length === messages.length) {
-      // Only dispatch event when all messages from the page have been rendered
-      // and dom elements registered in the components state
-      window.dispatchEvent(
-        new CustomEvent<UpdatedEventDetails<
-          UpdatedEventDetailsForChatMessageDomElements>>(HookEvents.BBB_CORE_SENT_NEW_DATA, {
-            detail: {
-              hook: DomElementManipulationHooks.CHAT_MESSAGE,
-              data: {
-                page,
-                messages: requestedMessages,
-              },
-            },
-          }),
-      );
-    }
+    if (renderedChatMessages.length !== manipulableMessageCount) return;
 
+    // Only dispatch event when all messages from the page have been rendered
+    // and dom elements registered in the components state
+    window.dispatchEvent(
+      new CustomEvent<UpdatedEventDetails<
+        UpdatedEventDetailsForChatMessageDomElements>>(HookEvents.BBB_CORE_SENT_NEW_DATA, {
+          detail: {
+            hook: DomElementManipulationHooks.CHAT_MESSAGE,
+            data: {
+              page,
+              messages: requestedMessages,
+            },
+          },
+        }),
+    );
+  }, [domElementManipulationIdentifiers, renderedChatMessages, manipulableMessageCount]);
+
+  useEffect(() => {
+    // An empty list tells the plugins sdk to drop every dom element it stored for
+    // this page, so it must only be sent when the page actually unmounts
     return () => {
-      // The page has unmounted, send an event to indicate this to the plugins sdk
       window.dispatchEvent(
         new CustomEvent<UpdatedEventDetails<
           UpdatedEventDetailsForChatMessageDomElements>>(HookEvents.BBB_CORE_SENT_NEW_DATA, {
@@ -179,7 +185,7 @@ const ChatListPage: React.FC<ChatListPageProps> = ({
           }),
       );
     };
-  }, [domElementManipulationIdentifiers, renderedChatMessages]);
+  }, []);
 
   useEffect(() => {
     const handleFocusMessageRequest = (e: Event) => {
@@ -222,7 +228,7 @@ const ChatListPage: React.FC<ChatListPageProps> = ({
       messageRefs.current[chatFocusMessageRequest].requestFocus();
       Storage.removeItem(ChatEvents.CHAT_FOCUS_MESSAGE_REQUEST);
     }
-  }, [allPagesLoaded]);
+  }, [allPagesLoaded, chatFocusMessageRequest]);
 
   const updateMessageRef = useCallback((ref: ChatMessageRef | null) => {
     if (!ref) return;
@@ -261,7 +267,6 @@ const ChatListPage: React.FC<ChatListPageProps> = ({
             currentUserDisablePublicChat={currentUserDisablePublicChat}
             currentUserIsLocked={currentUserIsLocked}
             currentUserIsModerator={currentUserIsModerator}
-            isBreakoutRoom={isBreakoutRoom}
             isPublicChat={isPublicChat}
             hasToolbar={messageToolbarIsEnabled && !!message.user}
             chatDeleteEnabled={chatDeleteEnabled}
@@ -295,7 +300,6 @@ const ChatListPageContainer: React.FC<ChatListPageContainerProps> = ({
   currentUserDisablePublicChat,
   currentUserIsLocked,
   currentUserIsModerator,
-  isBreakoutRoom,
   messageToolbarIsEnabled,
   chatDeleteEnabled,
   chatEditEnabled,
@@ -334,6 +338,14 @@ const ChatListPageContainer: React.FC<ChatListPageContainerProps> = ({
     }
   }
 
+  // Defer the state update to avoid
+  // "Cannot update a component while rendering a different component" warning
+  useEffect(() => {
+    if (chatMessageData) {
+      setLoadedMessageGathering(page, chatMessageData);
+    }
+  }, [page, chatMessageData]);
+
   useEffect(() => {
     // component will unmount
     return () => {
@@ -352,7 +364,7 @@ const ChatListPageContainer: React.FC<ChatListPageContainerProps> = ({
   if (chatMessageData.length > 0 && chatMessageData[chatMessageData.length - 1].user?.userId) {
     setLastSender(page, chatMessageData[chatMessageData.length - 1].user?.userId);
   }
-  setLoadedMessageGathering(page, chatMessageData);
+
   return (
     <MemoizedChatListPage
       messages={chatMessageData}
@@ -368,7 +380,6 @@ const ChatListPageContainer: React.FC<ChatListPageContainerProps> = ({
       currentUserDisablePublicChat={currentUserDisablePublicChat}
       currentUserIsLocked={currentUserIsLocked}
       currentUserIsModerator={currentUserIsModerator}
-      isBreakoutRoom={isBreakoutRoom}
       isPublicChat={isPublicChat}
       messageToolbarIsEnabled={messageToolbarIsEnabled}
       chatDeleteEnabled={chatDeleteEnabled}

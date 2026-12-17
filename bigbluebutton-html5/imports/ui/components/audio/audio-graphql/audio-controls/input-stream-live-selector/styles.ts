@@ -10,8 +10,6 @@ import {
   colorWhite,
   colorSuccess,
 } from '/imports/ui/stylesheets/styled-components/palette';
-import { smPaddingY, smPadding } from '/imports/ui/stylesheets/styled-components/general';
-import { smallOnly } from '/imports/ui/stylesheets/styled-components/breakpoints';
 
 const pulse = keyframes`
   0% {
@@ -51,20 +49,10 @@ export const MuteToggleButton = styled(Button)`
         box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.5);
       }
     `}
-  
-      @media ${smallOnly} {
-        margin-right: ${smPaddingY};
-      }
-  
-      [dir='rtl'] & {
-        margin-right: 0;
-        margin-left: -${smPadding};
-  
-        @media ${smallOnly} {
-          margin-left: ${smPaddingY};
-        }
-      }
-    }
+`;
+
+export const RelativePositioningContainer = styled.div`
+  position: relative;
 `;
 
 export const DisabledLabel = {
@@ -103,13 +91,14 @@ export const DangerColor = {
 export const AudioDropdown = styled(ButtonEmoji)`
   span {
     i {
-      width: 10px !important;
+      width: 98% !important;
       bottom: 1px;
     }
   }
 `;
 
 export default {
+  RelativePositioningContainer,
   MuteToggleButton,
   DisabledLabel,
   DeviceLabel,

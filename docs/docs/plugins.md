@@ -16,82 +16,75 @@ Let’s get started!
 
 This is a general instruction on how to use a plugin.
 For a detailed configuration example of each use case,
-have a look at the READMEs in the respective [samples](samples)-folders.
+have a look at the READMEs in the respective [samples](https://github.com/bigbluebutton/bigbluebutton-html-plugin-sdk/tree/v0.1.x/samples)-folders.
 
 ### Running the Plugin from Source
 
-For development purposes you can run a plugin locally from source.
+For development purposes you can run a plugin from source. The plugin's `npm start` brings up a development server on port `4701`, but don't use the `localhost` URL it creates for you: Akka will not be able to access your manifest files this way (even if you are developing with a local bbb-docker environment).
 
-For example if you take the [`sample-action-button-dropdown-plugin`](samples/sample-action-button-dropdown-plugin),
+The recommended way is to run the development server inside the BBB server or container itself (for instance, a BBB 4.0 development container) and expose it through the server's own nginx, at the fixed path `https://<your-host>/plugins/dev/`. The manifest is then fetched through the server's public hostname, just like an installed plugin.
+
+For example if you take the [`sample-action-button-dropdown-plugin`](https://github.com/bigbluebutton/bigbluebutton-html-plugin-sdk/tree/v0.1.x/samples/sample-action-button-dropdown-plugin),
 you do the following:
 
-*Running from source code with local BBB-server*
+:::warning
+This technique is for **development environments only**. **Never** use it on a production server. The block below publicly exposes, without authentication, whatever is listening on `127.0.0.1:4701`; the webpack-dev-server is not hardened for production (development build, open CORS, no caching), and any process that binds to that port can inject arbitrary JavaScript into every meeting referencing this manifest. In production, use the bundled build (`npm run build-bundle`) hosted as described in [Hosting the Plugin on a BBB Server](#hosting-the-plugin-on-a-bbb-server). When you are done developing, remove `/usr/share/bigbluebutton/nginx/plugins-dev.nginx` and reload nginx.
+:::
 
-1. Start the development server:
+1. Create the file `/usr/share/bigbluebutton/nginx/plugins-dev.nginx` (every `*.nginx` file in that folder is included in the BBB nginx `server` block):
 
-   ```bash
-   cd $HOME/src/bigbluebutton-html-plugin-sdk/samples/sample-action-button-dropdown-plugin
-   npm install
-   npm start
-   ```
-
-2. Add reference to it on BigBlueButton's `/create` call or add it on `/etc/bigbluebutton/bbb-web.properties`:
-
+```nginx
+# /usr/share/bigbluebutton/nginx/plugins-dev.nginx
+# DEVELOPMENT ONLY: exposes the plugin webpack-dev-server (npm start, port 4701) at /plugins/dev/
+location ^~ /plugins/dev/ {
+    proxy_pass http://127.0.0.1:4701/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_buffering off;
+    add_header Cache-Control "no-store" always;
+}
 ```
-pluginManifests=[{"url": "http://<your-URL>/manifest.json"}]
-```
 
-*Reminder:* Don't use the `localhost` URL that the `npm start` will create for you, Akka will not be able to access your manifest files this way (even if you are developing with a local bbb-docker environment). Therefore, what we recommend is to follow instructions on the next section to test the plugin as if it is in a remote BBB server (heads up: you'll be using NGROK).
+The trailing slash in `proxy_pass http://127.0.0.1:4701/;` strips the `/plugins/dev/` prefix before forwarding, and the `^~` modifier prevents other regex `location` blocks of the BBB site from capturing the `.js` files before this one.
 
-*Running from source code with a remote BBB-server*
-
-If you are running your BBB-server elsewhere, than you can't simply point the manifest URL to a local address, you'll need to either serve the built version into a CDN or serve the dev version using a service to make it public. And for the second option we'd recommend NGROK. Here are the instructions to do that:
-
-1. Create an account on https://ngrok.com/ (Official website of NGROK);
-
-2. Install NGROK in your computer. They have a guide for that right after you created your account;
-
-3. Start the Plugin development server:
+2. Test and reload nginx:
 
 ```bash
-cd $HOME/src/plugin-pick-random-user-plugin
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+3. Start the plugin development server, inside the BBB server/container:
+
+```bash
+cd $HOME/src/bigbluebutton-html-plugin-sdk/samples/sample-action-button-dropdown-plugin
 npm install
 npm start
 ```
 
-4. Start the NGROK server into your machine with the following command:
+If you prefer, you can keep the plugin source code on your own machine instead, so you don't need to copy or sync the project to the server and you keep your local IDE and tooling. Run the same `npm install` and `npm start` commands on your machine and, in another terminal, open an SSH reverse tunnel to the BBB server (or container), keeping it open while you develop:
 
 ```bash
-ngrok http http://172.17.0.1:4701
+ssh -N -o ExitOnForwardFailure=yes -R 4701:localhost:4701 <user>@<your-host>
 ```
 
-Make sure to point NGROK to the correct local URL (In our case - The samples are made this way, for instance - we used `http://172.17.0.1:4701`)
+This makes port `4701` on the server (bound to its `127.0.0.1` only) forward to port `4701` on your machine, which is exactly where the nginx block points to, so nothing changes on the server side. `ExitOnForwardFailure` makes `ssh` fail right away if port `4701` is already taken on the server, instead of keeping a tunnel that doesn't forward anything.
 
-Right after that, NGROK will create an interface into your terminal and will display the URL which your static files are being served.
-
-Here's an example of URL: `https://<uuid>.ngrok-free.app`
-
-You can already interact with this URL and access both
-
-`https://<uuid>.ngrok-free.app/manifest.json`
-
-or
-
-`https://<uuid>.ngrok-free.app/PickRandomUserPlugin.js`
-
-
-5. Add this create parameter into the API-mate of the server you are testing it on:
+4. Add reference to it on BigBlueButton's `/create` call or add it on `/etc/bigbluebutton/bbb-web.properties`:
 
 ```
-pluginManifests=[{"url": "https://<uuid>.ngrok-free.app/manifest.json"}]
+pluginManifests=[{"url": "https://<your-host>/plugins/dev/manifest.json"}]
 ```
 
-And there you go, you can test it freely.
+The JavaScript bundle and locales are resolved automatically, since `javascriptEntrypointUrl` and `localesBaseUrl` in the manifest are relative to the manifest URL (e.g. `https://<your-host>/plugins/dev/SampleActionButtonDropdownPlugin.js`, and `https://<your-host>/plugins/dev/locales/en.json` for plugins with locales).
+
+This serves one plugin at a time: the URL is always the same and points to whichever plugin's `npm start` is currently running. To switch plugins, stop one development server and start the other. If no development server is running (or the SSH tunnel is closed), nginx answers `502` and the plugin won't load.
+
+If you don't have SSH access to a BBB server, you can make your local development server public with NGROK instead. Check out [this guide on how to set up a development environment using NGROK](https://github.com/bigbluebutton/bigbluebutton-html-plugin-sdk/blob/v0.1.x/docs/running-with-ngrok.md).
 
 ### Building the Plugin (Production)
 
 To build a plugin for production use
-(again, using the example of [`sample-action-button-dropdown-plugin`](samples/sample-action-button-dropdown-plugin)),
+(again, using the example of [`sample-action-button-dropdown-plugin`](https://github.com/bigbluebutton/bigbluebutton-html-plugin-sdk/tree/v0.1.x/samples/sample-action-button-dropdown-plugin)),
 follow these steps:
 
 ```bash
@@ -103,7 +96,7 @@ npm run build-bundle
 The above command will generate the `dist` folder, containing the bundled JavaScript file named `SampleActionButtonDropdownPlugin.js` along with the `manifest.json`.
 These files can be hosted on any HTTPS server.
 
-To use the plugin with BigBlueButton, add the plugin's `manifest.json` URL to `bigbluebutton.properties` or you can simply send it via `/create` parameter:
+To use the plugin with BigBlueButton, add the plugin's `manifest.json` URL to the `pluginManifests` property in `/etc/bigbluebutton/bbb-web.properties` or you can simply send it via `/create` parameter:
 
 ```
 pluginManifests=[{"url":"<your-domain>/path/to/manifest.json"}]
@@ -132,7 +125,7 @@ All plugin sources are combined into a single list with duplicates removed. This
 You can use placeholders in the plugin URLs defined in any of the previously mentioned configurations. Currently, the only supported placeholder is:
 
 - `%%HTML5_PLUGIN_SDK_VERSION%%` – This will be automatically replaced by the version of the `bigbluebutton-html-plugin-sdk` used by `bigbluebutton-html5`.
-- `%%HTML5_PLUGIN_SDK_MAIN_VERSION%%` – This will be automatically replaced by the Main version of the `bigbluebutton-html-plugin-sdk` - Composed by Major + Minor (e.g.: `0.0` for `0.0.84`) - used by `bigbluebutton-html5`.
+- `%%HTML5_PLUGIN_SDK_MAIN_VERSION%%` – This will be automatically replaced by the Main version of the `bigbluebutton-html-plugin-sdk`, following semver compatibility: just the Major from `1.0` on (e.g.: `1` for `1.0.0-beta.3` and for `1.2.0`), Major + Minor for `0.x` versions, where every Minor is a breaking change (e.g.: `0.1` for `0.1.26`) - used by `bigbluebutton-html5`.
 - `%%BBB_VERSION%%` – This will be automatically replaced by the complete BigBlueButton server version (e.g.: `3.0.6`) from which the URL is called.
 - `%%BBB_MAIN_VERSION%%` – This will be automatically replaced by the current BigBlueButton server Main version - Composed by Major + Minor (e.g.: `3.0` for `3.0.6`) from which the URL is called.
 - `%%MEETING_ID%%` – This will be automatically replaced by the external meeting ID.
@@ -178,20 +171,75 @@ In the future, support for additional placeholders may be added.
 
 ### Manifest Json
 
-Here is as complete `manifest.json` example with all possible configurations:
+#### SDK version compatibility
+
+The `requiredSdkVersion` field declares the SDK range supported by the plugin,
+starting with the first SDK version on which it works. This minimum compatible
+version is separate from the SDK dependency used to build the plugin in its
+`package.json`, which may be newer.
+
+When a meeting starts, BigBlueButton reads its SDK version from the
+`html5PluginSdkVersion` server property and checks whether that version satisfies
+the manifest range declared by the plugin. The plugin author is responsible for
+choosing the range that determines which BigBlueButton versions can load it. If
+the server SDK does not satisfy that range, BigBlueButton records a plugin load
+failure in `bbb-apps-akka`.
+
+The field accepts a [semantic version range](https://semver.org/). The two ranges
+used by official plugins have different behavior before version 1.0:
+
+- A tilde range allows patch updates within the specified minor version. For
+  example, `~0.0.77` accepts `0.0.77` and `0.0.78`, but rejects `0.1.0`.
+- A caret range allows updates that do not change the left-most non-zero version.
+  For example, `^0.1.26` accepts `0.1.26` and `0.1.27`, but rejects `0.2.0`.
+  On the `0.0.x` line, `^0.0.77` accepts only `0.0.77`.
+
+Official plugins on the legacy `0.0.x` line therefore use tilde ranges, as shown
+in the examples below. Plugins on the `0.1.x` line use caret ranges. This caret
+convention continues to express compatibility when the SDK reaches `1.x`: for
+example, `^1.0.0` accepts compatible `1.x` releases and rejects `2.0.0`.
+
+Pre-release SDK versions follow npm's pre-release rule: a pre-release only
+satisfies a range in which some comparator names a pre-release of the same
+`major.minor.patch`. While the server runs `1.0.0-beta.4`, `^1.0.0`, `0.x` and
+`>=0.1.5` all reject it, because none of them names a `1.0.0` pre-release. To
+load on a pre-release SDK and still support the stable line, declare both, for
+example `^0.1.5 || ^1.0.0-beta.1`. `^1.0.0-beta.1` also accepts the final
+`1.0.0` and later `1.x` releases, but rejects pre-releases of other versions such
+as `1.1.0-alpha.1`.
+
+Here is a complete `manifest.json` example with all possible configurations:
 
 ```json
 {
   "requiredSdkVersion": "~0.0.77",
   "name": "MyPlugin",
+  "version": "0.0.8", // Optional
   "javascriptEntrypointUrl": "MyPlugin.js",
   "javascriptEntrypointIntegrity": "sha384-Bwsz2rxm...", // Optional
   "localesBaseUrl": "https://cdn.domain.com/my-plugin/", // Optional
+  "enabledForBreakoutRooms": false, // Optional, defaults to false
+  "loggerSettings": {                                    // Optional
+    "console": {
+      "enableRuntimeErrorLogging": false,
+      "enabled": true,
+      "level": "debug" // Possible values: info, debug, warn, error
+    },
+    "external": {
+      "enabled": false,
+      "level": "info", // Possible values: info, debug, warn, error
+      "url": "https://LOG_HOST/html5Log",
+      "method": "POST",
+      "throttleInterval": 400,
+      "flushOnClose": true,
+      "logTag": ""
+    }
+  },
   "dataChannels":[
     {
       "name": "public-channel",
-      "pushPermission": ["moderator","presenter"], // "moderator","presenter", "all"
-      "replaceOrDeletePermission": ["moderator", "creator"] // "moderator", "presenter","all", "creator"
+      "pushPermission": ["moderator","presenter"], // "moderator","presenter", "all", "viewer"
+      "replaceOrDeletePermission": ["moderator", "creator"] // "moderator", "presenter","all", "viewer", "creator"
     }
   ], // One can enable more data-channels to better organize client communication
   "eventPersistence": {
@@ -205,6 +253,9 @@ Here is as complete `manifest.json` example with all possible configurations:
       "permissions": ["moderator", "viewer"]
     }
   ],
+  "serverCommandsPermission": {
+    "chat.sendCustomPublicChatMessage": ["presenter", "moderator"] // "moderator","presenter", "all", "viewer"
+  },
   "settingsSchema": [
     {
       "name": "myJson",
@@ -221,9 +272,22 @@ Here is as complete `manifest.json` example with all possible configurations:
 
 To better understand remote-data-sources, please, refer to [this section](#external-data-resources)
 
+**version:**
+
+This refers to the version of the plugin. It prevents browsers from caching old plugin files.
+When set, it appends the version to `javascriptEntrypointUrl`, forcing browsers to fetch the latest file.
+Example: 
+`version=0.0.8`
+`javascriptEntrypointUrl=MyPlugin.js`
+Browser will load: `MyPlugin.js?version=0.0.8`.
+
+**loggerSettings:**
+
+The optional loggerSettings directive allows you to override the default logger configuration for a specific plugin. For instance, you could set the client’s log level to info while restricting the plugin’s log level to error. If no settings are provided, the plugin’s logger inherits the default configuration.
+
 **settingsSchema:**
 
-The settingsSchema serves two main purposes:
+The `settingsSchema` serves two main purposes:
 
 1. **Validation:** Ensures that all required settings are provided for a plugin. If any required setting is missing, the plugin will not load.
 2. **Configuration Exposure:** Lists all available settings for the plugin, enabling external systems—such as a Learning Management System (LMS)—to present these settings to a meeting organizer. This allows the organizer to configure the plugin manually before the meeting begins.
@@ -250,9 +314,57 @@ public:
           def: 3234
 ```
 
+**enabledForBreakoutRooms:**
+
+By default, plugins are **not** loaded in breakout rooms. Setting `enabledForBreakoutRooms` to `true` makes the plugin available inside breakout rooms as well as the main room.
+
+```json
+{
+  "enabledForBreakoutRooms": true
+}
+```
+
+When this property is `false` (or omitted), the server filters the plugin out before creating any breakout room, so it never loads for breakout participants.
+
+**javascriptEntrypointIntegrity:**
+
+An optional [Subresource Integrity (SRI)](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity) hash for the plugin's JavaScript bundle. When present, the browser verifies the fetched file matches the hash before executing it, protecting against tampered or malicious substitutions of the plugin file.
+
+The value must follow the SRI format `<algorithm>-<base64-hash>` (e.g. `sha384-Bwsz2rxm...`).
+
+```json
+{
+  "javascriptEntrypointIntegrity": "sha384-Bwsz2rxm..."
+}
+```
+
+> **Cross-origin limitation:** The plugin loader sets the `integrity` attribute on the `<script>` tag but does **not** set the `crossorigin` attribute. Browsers require both `integrity` and `crossorigin="anonymous"` (plus CORS headers from the server) for SRI checks on cross-origin scripts. Without `crossorigin`, the integrity check will fail for plugins hosted on a different domain (e.g. a CDN). SRI integrity verification therefore only works reliably when the plugin file is served from the **same origin** as the BigBlueButton client. Avoid setting this field for CDN-hosted plugins until cross-origin support is added to the loader.
+
+If omitted, no integrity check is performed.
+
+**localesBaseUrl:**
+
+An optional base URL from which the plugin SDK loads locale (i18n) message files for the plugin. This enables internationalization support — the SDK fetches locale files relative to this URL when the client switches languages.
+
+```json
+{
+  "localesBaseUrl": "https://cdn.domain.com/my-plugin/"
+}
+```
+
+If the URL is relative (does not start with `http://` or `https://`), the server resolves it by appending it to the directory portion of the manifest URL using plain string concatenation. This means a leading `/` is **not** treated as the site root — it will be concatenated literally, producing a broken URL. Use either an absolute URL or a relative path without a leading `/`:
+
+```json
+{ "localesBaseUrl": "locales/" }       // OK — appended to manifest directory
+{ "localesBaseUrl": "https://cdn.example.com/my-plugin/locales/" } // OK — absolute
+{ "localesBaseUrl": "/locales/" }      // BAD — leading slash breaks the URL
+```
+
+If omitted, locale files will not be loaded for the plugin.
+
 ## Examples
 
-You can find example implementations demonstrating how to extend and customize various parts of the BigBlueButton client in the [samples](https://github.com/bigbluebutton/bigbluebutton-html-plugin-sdk/tree/v0.0.x/samples) folder of the `bigbluebutton-html-plugin-sdk` repository.
+You can find example implementations demonstrating how to extend and customize various parts of the BigBlueButton client in the [samples](https://github.com/bigbluebutton/bigbluebutton-html-plugin-sdk/tree/v0.1.x/samples) folder of the `bigbluebutton-html-plugin-sdk` repository.
 
 Additionally, the [BigBlueButton plugins repository](https://github.com/bigbluebutton/plugins) provides a collection of official plugins that you can explore for inspiration.
 
@@ -265,7 +377,7 @@ This section will guide you through all the steps needed to create a functional 
 
 **1. Choose the Right SDK Version**
 
-First, select the appropriate version of the `bigbluebutton-html-plugin-sdk` based on your BigBlueButton server. Refer to the section [Plugin Versioning](#plugin-versioning) for guidance. You’ll need this information later in the tutorial.
+First, select the appropriate version of the `bigbluebutton-html-plugin-sdk` based on your BigBlueButton server. Refer to the section [SDK version compatibility](#sdk-version-compatibility) for guidance. You’ll need this information later in the tutorial.
 
 ---
 
@@ -443,7 +555,7 @@ During meeting creation:
 - Once fetched, it includes the manifest content in a CreateMeetingReqMsg, which is sent to Akka.
 - Akka stores the plugin data in the database for that meeting.
 
-One other way to send the `pluginManifests` list to `bbb-web` is to include it into `/etc/bigbluebutton/bbb-web.properties` as mentioned previously in the second point of [this section](#running-the-Plugin-from-Source). This way, `bbb-web` gets the it via config file and it will be applied to every meeting of this particular server (with no need to include it in every create call). Key point: if a different list is included in the create call along with the list in the properties file, they will be merged into one and carry on the flow.
+One other way to send the `pluginManifests` list to `bbb-web` is to include it into `/etc/bigbluebutton/bbb-web.properties` as mentioned previously in the second point of [this section](#running-the-plugin-from-source). This way, `bbb-web` gets the it via config file and it will be applied to every meeting of this particular server (with no need to include it in every create call). Key point: if a different list is included in the create call along with the list in the properties file, they will be merged into one and carry on the flow.
 
 
 
@@ -477,6 +589,17 @@ plugin {
 ```
 
 - Using this information, the client fetches the plugin’s JavaScript bundle from the plugin storage server and loads it into the React component tree.
+
+### Apps Gallery
+
+The Apps Gallery is the central UI panel where users can discover and interact with the plugins and tools available during a meeting. It is designed as an extensible dashboard that allows developers to register their own applications to appear alongside BigBlueButton's native tools.
+
+The gallery renders two main groups of applications:
+
+* **Pinned Apps:** Applications that the user has chosen to keep visible on the sidebar for quick access.
+* **Unpinned Apps:** The list of all other registered applications that are not currently pinned.
+
+Based on the provided files, the core logic resides in `ui/components/apps-gallery/component.tsx`, which maps the `registeredApps` and `pinnedApps` from the layout context to render them in the correct UI sections. The container for this component is `ui/components/apps-gallery/container.tsx`.
 
 ### Developing the `bigbluebutton-html-plugin-sdk`
 
@@ -730,7 +853,6 @@ See, it is basically a function that requires an array as an argument, with whic
 That being said, here are the extensible areas we have so far:
 
 - Action bar items (button, separator)
-- Action Button Dropdown Items (option, separator)
 - Audio settings dropdown items (option, separator)
 - Camera settings dropdown items (option, separator)
 - Options settings dropdown items (option, separator)
@@ -744,14 +866,58 @@ That being said, here are the extensible areas we have so far:
 - Generic Content (main, sidekick)
 - User Camera Helper (button)
 - Screenshare Helper (button)
+- Apps Gallery (item, "New" badge)
 
 Mind that no plugin will interfere into another's extensible area. So feel free to set whatever you need into a certain plugin with no worries.
 
-### Auxiliary functions:
+#### Apps Gallery "New" Badge
+
+This feature allows administrators to highlight new or featured plugins by displaying a "New" badge next to them in the Apps Gallery.
+
+To enable this badge for a specific plugin, add `isNew: true` to the `settings` of the plugin's entry in the `public.plugins` client setting, in `/etc/bigbluebutton/bbb-html5.yml`. `public.plugins` is one array and the client reads it as a whole (an array in `bbb-html5.yml` replaces the shipped value instead of being merged with it), so keep every other plugin entry in it with its own settings; do not reduce the array to the plugin you are tagging.
+
+**Example (`/etc/bigbluebutton/bbb-html5.yml`):**
+
+```yml
+public:
+  plugins:
+    - name: my-plugin-name
+      settings:
+        isNew: true
+    - name: my-other-plugin
+      settings:
+        myJson:
+          abc: my123
+```
+
+When the client loads, the item for "my-plugin-name" will automatically display the "New" badge in the Apps Gallery; "my-other-plugin" keeps its settings and shows no badge.
+
+#### Configurable button styles
+
+Plugin-provided **nav bar**, **actions bar**, and **presentation toolbar** buttons accept a few optional style fields that control the rendered button's shape. They are read when present and fall back to the previous defaults when omitted, so older plugin objects keep rendering exactly as before (requires plugin SDK `0.0.100` or later):
+
+- `color` — button color (e.g. `primary`, `default`). Default: `primary` in the nav bar and actions bar, `default` in the presentation toolbar.
+- `circle` — render as a circular icon button. Default: `true` in the actions bar, `false` in the presentation toolbar and nav-bar.
+- `hideLabel` — hide the text label and show only the icon. Default: `true` in the actions bar, `false` in the presentation toolbar and nav-bar.
+- `size` — button size (`sm`, `md`, `lg`). Default: `lg` in the actions bar, `md` in the presentation toolbar and nav-bar.
+- `style` — an inline CSS style object applied to the button.
+
+### Auxiliaries:
 
 - `getSessionToken`: returns the user session token located on the user's URL.
 - `getJoinUrl`: returns the join url associated with the parameters passed as an argument. Since it fetches the BigBlueButton API, this getter method is asynchronous.
 - `useLocaleMessages`: returns the messages to be used in internationalization functions (recommend to use `react-intl`, as example, refer to official plugins)
+- `logger`: the pluginLogger is part of the API and can be used as pictured ahead: 
+
+```ts
+export const { logger: pluginLogger } = pluginApi;
+// Or in the index file:
+import { BbbPluginSdk } from 'bigbluebutton-html-plugin-sdk';
+
+const uuid = document.currentScript?.getAttribute('uuid') || 'root';
+
+export const { logger: pluginLogger } = BbbPluginSdk.getPluginApi(uuid);
+```
 
 ### Realtime data consumption
 
@@ -759,11 +925,14 @@ Mind that no plugin will interfere into another's extensible area. So feel free 
 - `useLoadedUserList` hook: provides information regarding the loaded user list (displayed in the screen);
 - `useCurrentUser` hook: provides information regarding the current user;
 - `useUsersBasicInfo` hook: provides information regarding all users (only crucial information: userId, name and role);
-- `useLoadedChatMessages` hook: provides information regarding the loaded chat messages;
+- `useLoadedChatMessages` hook: provides information regarding the loaded chat messages. Each message carries `senderUserId` and, since BigBlueButton 3.0.33, `senderRole` — the role the sender had when the message was sent (it stays as it was, even if the user's role changes later in the meeting). Since BigBlueButton 4.0.8 (plugin SDK `1.0.0-beta.4`) each message also carries `deletedAt` and `deletedBy`, both `null` until the message is deleted; a deleted message has a `null` `message` and keeps its `messageMetadata`;
 - `useCustomSubscription` hook: with this hook, the developer can query pretty much anything graphql can provide. Note: Make sure that, on BBB version change, the custom subscriptions you make will work as expected.
 - `usePluginSettings` hook: it provides all the specific settings regarding the current plugin it's been loaded from.
 - `useTalkingIndicator` hook: it gives you information on the user-voice data, that is, who is talking or muted.
 - `useMeeting` hook: it gives you information on the current meeting that the user is on.
+- `useMeetingData` hook: provides detailed meeting data with projection support, offering more flexibility than `useMeeting`.
+- `useCustomQuery` hook: similar to `useCustomSubscription`, but for one-time GraphQL queries rather than subscriptions. Note: Make sure that, on BBB version change, the custom queries you make will work as expected.
+- `useTimer` hook: it gives you the state of the meeting timer/stopwatch — whether it is `active` and `running`, whether it is in `stopwatch` mode, the configured `time`, `accumulated` and `timePassed` values, `startedAt`, whether it has `elapsed`, and the selected `songTrack` (requires plugin SDK `0.0.104` or later, shipped with BigBlueButton 3.0.33).
 
 So for these types of hooks, the return will follow the same structure:
 
@@ -897,7 +1066,7 @@ The data-channel name must be in the `manifest.json` along with all the permissi
     {
       "name": "channel-name",
       "pushPermission": ["moderator","presenter"],
-      "replaceOrDeletePermission": ["moderator", "sender"]
+      "replaceOrDeletePermission": ["moderator", "creator"]
     }
   ]
 }
@@ -978,7 +1147,7 @@ As seen for the `useUiData`, the return type is well defined by the enum chosen 
   - setSelfViewDisable: Sets the self-view camera disabled/enabled for specific camera.
 - chat:
   - form:
-    - open: this function will open the sidebar chat panel automatically;
+    - open: this function will open the sidebar chat panel automatically. Optionally accepts `{chatId: string}` to open a specific chat;
     - fill: this function will fill the form input field of the chat passed in the argument as `{text: string}`
 - conference:
   - setSpeakerLevel: this function will set the speaker volume level(audio output) of the conference to a certain number between 0 and 1;
@@ -986,7 +1155,7 @@ As seen for the `useUiData`, the return type is well defined by the enum chosen 
   - volume:
     - set: this function will set the external video volume to a certain number between 0 and 1 (that is 0% and);
 - layout:
-  - changeEnforcedLayout: (deprecated) Changes the enforced layout 
+  - changeEnforcedLayout: (deprecated) Changes the enforced layout
   - setEnforcedLayout: Sets the enforced layout
 - navBar:
   - setDisplayNavBar: Sets the displayNavBar to true (show it) or false (hide it).
@@ -995,9 +1164,20 @@ As seen for the `useUiData`, the return type is well defined by the enum chosen 
 - presentation-area:
   - open: this function will open the presentation area content automatically;
   - close: this function will close the presentation area content automatically;
-- sidekick-options-container:
+- screenshare:
+  - stop: Stops broadcasting the screenshare if user is presenter and is sharing screen (it is ignored otherwise);
+- sidekick-options-container: **(deprecated - use [sidekickArea](#sidekickarea-ui-commands) instead)**
   - open: this function will open the sidekick options panel automatically;
   - close: this function will close the sidekick options panel automatically (and also the sidebar content if open, to avoid inconsistencies in ui);
+- sidekickArea:
+  - options:
+    - panel:
+      - open: this function will open the sidekick container automatically;
+      - close: this function will close the sidekick container (and sidebar content panel) automatically;
+    - renameGenericContentMenu: this function renames the menu name (option's name) of a Generic Sidekick Content. Takes `id` (string) and `newName` (string) as parameters;
+    - renameGenericContentSection: this function renames the section name (section that the option belongs to) of a Generic Sidekick Content. Takes `id` (string) and `newName` (string) as parameters;
+    - setMenuBadge: this function sets a badge on the sidekick option menu. Takes `id` (string) and `badgeContent` (string) as parameters;
+    - removeMenuBadge: this function removes the badge from the sidekick option menu. Takes `id` (string) as parameter;
 - user-status:
   - setAwayStatus: this function will set the away status of the user to a certain status;
 
@@ -1012,19 +1192,84 @@ See usage ahead:
 
 So the idea is that we have a `uiCommands` object and at a point, there will be the command to do the intended action, such as open the chat form and/or fill it, as demonstrated above
 
+#### SidekickArea UI Commands
+
+The `sidekickArea` commands allow plugins to control and customize the sidekick panel and its content options. These commands are particularly useful when working with Generic Sidekick Content.
+
+**Panel Controls:**
+
+```ts
+// Open the sidekick container
+pluginApi.uiCommands.sidekickArea.options.panel.open();
+
+// Close the sidekick container
+pluginApi.uiCommands.sidekickArea.options.panel.close();
+```
+
+**Badge Management:**
+
+Badges are visual indicators that can be displayed on sidekick menu options to show notifications or counts.
+
+```ts
+// Set a badge on a sidekick menu option
+pluginApi.uiCommands.sidekickArea.options.setMenuBadge(
+  'my-sidekick-content-id',
+  '5'  // Badge content (e.g., notification count)
+);
+
+// Remove a badge from a sidekick menu option
+pluginApi.uiCommands.sidekickArea.options.removeMenuBadge('my-sidekick-content-id');
+```
+
+**Renaming Content:**
+
+```ts
+// Rename the menu option name
+pluginApi.uiCommands.sidekickArea.options.renameGenericContentMenu(
+  'my-sidekick-content-id',
+  'New Menu Name'
+);
+
+// Rename the section that contains the menu option
+pluginApi.uiCommands.sidekickArea.options.renameGenericContentSection(
+  'my-sidekick-content-id',
+  'New Section Name'
+);
+```
+
+For a complete working example, see the [sample-generic-content-sidekick-plugin](https://github.com/bigbluebutton/bigbluebutton-html-plugin-sdk/tree/v0.1.x/samples/sample-generic-content-sidekick-plugin) in the SDK repository.
+
 ### Server Commands
 
-  `serverCommands` object: It contains all the possible commands available to the developer to interact with the BBB core server, see the ones implemented down below:
+`serverCommands` object: It contains all the possible commands available to the developer to interact with the BBB core server, see the ones implemented down below:
 
   - chat:
-    - sendPublicMessage: This function sends a message to the public chat on behalf of the currently logged-in user.
-
-    - sendCustomPublicMessage: This function sends a text message to the public chat, optionally including custom metadata.
+    - sendChatMessage: This function sends a message to a specific chat by chatId on behalf of the currently logged-in user
+    - sendPublicChatMessage: This function sends a message to the public chat on behalf of the currently logged-in user
+    - sendCustomPublicMessage: This function sends a text message to the public chat, optionally including custom metadata
       > **Note**: The custom messages sent by plugins are not automatically rendered by the client. To display these messages, a plugin must handle the rendering using `useLoadedChatMessages` and `useChatMessageDomElements`.
+    - createPrivateChat: This function creates a private chat with a specific user
 
   - caption:
     - save: this function saves the given text, locale and caption type
     - addLocale: this function sends a locale to be added to the available options
+  
+  - presentation:
+    - upload: uploads a new presentation to BigBlueButton;
+
+As these commands can change state in the back-end, "permission control" is available based on role for some of the Commands (in the manifest), those are:
+  - chat:
+    - sendCustomPublicMessage;
+
+An example of the usage is displayed in the [Manifest](#manifest-json) section, but in general the idea is to have a similar hierarchy as the server-commands from the SDK, see example ahead:
+
+```json
+"serverCommandsPermission": {
+  "chat.sendCustomPublicChatMessage": ["presenter"] // Could have all the other roles, see manifest section
+}
+```
+
+If no permission is present in the manifest, then we consider that every user in the meeting can use the server-command.
 
 ### Dom Element Manipulation
 
@@ -1033,17 +1278,36 @@ So the idea is that we have a `uiCommands` object and at a point, there will be 
 
 ### Learning Analytics Dashboard integration
 
-- `sendGenericDataForLearningAnalyticsDashboard`: This function will send data for the bbb to render inside the plugin's table
+This integration allow you to insert/update entry in LAD (Learning Analytics Dashboard) via `upsertUserData` function and also delete entries via `deleteUserData` function.
 
-The object structure of this function's argument must be:
+It's an object available in the `pluginApi` that wraps those 3 functions:
+
+- `pluginApi.learningAnalyticsDashboard.upsertUserData`
+- `pluginApi.learningAnalyticsDashboard.deleteUserData`
+- `pluginApi.learningAnalyticsDashboard.clearAllUsersData`
+
+For the `upsert` function, the argument's data object structure must be:
 
 ```ts
-interface GenericDataForLearningAnalyticsDashboard {
-  cardTitle: string; // Yet to be implemented (future updates)
+interface LearningAnalyticsDashboardUserData {
+  cardTitle: string;
   columnTitle: string;
   value: string;
 }
 ```
+
+For the `deleteUserData` function, the argument's data object structure must be:
+
+```ts
+interface LearningAnalyticsDashboardDeleteUserData {
+  cardTitle: string;
+  columnTitle: string;
+}
+```
+
+For the `clearAllUsersData` function, the argument is the cardTitle (optionally), and when it's not sent, all the entries for a specific plugin will be deleted. (And if the card ends up empty, it will be removed) 
+
+If the user is a moderator, there is the possibility to publish data on behalf of other users by using the second **optional** parameter named `targetUserId`
 
 So that the data will appear in the following form:
 
@@ -1051,6 +1315,36 @@ So that the data will appear in the following form:
 |    ---    |  :--  |      --:        |
 | user-name |   1   |   `<value>`     |
 
+
+See example of use ahead:
+
+```ts
+const targetUserId = 'abcd-efg';
+pluginApi.learningAnalyticsDashboard.upsertUserData(
+  {
+    cardTitle: 'Example Title',
+    columnTitle: 'link sent by user',
+    value: '[link](https://my-website.com/abc.png)'
+  },
+  targetUserId,
+);
+
+pluginApi.learningAnalyticsDashboard.deleteUserData(
+  {
+    cardTitle: 'Example Title',
+    columnTitle: 'link sent by user',
+  },
+  targetUserId,
+);
+
+pluginApi.learningAnalyticsDashboard.clearAllUsersData(columnTitle);
+
+pluginApi.learningAnalyticsDashboard.clearAllUsersData(); // Or without the Column Title
+```
+
+Note 1: the `value` field (in the upsert function's argument) supports markdown, so feel free to use it as you wish.
+
+Note 2: pluginApi.sendGenericDataForLearningAnalyticsDashboard is now being deprecated, but has the same data structure as upsert (without the possibility to send entry on behalf of another user)
 
 ### External data resources
 
@@ -1062,12 +1356,12 @@ This is possible by simply configuring the dataResource name in the manifest and
 {
   // ...rest of manifest configuration
   "remoteDataSources": [
-      {
-          "name": "allUsers",
-          "url": "${meta_pluginSettingsUserInformation}",
-          "fetchMode": "onMeetingCreate", // Possible values: "onMeetingCreate", "onDemand"
-          "permissions": ["moderator", "viewer"] // Possible values: "moderator", "viewer", "presenter"
-      }
+    {
+      "name": "allUsers",
+      "url": "${meta_pluginSettingsUserInformation}",
+      "fetchMode": "onMeetingCreate", // Possible values: "onMeetingCreate", "onDemand"
+      "permissions": ["moderator", "viewer"] // Possible values: "moderator", "viewer", "presenter"
+    }
   ]
 }
 ```
@@ -1213,6 +1507,37 @@ Where `<meeting-id>` is the id of the the meeting you just recorded. Then, among
 </event>
 ```
 
+## Guidelines
+
+This section outlines good practices for developing plugins.
+These are mandatory for official plugins developed by the BBB organization and its partners, in order to maintain reliability, security, and accountability.
+
+### Dom element manipulation guidelines
+
+Since plugins are loaded directly into the client, there is no technical restriction preventing developers from manipulating DOM elements arbitrarily. However, we strongly recommend following these practices:
+
+- Whenever possible, manipulate elements using the hooks provided by [dom-element-manipulation](#dom-element-manipulation);
+- If the functionality you need is not available, create an issue in the [SDK repository](https://github.com/bigbluebutton/bigbluebutton-html-plugin-sdk) or check if one of the [extensible areas](#extensible-ui-areas) can meet your needs;
+- **Never edit chat message contents directly** (even with DOM manipulation). Currently, the playback from the recordings portion of BBB does not support plugins or extensions. Any changes made to live chat messages (such as adding or removing words) will not be reflected in the recording, leading to inconsistencies and potential accountability issues.
+
+To emphasize: Do not alter the text content of chat messages. Doing so can cause severe reliability and accountability problems.
+
+Instead, the hook provided can be used to modify how messages are presented — for example, by changing the style to emphasize certain word(s), rendering a special layout for "notification" type messages (similar to the "change presenter" message), or even displaying both the original message text and additional custom-rendered UI elements.
+
+### Following the client theme
+
+Since BigBlueButton 4.0.8 the client sets the `data-bbb-theme` attribute of the document element (`<html>`) to `light` or `dark`, and updates it whenever the theme changes, whether the user switched it in the settings or the client followed the operating system preference. A plugin can read it (`document.documentElement.dataset.bbbTheme`), or select on it in its CSS, to use its own colors for each theme.
+
+In the dark theme the client also adjusts the colors that elements set in their inline `style`. An element with the `data-ignore-dark-theme-inline` attribute, and everything inside it, keeps its inline styles as they are. Use it for content whose colors have to stay the ones an author chose (formatted speaker notes, for example), and follow the theme there yourself with `data-bbb-theme`.
+
+### Localization
+
+The Plugin SDK provides the `useLocaleMessages` hook, described in the [auxiliary functions](#auxiliaries) section. While its use is not mandatory, we highly recommend it because it handles certain edge cases that are otherwise difficult to predict.
+
+We also strongly encourage developers to include localization in their plugins. This greatly improves adoption and usability within the community.
+
+For a practical example, see how the [pick-random-user plugin](https://github.com/bigbluebutton/bbb-plugin-pick-random-user/blob/7259ec7f32ea0e3d851f4b6636a739a82a385896/src/commons/hooks.ts#L17) uses it in the `useGetInternationalization` hook.
+
 ## Frequently Asked Questions (FAQ)
 
 **How do I remove a certain extensible area that I don't want anymore?**
@@ -1261,7 +1586,7 @@ module.exports = {
 ```
 
 **Does the builded plugin need to be in the same BBB server?**
-No, feel free to host it anywhere you want, just make sure to point the URL from `manifest.json` correctly (into the create endpoint or `bigbluebutton.properties`).
+No, feel free to host it anywhere you want, just make sure to point the URL from `manifest.json` correctly (in the `pluginManifests` create parameter or the property of the same name in `/etc/bigbluebutton/bbb-web.properties`).
 
 **I am making my plugin based on a sample inside the SDK, but somehow, the sample is not working properly, what do I do to run it in dev mode and make it work?**
 Well there are several motives to why the sample is not working properly, so I will go through each one of them briefly:

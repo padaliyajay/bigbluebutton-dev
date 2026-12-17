@@ -21,8 +21,8 @@ const FeatureList: FeatureItem[] = [
                 The complete user-guide with all the available features.
             </>
         ),
-        actionText: "Teaching Experience",
-        docId: "https://bigbluebutton.org/teachers/tutorials/"
+        actionText: "User Guide",
+        docId: "https://bigbluebutton.com/docs"
     },
     {
         title: 'I am a developer',
@@ -65,7 +65,7 @@ const FeatureList: FeatureItem[] = [
         Svg: require('@site/static/img/icon_new.svg').default,
         description: (
             <>
-                Discover the new features of BigBlueButton in version 3.0.
+                Discover the new features of BigBlueButton in version 3.1.
             </>
         ),
         actionText: "Discover",

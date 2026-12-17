@@ -71,16 +71,10 @@ class ReceivedJsonMsgHandlerActor(
         routeGenericMsg[EjectUserFromMeetingSysMsg](envelope, jsonNode)
 
       // Guests
-      case GetGuestsWaitingApprovalReqMsg.NAME =>
-        routeGenericMsg[GetGuestsWaitingApprovalReqMsg](envelope, jsonNode)
       case GuestsWaitingApprovedMsg.NAME =>
         routeGenericMsg[GuestsWaitingApprovedMsg](envelope, jsonNode)
-      case UpdatePositionInWaitingQueueReqMsg.NAME =>
-        routeGenericMsg[UpdatePositionInWaitingQueueReqMsg](envelope, jsonNode)
       case SetGuestPolicyCmdMsg.NAME =>
         routeGenericMsg[SetGuestPolicyCmdMsg](envelope, jsonNode)
-      case GetGuestPolicyReqMsg.NAME =>
-        routeGenericMsg[GetGuestPolicyReqMsg](envelope, jsonNode)
       case SetGuestLobbyMessageCmdMsg.NAME =>
         routeGenericMsg[SetGuestLobbyMessageCmdMsg](envelope, jsonNode)
       case SetPrivateGuestLobbyMessageCmdMsg.NAME =>
@@ -109,7 +103,10 @@ class ReceivedJsonMsgHandlerActor(
         routeGenericMsg[SetUserEchoTestRunningReqMsg](envelope, jsonNode)
       case SetUserSpeechOptionsReqMsg.NAME =>
         routeGenericMsg[SetUserSpeechOptionsReqMsg](envelope, jsonNode)
-
+      case UnmuteRequestAnswerEvtMsg.NAME =>
+        routeGenericMsg[UnmuteRequestAnswerEvtMsg](envelope, jsonNode)
+      case UserSetPresenterRequestReqMsg.NAME =>
+        routeGenericMsg[UserSetPresenterRequestReqMsg](envelope, jsonNode)
       // Poll
       case StartCustomPollReqMsg.NAME =>
         routeGenericMsg[StartCustomPollReqMsg](envelope, jsonNode)
@@ -151,44 +148,25 @@ class ReceivedJsonMsgHandlerActor(
         routeGenericMsg[UpdateWebcamsOnlyForModeratorCmdMsg](envelope, jsonNode)
 
       // Pads
-      case PadGroupCreatedEvtMsg.NAME =>
-        routePadMsg[PadGroupCreatedEvtMsg](envelope, jsonNode)
-      case PadCreateReqMsg.NAME =>
-        routeGenericMsg[PadCreateReqMsg](envelope, jsonNode)
-      case PadCreatedEvtMsg.NAME =>
-        routePadMsg[PadCreatedEvtMsg](envelope, jsonNode)
-      case PadCreateSessionReqMsg.NAME =>
-        routeGenericMsg[PadCreateSessionReqMsg](envelope, jsonNode)
-      case PadSessionCreatedEvtMsg.NAME =>
-        routePadMsg[PadSessionCreatedEvtMsg](envelope, jsonNode)
-      case PadSessionDeletedSysMsg.NAME =>
-        routePadMsg[PadSessionDeletedSysMsg](envelope, jsonNode)
-      case PadUpdatedSysMsg.NAME =>
-        routePadMsg[PadUpdatedSysMsg](envelope, jsonNode)
-      case PadContentSysMsg.NAME =>
-        routePadMsg[PadContentSysMsg](envelope, jsonNode)
+      case BNSharedNotesCreatedEvtMsg.NAME =>
+        routePadMsg[BNSharedNotesCreatedEvtMsg](envelope, jsonNode)
+      case BNSharedNotesUpdatedEvtMsg.NAME =>
+        routePadMsg[BNSharedNotesUpdatedEvtMsg](envelope, jsonNode)
+      // TODO(4.1 etherpad removal, #25720)
       case PadUpdatePubMsg.NAME =>
         routeGenericMsg[PadUpdatePubMsg](envelope, jsonNode)
       case PadPinnedReqMsg.NAME =>
         routeGenericMsg[PadPinnedReqMsg](envelope, jsonNode)
 
-      // Audio groups
-      case GetAudioGroupsReqMsg.NAME =>
-        routeGenericMsg[GetAudioGroupsReqMsg](envelope, jsonNode)
-      case CreateAudioGroupReqMsg.NAME =>
-        routeGenericMsg[CreateAudioGroupReqMsg](envelope, jsonNode)
-      case DestroyAudioGroupReqMsg.NAME =>
-        routeGenericMsg[DestroyAudioGroupReqMsg](envelope, jsonNode)
-      case AudioGroupAddParticipantsReqMsg.NAME =>
-        routeGenericMsg[AudioGroupAddParticipantsReqMsg](envelope, jsonNode)
-      case AudioGroupRemoveParticipantsReqMsg.NAME =>
-        routeGenericMsg[AudioGroupRemoveParticipantsReqMsg](envelope, jsonNode)
-      case JoinAudioGroupReqMsg.NAME =>
-        routeGenericMsg[JoinAudioGroupReqMsg](envelope, jsonNode)
-      case LeaveAudioGroupReqMsg.NAME =>
-        routeGenericMsg[LeaveAudioGroupReqMsg](envelope, jsonNode)
-      case AudioGroupUpdateParticipantReqMsg.NAME =>
-        routeGenericMsg[AudioGroupUpdateParticipantReqMsg](envelope, jsonNode)
+      // Media groups
+      case GetMediaGroupsReqMsg.NAME =>
+        routeGenericMsg[GetMediaGroupsReqMsg](envelope, jsonNode)
+      case CreateMediaGroupReqMsg.NAME =>
+        routeGenericMsg[CreateMediaGroupReqMsg](envelope, jsonNode)
+      case DestroyMediaGroupReqMsg.NAME =>
+        routeGenericMsg[DestroyMediaGroupReqMsg](envelope, jsonNode)
+      case SetUserMediaGroupStateReqMsg.NAME =>
+        routeGenericMsg[SetUserMediaGroupStateReqMsg](envelope, jsonNode)
 
       // Voice
       case RecordingStartedVoiceConfEvtMsg.NAME =>
@@ -247,6 +225,10 @@ class ReceivedJsonMsgHandlerActor(
         routeGenericMsg[GenerateLiveKitTokenRespMsg](envelope, jsonNode)
       case LiveKitParticipantLeftEvtMsg.NAME =>
         routeGenericMsg[LiveKitParticipantLeftEvtMsg](envelope, jsonNode)
+      case UpdateLiveKitParticipantPermissionsRespMsg.NAME =>
+        routeGenericMsg[UpdateLiveKitParticipantPermissionsRespMsg](envelope, jsonNode)
+      case EjectUserFromVoiceConfRespMsg.NAME =>
+        routeGenericMsg[EjectUserFromVoiceConfRespMsg](envelope, jsonNode)
 
       // Breakout rooms
       case BreakoutRoomsListMsg.NAME =>
@@ -267,6 +249,10 @@ class ReceivedJsonMsgHandlerActor(
         routeGenericMsg[SendMessageToAllBreakoutRoomsReqMsg](envelope, jsonNode)
       case ChangeUserBreakoutReqMsg.NAME =>
         routeGenericMsg[ChangeUserBreakoutReqMsg](envelope, jsonNode)
+      case UnassignUserFromBreakoutReqMsg.NAME =>
+        routeGenericMsg[UnassignUserFromBreakoutReqMsg](envelope, jsonNode)
+      case BreakoutRoomCallModeratorReqMsg.NAME =>
+        routeGenericMsg[BreakoutRoomCallModeratorReqMsg](envelope, jsonNode)
 
       // Layout
       case GetCurrentLayoutReqMsg.NAME =>
@@ -280,6 +266,8 @@ class ReceivedJsonMsgHandlerActor(
 
       case UserLeaveReqMsg.NAME =>
         routeGenericMsg[UserLeaveReqMsg](envelope, jsonNode)
+      case SetUserWhiteboardWriteAccessReqMsg.NAME =>
+        routeGenericMsg[SetUserWhiteboardWriteAccessReqMsg](envelope, jsonNode)
       case ChangeUserRaiseHandReqMsg.NAME =>
         routeGenericMsg[ChangeUserRaiseHandReqMsg](envelope, jsonNode)
       case ChangeUserAwayReqMsg.NAME =>
@@ -294,10 +282,6 @@ class ReceivedJsonMsgHandlerActor(
       // Whiteboard
       case SendCursorPositionPubMsg.NAME =>
         routeGenericMsg[SendCursorPositionPubMsg](envelope, jsonNode)
-      case ModifyWhiteboardAccessPubMsg.NAME =>
-        routeGenericMsg[ModifyWhiteboardAccessPubMsg](envelope, jsonNode)
-      case ClearWhiteboardPubMsg.NAME =>
-        routeGenericMsg[ClearWhiteboardPubMsg](envelope, jsonNode)
       case DeleteWhiteboardAnnotationsPubMsg.NAME =>
         routeGenericMsg[DeleteWhiteboardAnnotationsPubMsg](envelope, jsonNode)
       case SendWhiteboardAnnotationsPubMsg.NAME =>
@@ -344,6 +328,8 @@ class ReceivedJsonMsgHandlerActor(
         routeGenericMsg[PresentationUploadedFileScanFailedErrorSysPubMsg](envelope, jsonNode)
       case PresentationConversionUpdateSysPubMsg.NAME =>
         routeGenericMsg[PresentationConversionUpdateSysPubMsg](envelope, jsonNode)
+      case PresentationConversionStartedSysPubMsg.NAME =>
+        routeGenericMsg[PresentationConversionStartedSysPubMsg](envelope, jsonNode)
       case PresentationPageCountErrorSysPubMsg.NAME =>
         routeGenericMsg[PresentationPageCountErrorSysPubMsg](envelope, jsonNode)
       case PresentationPageGeneratedSysPubMsg.NAME =>
@@ -446,6 +432,10 @@ class ReceivedJsonMsgHandlerActor(
         routeGenericMsg[EditGroupChatMessageReqMsg](envelope, jsonNode)
       case DeleteGroupChatMessageReqMsg.NAME =>
         routeGenericMsg[DeleteGroupChatMessageReqMsg](envelope, jsonNode)
+      case PinGroupChatMessageReqMsg.NAME =>
+        routeGenericMsg[PinGroupChatMessageReqMsg](envelope, jsonNode)
+      case UnpinGroupChatMessageReqMsg.NAME =>
+        routeGenericMsg[UnpinGroupChatMessageReqMsg](envelope, jsonNode)
       case SendGroupChatMessageReactionReqMsg.NAME =>
         routeGenericMsg[SendGroupChatMessageReactionReqMsg](envelope, jsonNode)
       case DeleteGroupChatMessageReactionReqMsg.NAME =>
@@ -472,8 +462,12 @@ class ReceivedJsonMsgHandlerActor(
       case PluginDataChannelResetMsg.NAME =>
         routeGenericMsg[PluginDataChannelResetMsg](envelope, jsonNode)
 
-      case PluginLearningAnalyticsDashboardSendGenericDataMsg.NAME =>
-        routeGenericMsg[PluginLearningAnalyticsDashboardSendGenericDataMsg](envelope, jsonNode)
+      case PluginLearningAnalyticsDashboardUpsertUserDataMsg.NAME =>
+        routeGenericMsg[PluginLearningAnalyticsDashboardUpsertUserDataMsg](envelope, jsonNode)
+      case PluginLearningAnalyticsDashboardDeleteUserDataMsg.NAME =>
+        routeGenericMsg[PluginLearningAnalyticsDashboardDeleteUserDataMsg](envelope, jsonNode)
+      case PluginLearningAnalyticsDashboardClearAllUsersDataMsg.NAME =>
+        routeGenericMsg[PluginLearningAnalyticsDashboardClearAllUsersDataMsg](envelope, jsonNode)
 
       case PluginPersistEventMsg.NAME =>
         routeGenericMsg[PluginPersistEventMsg](envelope, jsonNode)

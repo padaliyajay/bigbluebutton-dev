@@ -13,6 +13,7 @@ import connectionStatus from '../../core/graphql/singletons/connectionStatus';
 import deviceInfo from '/imports/utils/deviceInfo';
 import BBBWeb from '/imports/api/bbb-web-api';
 import useMeetingSettings from '/imports/ui/core/local-states/useMeetingSettings';
+import Auth from '/imports/ui/services/auth';
 
 interface ConnectionManagerProps {
   children: React.ReactNode;
@@ -68,7 +69,16 @@ const payloadSizeCheckLink = new ApolloLink((operation, forward) => {
   return forward(operation);
 });
 
+// bbb-graphql-middleware: "Limit exceeded: Maximum N concurrent subscriptions allowed."
+const SUBSCRIPTION_LIMIT_ERROR = 'concurrent subscriptions allowed';
+
 const errorLink = onError(({ graphQLErrors, networkError }) => {
+  const isSubscriptionLimitError = (message?: string) => !!message?.includes(SUBSCRIPTION_LIMIT_ERROR);
+  if (graphQLErrors?.some(({ message }) => isSubscriptionLimitError(message))
+    || isSubscriptionLimitError(networkError?.message)) {
+    connectionStatus.setSubscriptionLimitReached();
+  }
+
   if (graphQLErrors) {
     graphQLErrors.forEach(({ message }) => {
       logger.error({
@@ -79,7 +89,7 @@ const errorLink = onError(({ graphQLErrors, networkError }) => {
   }
 
   if (networkError) {
-    const isMutation = networkError.message.includes('graphql actions request failed');
+    const isMutation = networkError.message.includes('Mutation failed');
     if (!isMutation) {
       connectionStatus.setSubscriptionFailed(true);
     }
@@ -110,6 +120,8 @@ const ConnectionManager: React.FC<ConnectionManagerProps> = ({ children }): Reac
   const [MeetingSettings] = useMeetingSettings();
   const enableDevTools = MeetingSettings.public.app.enableApolloDevTools;
   const terminateAndRetry = MeetingSettings.public.app.terminateAndRetryConnection ?? 30_000; // Default to 30 seconds
+  const hasEverConnectedRef = useRef(false);
+  const tsCurrentConnectingRef = useRef<number>(0);
 
   useEffect(() => {
     BBBWeb.index().then(({ data }) => {
@@ -130,11 +142,22 @@ const ConnectionManager: React.FC<ConnectionManagerProps> = ({ children }): Reac
   useEffect(() => {
     const interval = setInterval(() => {
       const tsNow = Date.now();
+
+      // If the initial connection never succeeds within terminateAndRetry ms, give up and show error
+      if (!hasEverConnectedRef.current && tsCurrentConnectingRef.current !== 0) {
+        const elapsed = tsNow - tsCurrentConnectingRef.current;
+        if (elapsed > terminateAndRetry) {
+          setTerminalError(new Error('Unable to connect to server', { cause: 'connection_timeout' }));
+        }
+      }
+
       if (tsLastMessageRef.current !== 0 && tsLastPingMessageRef.current !== 0) {
         if ((tsNow - tsLastMessageRef.current > boundary.current) && connectionStatus.getServerIsResponding()) {
           connectionStatus.setServerIsResponding(false);
           if (!terminateTimeoutRef.current) {
             terminateTimeoutRef.current = window.setTimeout(() => {
+              // Clear the ref so the next stale period arms a new timer
+              terminateTimeoutRef.current = undefined;
               // The apollo client will try to reconnect after the connection is terminated
               // if the option to reconnect is true
               apolloContextHolder.getLink().terminate();
@@ -147,6 +170,7 @@ const ConnectionManager: React.FC<ConnectionManagerProps> = ({ children }): Reac
         if (tsNow - tsLastMessageRef.current < boundary.current && !connectionStatus.getServerIsResponding()) {
           connectionStatus.setServerIsResponding(true);
           clearTimeout(terminateTimeoutRef.current);
+          terminateTimeoutRef.current = undefined;
         } else if (tsNow - tsLastPingMessageRef.current < boundary.current && !connectionStatus.getPingIsComing()) {
           connectionStatus.setPingIsComing(true);
         }
@@ -189,8 +213,7 @@ const ConnectionManager: React.FC<ConnectionManagerProps> = ({ children }): Reac
     );
     loadingContextInfo.setLoading(true);
     if (graphqlUrl) {
-      const urlParams = new URLSearchParams(window.location.search);
-      const sessionToken = urlParams.get('sessionToken');
+      const sessionToken = Auth.sessionToken as string | null;
       if (!sessionToken) {
         loadingContextInfo.setLoading(false);
         throw new Error('Missing session token');
@@ -276,7 +299,11 @@ const ConnectionManager: React.FC<ConnectionManagerProps> = ({ children }): Reac
                   errorMessage: JSON.stringify(error),
                 },
               }, 'Graphql Client Error occurred');
-              loadingContextInfo.setLoading(false);
+              if (!hasEverConnectedRef.current) {
+                loadingContextInfo.setLoading(true);
+              } else {
+                loadingContextInfo.setLoading(false);
+              }
               connectionStatus.setConnectedStatus(false);
               setErrorCounts((prev: number) => prev + 1);
             },
@@ -297,10 +324,13 @@ const ConnectionManager: React.FC<ConnectionManagerProps> = ({ children }): Reac
               }
             },
             connected: (socket) => {
+              hasEverConnectedRef.current = true;
+              tsCurrentConnectingRef.current = 0;
               activeSocket.current = socket as WebSocket;
               connectionStatus.setConnectedStatus(true);
             },
             connecting: () => {
+              tsCurrentConnectingRef.current = Date.now();
               connectionStatus.setConnectedStatus(false);
             },
             message: (message) => {

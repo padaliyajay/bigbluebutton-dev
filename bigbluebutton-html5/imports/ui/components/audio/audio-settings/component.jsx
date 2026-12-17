@@ -1,7 +1,8 @@
 import React from 'react';
 import PropTypes from 'prop-types';
 import { defineMessages, injectIntl } from 'react-intl';
-import Button from '/imports/ui/components/common/button/component';
+import { BBButton } from '@bigbluebutton/bbb-ui-components-react';
+import AudioModalFooterContext from '../audio-modal/context';
 import AudioTestContainer from '/imports/ui/components/audio/audio-test/container';
 import Styled from './styles';
 import logger from '/imports/startup/client/logger';
@@ -13,6 +14,7 @@ import { hasMediaDevicesEventTarget } from '/imports/ui/services/webrtc-base/uti
 import AudioManager from '/imports/ui/services/audio-manager';
 import Session from '/imports/ui/services/storage/in-memory';
 import AudioCaptionsSelectContainer from '../audio-graphql/audio-captions/captions/component';
+import { destroyWasmProcessor } from '/imports/ui/components/audio/audio-processor/service';
 
 const propTypes = {
   intl: PropTypes.shape({
@@ -44,6 +46,9 @@ const propTypes = {
   toggleVoice: PropTypes.func.isRequired,
   permissionStatus: PropTypes.string,
   isTranscriptionEnabled: PropTypes.bool.isRequired,
+  transcriptionNotReady: PropTypes.bool,
+  transcriptionNeedsDownload: PropTypes.bool,
+  downloadTranscriptionLanguage: PropTypes.func,
   skipAudioOptions: PropTypes.func.isRequired,
 };
 
@@ -53,6 +58,9 @@ const defaultProps = {
   withEcho: false,
   unmuteOnExit: false,
   permissionStatus: null,
+  transcriptionNotReady: false,
+  transcriptionNeedsDownload: false,
+  downloadTranscriptionLanguage: () => Promise.resolve(false),
 };
 
 const intlMessages = defineMessages({
@@ -124,7 +132,6 @@ class AudioSettings extends React.Component {
     this.handleInputChange = this.handleInputChange.bind(this);
     this.handleOutputChange = this.handleOutputChange.bind(this);
     this.handleConfirmationClick = this.handleConfirmationClick.bind(this);
-    this.handleCancelClick = this.handleCancelClick.bind(this);
     this.unmuteOnExit = this.unmuteOnExit.bind(this);
     this.updateDeviceList = this.updateDeviceList.bind(this);
 
@@ -142,6 +149,7 @@ class AudioSettings extends React.Component {
     };
 
     this._isMounted = false;
+    this._confirmedWithStream = false;
   }
 
   componentDidMount() {
@@ -162,6 +170,8 @@ class AudioSettings extends React.Component {
     this._isMounted = true;
     // Guarantee initial in/out devices are initialized on all ends
     AudioManager.isEchoTest = true;
+
+    this._registerFooter();
     checkMicrophonePermission({ gumOnPrompt: true, permissionStatus })
       .then(this.updateDeviceList)
       .then(() => {
@@ -187,22 +197,44 @@ class AudioSettings extends React.Component {
     }
   }
 
-  componentDidUpdate(prevProps) {
-    const { permissionStatus } = this.props;
+  componentDidUpdate(prevProps, prevState) {
+    const {
+      permissionStatus, isConnecting, isConnected, skipAudioOptions, handleBack,
+      transcriptionNotReady,
+    } = this.props;
+    const { producingStreams } = this.state;
 
     if (prevProps.permissionStatus !== permissionStatus) {
       this.updateDeviceList();
+    }
+
+    const footerChanged = prevProps.isConnecting !== isConnecting
+      || prevProps.isConnected !== isConnected
+      || prevState.producingStreams !== producingStreams
+      || prevProps.skipAudioOptions !== skipAudioOptions
+      || prevProps.handleBack !== handleBack
+      || prevProps.transcriptionNotReady !== transcriptionNotReady;
+
+    if (footerChanged) {
+      this._registerFooter();
     }
   }
 
   componentWillUnmount() {
     const { stream } = this.state;
+    const { setFooterContent } = this.context;
 
     Session.setItem('inEchoTest', false);
     this._isMounted = false;
+    setFooterContent(null);
 
     if (stream) {
-      MediaStreamUtils.stopMediaStreamTracks(stream);
+      if (!this._confirmedWithStream) {
+        // Stream was not passed from handleConfirmation to the join flow (audio-manager).
+        // We MUST clean it up here - in the other scenario, audio-manager handles it.
+        destroyWasmProcessor(stream);
+        MediaStreamUtils.stopMediaStreamTracks(stream);
+      }
     }
 
     AudioManager.isEchoTest = false;
@@ -224,23 +256,42 @@ class AudioSettings extends React.Component {
     this.setOutputDevice(deviceId);
   }
 
-  handleConfirmationClick() {
+  handleConfirmationClick({ languagePackReady = false } = {}) {
     const { stream, inputDeviceId: selectedInputDeviceId } = this.state;
     const {
       isConnected,
       produceStreams,
       handleConfirmation,
       liveChangeInputDevice,
+      transcriptionNeedsDownload,
+      downloadTranscriptionLanguage,
     } = this.props;
+
+    // A transcription language without its on-device language pack: confirming downloads it,
+    // and the modal stays open until the download ends. A failure leaves it open to try again.
+    if (transcriptionNeedsDownload && !languagePackReady) {
+      downloadTranscriptionLanguage().then((installed) => {
+        if (installed && this._isMounted) this.handleConfirmationClick({ languagePackReady: true });
+      });
+      return;
+    }
 
     const confirm = () => {
       // Stream generation disabled or there isn't any stream: just run the provided callback
       if (!produceStreams || !stream) return handleConfirmation();
 
-      // Stream generation enabled and there is a valid input stream => call
-      // the confirmation callback with the input stream as arg so it can be used
-      // in upstream components. The rationale is no surplus gUM calls.
-      // We're cloning it because the original will be cleaned up on unmount here.
+      // Not connected: pass the original stream to the join flow (audio-manager).
+      // No spurioous gUMs or processors etc
+      if (!isConnected) {
+        // Skip processor/track cleanup on unmount
+        this._confirmedWithStream = true;
+
+        return handleConfirmation(stream);
+      }
+
+      // Connected: liveChangeInputDevice already handled the device switch
+      // with its own processor. Clone for the callback; the preview processor
+      // will be cleaned up on unmount.
       const clonedStream = stream.clone();
 
       return handleConfirmation(clonedStream);
@@ -264,12 +315,6 @@ class AudioSettings extends React.Component {
     } else {
       confirm();
     }
-  }
-
-  handleCancelClick() {
-    const { handleBack } = this.props;
-
-    handleBack();
   }
 
   setInputDevice(deviceId) {
@@ -410,6 +455,38 @@ class AudioSettings extends React.Component {
       });
   }
 
+  _registerFooter() {
+    const { setFooterContent } = this.context;
+    const {
+      intl, isConnected, isConnecting, skipAudioOptions, handleBack, transcriptionNotReady,
+    } = this.props;
+    const { producingStreams } = this.state;
+
+    // Both disabled while the on-device language pack of the transcription language is checked or
+    // downloaded
+    setFooterContent(
+      <>
+        <BBButton
+          variant="secondary"
+          label={(isConnected || skipAudioOptions())
+            ? intl.formatMessage(intlMessages.cancelLabel)
+            : intl.formatMessage(intlMessages.backLabel)}
+          onClick={handleBack}
+          disabled={isConnecting || transcriptionNotReady}
+        />
+        <BBButton
+          variant="primary"
+          dataTest="joinEchoTestButton"
+          label={isConnected
+            ? intl.formatMessage(intlMessages.confirmLabel)
+            : intl.formatMessage(intlMessages.retryLabel)}
+          onClick={() => this.handleConfirmationClick()}
+          disabled={isConnecting || producingStreams || transcriptionNotReady}
+        />
+      </>,
+    );
+  }
+
   updateDeviceList() {
     const { updateInputDevices, updateOutputDevices } = this.props;
 
@@ -454,24 +531,55 @@ class AudioSettings extends React.Component {
   }
 
   generateInputStream(inputDeviceId) {
-    const { doGUM, getAudioConstraints } = this.props;
+    const { doGUM, getAudioConstraints, isConnected } = this.props;
     const { stream } = this.state;
 
-    if (inputDeviceId && stream) {
+    if (stream) {
       const currentDeviceId = MediaStreamUtils.extractDeviceIdFromStream(stream, 'audio');
 
       if (currentDeviceId === inputDeviceId) return Promise.resolve(stream);
 
+      destroyWasmProcessor(stream);
       MediaStreamUtils.stopMediaStreamTracks(stream);
     }
 
     if (inputDeviceId === 'listen-only') return Promise.resolve(null);
 
+    // When already connected, the bridge _should_ have a working gUM stream.
+    // Reuse it cloned instead of calling doGUM again for two reasons: no trailing
+    // gUM requests surfaced to end users in finnicky browsers (ahem FF + iframes)
+    // and no duplicated processing pipelines (WASM-based).
+    if (isConnected) {
+      const bridgeStream = AudioManager.inputStream;
+      const isBridgeStreamLive = bridgeStream?.active
+        && bridgeStream.getAudioTracks().some((t) => t.readyState === 'live');
+
+      if (isBridgeStreamLive) {
+        const bridgeDeviceId = MediaStreamUtils.extractDeviceIdFromStream(
+          bridgeStream,
+          'audio',
+        );
+
+        if (bridgeDeviceId === inputDeviceId) {
+          const clonedStream = bridgeStream.clone();
+          // Guarantee the stream is unmuted for echo test purposes.
+          // Only applies to our local clone.
+          clonedStream.getAudioTracks().forEach((track) => {
+            // eslint-disable-next-line no-param-reassign
+            track.enabled = true;
+          });
+
+          return Promise.resolve(clonedStream);
+        }
+      }
+    }
+
     const constraints = {
       audio: getAudioConstraints({ deviceId: inputDeviceId }),
     };
 
-    return doGUM(constraints, true);
+    // Preview stream — don't promote its processor as the primary.
+    return doGUM(constraints, { retryOnFailure: true, adoptProcessorAsPrimary: false });
   }
 
   renderAudioCaptionsSelector() {
@@ -483,7 +591,7 @@ class AudioSettings extends React.Component {
       <Styled.FormElement>
         <Styled.LabelSmall htmlFor="audioSettingsCaptionsSelector">
           {intl.formatMessage(intlMessages.captionsSelectorLabel)}
-          <AudioCaptionsSelectContainer showTitleLabel={false} />
+          <AudioCaptionsSelectContainer showTitleLabel={false} inAudioModal />
         </Styled.LabelSmall>
       </Styled.FormElement>
     );
@@ -583,48 +691,18 @@ class AudioSettings extends React.Component {
   }
 
   render() {
-    const {
-      producingStreams,
-    } = this.state;
-    const {
-      isConnecting,
-      isConnected,
-      skipAudioOptions,
-      intl,
-    } = this.props;
-
     return (
       <Styled.FormWrapper data-test="audioSettingsModal">
         {this.renderAudioNote()}
         <Styled.Form>
           {this.renderDeviceSelectors()}
         </Styled.Form>
-        <Styled.BottomSeparator />
-        <Styled.EnterAudio>
-          <Styled.BackButton
-            label={(isConnected || skipAudioOptions())
-              ? intl.formatMessage(intlMessages.cancelLabel)
-              : intl.formatMessage(intlMessages.backLabel)}
-            color="secondary"
-            onClick={this.handleCancelClick}
-            disabled={isConnecting}
-          />
-          <Button
-            data-test="joinEchoTestButton"
-            size="md"
-            color="primary"
-            label={isConnected
-              ? intl.formatMessage(intlMessages.confirmLabel)
-              : intl.formatMessage(intlMessages.retryLabel)}
-            onClick={this.handleConfirmationClick}
-            disabled={isConnecting || producingStreams}
-          />
-        </Styled.EnterAudio>
       </Styled.FormWrapper>
     );
   }
 }
 
+AudioSettings.contextType = AudioModalFooterContext;
 AudioSettings.propTypes = propTypes;
 AudioSettings.defaultProps = defaultProps;
 

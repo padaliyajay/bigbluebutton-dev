@@ -42,6 +42,8 @@ select_permissions:
         - uploadErrorMsgKey
         - uploadInProgress
         - uploadTemporaryId
+        - uploadUserId
+        - firstPageThumbnailUrl
       filter:
         meetingId:
           _eq: X-Hasura-PresenterInMeeting

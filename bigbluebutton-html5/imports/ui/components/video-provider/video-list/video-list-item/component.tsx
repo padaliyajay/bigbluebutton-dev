@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import cx from 'classnames';
 import { defineMessages, useIntl } from 'react-intl';
 import { UserCameraHelperButton } from 'bigbluebutton-html-plugin-sdk';
 import { UpdatedDataForUserCameraDomElement } from 'bigbluebutton-html-plugin-sdk/dist/cjs/dom-element-manipulation/user-camera/types';
@@ -17,11 +18,13 @@ import VideoService from '/imports/ui/components/video-provider/service';
 import Styled from './styles';
 import withDragAndDrop from './drag-and-drop/component';
 import Auth from '/imports/ui/services/auth';
-import { VideoItem } from '/imports/ui/components/video-provider/types';
+import { User, VideoItem } from '/imports/ui/components/video-provider/types';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
+import useWhoIsTalking from '/imports/ui/core/hooks/useWhoIsTalking';
 import { VIDEO_TYPES } from '/imports/ui/components/video-provider/enums';
 import PluginButtonContainer from '../../../plugins/plugin-button/container';
 import { UserCameraHelperAreas } from '../../../plugins-engine/extensible-areas/components/user-camera-helper/types';
+import PluginMenuActions from './plugin-menu-actions/component';
 
 const intlMessages = defineMessages({
   disableDesc: {
@@ -30,6 +33,7 @@ const intlMessages = defineMessages({
 });
 
 const VIDEO_CONTAINER_WIDTH_BOUND = 125;
+const VIDEO_CONTAINER_PLUGIN_HELPERS_WIDTH_BOUND = 175;
 
 interface VideoListItemProps {
   pluginUserCameraHelperPerPosition: UserCameraHelperAreas;
@@ -43,7 +47,7 @@ interface VideoListItemProps {
   focused: boolean;
   isStream: boolean;
   name: string;
-  numOfStreams: number;
+  canFocus: boolean;
   onHandleVideoFocus: ((id: string) => void) | null;
   onVideoItemMount: (ref: HTMLVideoElement) => void;
   onVideoItemUnmount: (stream: string) => void;
@@ -56,24 +60,24 @@ interface VideoListItemProps {
   };
   dragging: boolean;
   draggingOver: boolean;
-  voiceUser: {
-    muted: boolean;
-    listenOnly: boolean;
-    talking: boolean;
-    joined: boolean;
-  };
+  raisedHandPosition: number;
 }
 
 const renderPluginItems = (
   streamId: string, userId: string,
   pluginItems: UserCameraHelperButton[],
   bottom: boolean, right: boolean,
+  isVideoSqueezed: boolean, isRTL: boolean,
 ) => {
-  if (pluginItems !== undefined) {
+  if (pluginItems !== undefined && pluginItems.length > 0) {
+    const cameraHelperItemsCountLimit = isVideoSqueezed ? 2 : 3;
+
+    const indexOfSlice = (pluginItems.length <= cameraHelperItemsCountLimit)
+      ? cameraHelperItemsCountLimit : cameraHelperItemsCountLimit - 1;
     return (
       <>
         {
-          pluginItems.filter(
+          pluginItems.slice(0, indexOfSlice).filter(
             (pluginItem) => (pluginItem.displayFunction?.({ userId, streamId }) ?? true),
           ).map((pluginItem) => {
             const pluginButton = pluginItem;
@@ -86,24 +90,115 @@ const renderPluginItems = (
                 icon={pluginButton.icon}
                 label={pluginButton.label}
                 onClick={({ browserClickEvent }) => pluginButton.onClick({ browserClickEvent, streamId, userId })}
+                dataTest={pluginButton.dataTest}
               />
             );
             return returnComponent;
           })
         }
+        {pluginItems.length > cameraHelperItemsCountLimit && (
+          <PluginMenuActions
+            pluginCameraHelperItems={pluginItems.slice(indexOfSlice)}
+            userId={userId}
+            streamId={streamId}
+            isRTL={isRTL}
+          />
+        )}
       </>
     );
   }
   return (<></>);
 };
 
+// The elements that show talking and mute state (these and UserStatus) read it
+// themselves, so a flip re-renders them and not the whole tile.
+const useTalkingHighlight = (userId: string, hasVoice: boolean) => {
+  const { data: talking } = useWhoIsTalking(userId);
+  const { animations, webcamBorderHighlightColor } = getSettingsSingletonInstance().application;
+
+  return {
+    talking: hasVoice && !!talking,
+    animations,
+    customHighlight: webcamBorderHighlightColor,
+  };
+};
+
+interface TalkingContentProps {
+  containerRef: React.MutableRefObject<HTMLDivElement | null>;
+  userId: string;
+  hasVoice: boolean;
+  fullscreen: boolean;
+  isStream: boolean;
+  onMouseEnter: () => void;
+  onMouseLeave: () => void;
+  onTouchStart: () => void;
+  onTouchMove: () => void;
+  onDragLeave?: (e: DragEvent) => void;
+  onDragOver?: (e: DragEvent) => void;
+  onDrop?: (e: DragEvent) => void;
+  dragging: boolean;
+  draggingOver: boolean;
+  children: React.ReactNode;
+}
+
+const TalkingContent: React.FC<TalkingContentProps> = ({
+  containerRef, userId, hasVoice, ...props
+}) => {
+  const { talking, animations, customHighlight } = useTalkingHighlight(userId, hasVoice);
+
+  return (
+    // @ts-expect-error -> Until everything in Typescript.
+    <Styled.Content
+      // eslint-disable-next-line react/jsx-props-no-spreading
+      {...props}
+      className={cx('bbb-webcam', { 'bbb-webcam--talking': talking })}
+      ref={containerRef}
+      talking={talking}
+      customHighlight={customHighlight}
+      data-test={talking ? 'webcamItemTalkingUser' : 'webcamItem'}
+      animations={animations}
+    />
+  );
+};
+
+interface WebcamConnectingProps {
+  user: Partial<User>;
+  stream: VideoItem;
+  hasVoice: boolean;
+  unhealthyStream: boolean;
+  squeezed: boolean;
+}
+
+const WebcamConnecting: React.FC<WebcamConnectingProps> = ({
+  user, stream, hasVoice, unhealthyStream, squeezed,
+}) => {
+  const { talking, animations, customHighlight } = useTalkingHighlight(stream.userId, hasVoice);
+
+  return (
+    <Styled.WebcamConnecting
+      data-test={squeezed ? 'webcamConnectingSqueezed' : 'webcamConnecting'}
+      animations={animations}
+      talking={talking}
+      customHighlight={customHighlight}
+    >
+      <UserAvatarVideo
+        user={user}
+        stream={stream}
+        voiceUser={squeezed ? undefined : { talking }}
+        unhealthyStream={unhealthyStream}
+        squeezed={squeezed}
+      />
+    </Styled.WebcamConnecting>
+  );
+};
+
 const VideoListItem: React.FC<VideoListItemProps> = (props) => {
   const {
-    name, voiceUser, isFullscreenContext, layoutContextDispatch, onHandleVideoFocus,
-    cameraId, numOfStreams, focused, onVideoItemMount, onVideoItemUnmount,
+    name, isFullscreenContext, layoutContextDispatch, onHandleVideoFocus,
+    cameraId, canFocus, focused, onVideoItemMount, onVideoItemUnmount,
     makeDragOperations, dragging, draggingOver, isRTL, isStream, settingsSelfViewDisable,
     disabledCams, amIModerator, stream, setUserCamerasRequestedFromPlugin,
-    pluginUserCameraHelperPerPosition,
+    pluginUserCameraHelperPerPosition, raisedHandPosition,
   } = props;
 
   const intl = useIntl();
@@ -112,17 +207,13 @@ const VideoListItem: React.FC<VideoListItemProps> = (props) => {
   const [isStreamHealthy, setIsStreamHealthy] = useState(false);
   const [isMirrored, setIsMirrored] = useState<boolean>(VideoService.mirrorOwnWebcam(stream.userId));
   const [isVideoSqueezed, setIsVideoSqueezed] = useState(false);
+  const [isVideoPluginHelperSqueezed, setIsVideoPluginHelperSqueezed] = useState(false);
   const [isSelfViewDisabled, setIsSelfViewDisabled] = useState(false);
-
-  const resizeObserver = new ResizeObserver((entry) => {
-    if (entry && entry[0]?.contentRect?.width < VIDEO_CONTAINER_WIDTH_BOUND) {
-      return setIsVideoSqueezed(true);
-    }
-    return setIsVideoSqueezed(false);
-  });
+  const [isHovered, setIsHovered] = useState(false);
 
   const videoTag = useRef<HTMLVideoElement | null>(null);
   const videoContainer = useRef<HTMLDivElement | null>(null);
+  const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setUserCamerasRequestedFromPlugin((userCamera) => {
@@ -137,11 +228,10 @@ const VideoListItem: React.FC<VideoListItemProps> = (props) => {
   }, [videoContainer]);
 
   const videoIsReady = isStreamHealthy && videoDataLoaded && !isSelfViewDisabled;
-  const Settings = getSettingsSingletonInstance();
-  const { animations, webcamBorderHighlightColor } = Settings.application;
-  const talking = voiceUser?.talking;
-  const raiseHand = (stream.type === VIDEO_TYPES.GRID && stream.raiseHand)
-    || (stream.type === VIDEO_TYPES.STREAM && stream.user.raiseHand);
+  const voiceUser = stream.type !== VIDEO_TYPES.CONNECTING ? stream.voice : undefined;
+  const raiseHand = (stream.type === VIDEO_TYPES.GRID && stream?.raiseHand)
+    || (stream.type === VIDEO_TYPES.STREAM && stream.user?.raiseHand)
+    || (stream.type === VIDEO_TYPES.AUDIO_ONLY && stream.user?.raiseHand);
   const { data: currentUser } = useCurrentUser((u) => ({
     userId: u.userId,
     pinned: u.pinned,
@@ -171,6 +261,11 @@ const VideoListItem: React.FC<VideoListItemProps> = (props) => {
       user = stream;
       break;
     }
+    case VIDEO_TYPES.AUDIO_ONLY: {
+      user = stream.user;
+      streamId = stream.stream;
+      break;
+    }
     case VIDEO_TYPES.CONNECTING:
     default: {
       user = currentUser ?? {};
@@ -184,7 +279,15 @@ const VideoListItem: React.FC<VideoListItemProps> = (props) => {
     const newHealthState = !isStreamStateUnhealthy(streamState);
     e.stopPropagation();
     setIsStreamHealthy(newHealthState);
+    // A healthy report may be a fresh attach with nothing decoded yet (a new
+    // srcObject resets readyState); the element's events set the flag back
+    // when a frame lands.
+    if (newHealthState && videoTag.current) {
+      setVideoDataLoaded(videoTag.current.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
+    }
   };
+
+  const onCanPlay = () => setVideoDataLoaded(true);
 
   const onLoadedData = () => {
     setVideoDataLoaded(true);
@@ -199,13 +302,38 @@ const VideoListItem: React.FC<VideoListItemProps> = (props) => {
 
   // component did mount
   useEffect(() => {
-    subscribeToStreamStateChange(cameraId, onStreamStateChange);
-    onVideoItemMount(videoTag.current!);
-    if (videoContainer.current) resizeObserver.observe(videoContainer.current);
-    videoTag?.current?.addEventListener('loadeddata', onLoadedData);
+    const isAudioOnly = stream.type === VIDEO_TYPES.AUDIO_ONLY;
+    const pluginSqueezedResizeObserver = new ResizeObserver((entry) => {
+      if (entry && entry[0]?.contentRect?.width < VIDEO_CONTAINER_PLUGIN_HELPERS_WIDTH_BOUND) {
+        return setIsVideoPluginHelperSqueezed(true);
+      }
+      return setIsVideoPluginHelperSqueezed(false);
+    });
+    const resizeObserver = new ResizeObserver((entry) => {
+      if (entry && entry[0]?.contentRect?.width < VIDEO_CONTAINER_WIDTH_BOUND) {
+        return setIsVideoSqueezed(true);
+      }
+      return setIsVideoSqueezed(false);
+    });
+
+    if (!isAudioOnly) {
+      subscribeToStreamStateChange(cameraId, onStreamStateChange);
+      onVideoItemMount(videoTag.current!);
+      videoTag?.current?.addEventListener('loadeddata', onLoadedData);
+      videoTag?.current?.addEventListener('canplay', onCanPlay);
+    }
+
+    if (videoContainer.current) {
+      resizeObserver.observe(videoContainer.current);
+      pluginSqueezedResizeObserver.observe(videoContainer.current);
+    }
 
     return () => {
-      videoTag?.current?.removeEventListener('loadeddata', onLoadedData);
+      if (!isAudioOnly) {
+        videoTag?.current?.removeEventListener('loadeddata', onLoadedData);
+        videoTag?.current?.removeEventListener('canplay', onCanPlay);
+      }
+      pluginSqueezedResizeObserver.disconnect();
       resizeObserver.disconnect();
     };
   }, []);
@@ -233,8 +361,12 @@ const VideoListItem: React.FC<VideoListItemProps> = (props) => {
 
   // component will unmount
   useEffect(() => () => {
-    unsubscribeFromStreamStateChange(cameraId, onStreamStateChange);
-    onVideoItemUnmount(cameraId);
+    const isAudioOnly = stream.type === VIDEO_TYPES.AUDIO_ONLY;
+    if (!isAudioOnly) {
+      unsubscribeFromStreamStateChange(cameraId, onStreamStateChange);
+      onVideoItemUnmount(cameraId);
+    }
+    if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
   }, []);
 
   useEffect(() => {
@@ -242,138 +374,88 @@ const VideoListItem: React.FC<VideoListItemProps> = (props) => {
   }, [settingsSelfViewDisable]);
 
   const renderSqueezedButton = () => (
-    <UserActions
-      name={name}
-      stream={stream}
-      videoContainer={videoContainer}
-      isVideoSqueezed={isVideoSqueezed}
-      cameraId={cameraId}
-      numOfStreams={numOfStreams}
-      onHandleVideoFocus={onHandleVideoFocus}
-      focused={focused}
-      onHandleMirror={() => setIsMirrored((value) => !value)}
-      isMirrored={isMirrored}
-      isRTL={isRTL}
-      isStream={isStream}
-      onHandleDisableCam={() => setIsSelfViewDisabled((value) => !value)}
-      isSelfViewDisabled={isSelfViewDisabled}
-      amIModerator={amIModerator}
-      isFullscreenContext={isFullscreenContext}
-      layoutContextDispatch={layoutContextDispatch}
-    />
-  );
-
-  const renderWebcamConnecting = () => (
-    <Styled.WebcamConnecting
-      data-test="webcamConnecting"
-      animations={animations}
-    >
-      <UserAvatarVideo
-        user={user}
+    <>
+      <UserActions
+        name={name}
         stream={stream}
-        voiceUser={voiceUser}
-        unhealthyStream={videoDataLoaded && !isStreamHealthy}
-        squeezed={false}
+        videoContainer={videoContainer}
+        isVideoSqueezed={isVideoSqueezed}
+        cameraId={cameraId}
+        canFocus={canFocus}
+        onHandleVideoFocus={onHandleVideoFocus}
+        focused={focused}
+        onHandleMirror={() => setIsMirrored((value) => !value)}
+        isMirrored={isMirrored}
+        isRTL={isRTL}
+        isStream={isStream}
+        onHandleDisableCam={() => setIsSelfViewDisabled((value) => !value)}
+        isSelfViewDisabled={isSelfViewDisabled}
+        amIModerator={amIModerator}
+        isFullscreenContext={isFullscreenContext}
+        layoutContextDispatch={layoutContextDispatch}
       />
-      <Styled.TopBar>
-        {raiseHand && <Styled.RaiseHand>✋</Styled.RaiseHand>}
-      </Styled.TopBar>
-      <Styled.BottomBar>
-        <UserActions
-          name={name}
-          stream={stream}
-          cameraId={cameraId}
-          numOfStreams={numOfStreams}
-          onHandleVideoFocus={onHandleVideoFocus}
-          focused={focused}
-          onHandleMirror={() => setIsMirrored((value) => !value)}
-          isMirrored={isMirrored}
-          isRTL={isRTL}
-          isStream={isStream}
-          onHandleDisableCam={() => setIsSelfViewDisabled((value) => !value)}
-          isSelfViewDisabled={isSelfViewDisabled}
-          amIModerator={amIModerator}
-          videoContainer={videoContainer}
-          isFullscreenContext={isFullscreenContext}
-          layoutContextDispatch={layoutContextDispatch}
-        />
+      <Styled.SqueezedStatus>
         <UserStatus
           voiceUser={voiceUser}
           user={user}
           stream={stream}
         />
-      </Styled.BottomBar>
-    </Styled.WebcamConnecting>
+      </Styled.SqueezedStatus>
+    </>
+  );
+
+  const renderSqueezedName = () => (
+    <Styled.BottomBar>
+      <Styled.SqueezedName>{name}</Styled.SqueezedName>
+    </Styled.BottomBar>
+  );
+
+  const renderRaiseHandElement = () => {
+    if (!raiseHand) return null;
+
+    return (
+      <Styled.RaiseHand data-test="webcamItemRaisedHand">
+        {raisedHandPosition > 0 && <Styled.RaiseHandNumber>{raisedHandPosition}</Styled.RaiseHandNumber>}
+        <Styled.RaiseHandEmoji>✋</Styled.RaiseHandEmoji>
+      </Styled.RaiseHand>
+    );
+  };
+
+  const renderWebcamConnecting = () => (
+    <WebcamConnecting
+      user={user}
+      stream={stream}
+      hasVoice={!!voiceUser}
+      unhealthyStream={videoDataLoaded && !isStreamHealthy}
+      squeezed={false}
+    />
   );
 
   const renderWebcamConnectingSqueezed = () => (
-    <Styled.WebcamConnecting
-      data-test="webcamConnectingSqueezed"
-      animations={animations}
-    >
-      <UserAvatarVideo
-        user={user}
-        stream={stream}
-        unhealthyStream={videoDataLoaded && !isStreamHealthy}
-        squeezed
-      />
-      {renderSqueezedButton()}
-    </Styled.WebcamConnecting>
+    <WebcamConnecting
+      user={user}
+      stream={stream}
+      hasVoice={!!voiceUser}
+      unhealthyStream={videoDataLoaded && !isStreamHealthy}
+      squeezed
+    />
   );
-
-  const renderScreenshareButtons = () => {
-    const {
-      userCameraHelperTopLeft: topLeftPluginItems,
-      userCameraHelperTopRight: topRightPluginItems,
-      userCameraHelperBottomLeft: bottomLeftPluginItems,
-      userCameraHelperBottomRight: bottomRightPluginItems,
-    } = pluginUserCameraHelperPerPosition;
-    const { userId } = stream;
-    return (
-      <>
-        <Styled.UserCameraButtonsContainterWrapper
-          positionYAxis="top"
-          positionXAxis="left"
-        >
-          {renderPluginItems(cameraId, userId, topLeftPluginItems, false, false)}
-        </Styled.UserCameraButtonsContainterWrapper>
-        <Styled.UserCameraButtonsContainterWrapper
-          positionYAxis="top"
-          positionXAxis="right"
-        >
-          {renderPluginItems(cameraId, userId, topRightPluginItems, false, true)}
-        </Styled.UserCameraButtonsContainterWrapper>
-        <Styled.UserCameraButtonsContainterWrapper
-          positionYAxis="bottom"
-          positionXAxis="left"
-        >
-          {renderPluginItems(cameraId, userId, bottomLeftPluginItems, true, false)}
-        </Styled.UserCameraButtonsContainterWrapper>
-        <Styled.UserCameraButtonsContainterWrapper
-          positionYAxis="bottom"
-          positionXAxis="right"
-        >
-          {renderPluginItems(cameraId, userId, bottomRightPluginItems, true, true)}
-        </Styled.UserCameraButtonsContainterWrapper>
-      </>
-    );
-  };
 
   const renderDefaultButtons = () => (
     <>
       <Styled.TopBar>
-        {raiseHand && <Styled.RaiseHand>✋</Styled.RaiseHand>}
         <PinArea
           stream={stream}
           amIModerator={amIModerator}
         />
+        {renderRaiseHandElement()}
       </Styled.TopBar>
       <Styled.BottomBar>
         <UserActions
           name={name}
           stream={stream}
           cameraId={cameraId}
-          numOfStreams={numOfStreams}
+          canFocus={canFocus}
           onHandleVideoFocus={onHandleVideoFocus}
           focused={focused}
           onHandleMirror={() => setIsMirrored((value) => !value)}
@@ -396,6 +478,62 @@ const VideoListItem: React.FC<VideoListItemProps> = (props) => {
     </>
   );
 
+  const renderCameraHelperButtons = () => {
+    const {
+      userCameraHelperTopLeft: topLeftPluginItems,
+      userCameraHelperTopRight: topRightPluginItems,
+      userCameraHelperBottomLeft: bottomLeftPluginItems,
+      userCameraHelperBottomRight: bottomRightPluginItems,
+    } = pluginUserCameraHelperPerPosition;
+    const { userId } = stream;
+
+    // when squeezed we move the bottom left items to top right and vice versa
+    const topRightPluginItemsRender = isVideoSqueezed
+      ? []
+      : [...(topRightPluginItems ?? []), ...(bottomLeftPluginItems ?? [])];
+    const topLeftPluginItemsRender = topLeftPluginItems;
+    const bottomRightPluginItemsRender = bottomRightPluginItems;
+    const bottomLeftPluginItemsRender = !isVideoSqueezed
+      ? []
+      : [...(bottomLeftPluginItems ?? []), ...(topRightPluginItems ?? [])];
+    return (
+      <>
+        <Styled.UserCameraButtonsContainerWrapper
+          positionYAxis="top"
+          positionXAxis="left"
+        >
+          {renderPluginItems(
+            cameraId, userId, topLeftPluginItemsRender, false, false, isVideoPluginHelperSqueezed, isRTL,
+          )}
+        </Styled.UserCameraButtonsContainerWrapper>
+        <Styled.UserCameraButtonsContainerWrapper
+          positionYAxis="top"
+          positionXAxis="right"
+        >
+          {renderPluginItems(
+            cameraId, userId, topRightPluginItemsRender, false, true, isVideoPluginHelperSqueezed, isRTL,
+          )}
+        </Styled.UserCameraButtonsContainerWrapper>
+        <Styled.UserCameraButtonsContainerWrapper
+          positionYAxis="bottom"
+          positionXAxis="left"
+        >
+          {renderPluginItems(
+            cameraId, userId, bottomLeftPluginItemsRender, true, false, isVideoPluginHelperSqueezed, isRTL,
+          )}
+        </Styled.UserCameraButtonsContainerWrapper>
+        <Styled.UserCameraButtonsContainerWrapper
+          positionYAxis="bottom"
+          positionXAxis="right"
+        >
+          {renderPluginItems(
+            cameraId, userId, bottomRightPluginItemsRender, true, true, isVideoPluginHelperSqueezed, isRTL,
+          )}
+        </Styled.UserCameraButtonsContainerWrapper>
+      </>
+    );
+  };
+
   const {
     onDragLeave,
     onDragOver,
@@ -403,15 +541,34 @@ const VideoListItem: React.FC<VideoListItemProps> = (props) => {
   } = makeDragOperations(stream.userId);
 
   return (
-    // @ts-expect-error -> Until everything in Typescript.
-    <Styled.Content
-      ref={videoContainer}
-      talking={talking}
-      customHighlight={webcamBorderHighlightColor}
+    <TalkingContent
+      containerRef={videoContainer}
+      userId={stream.userId}
+      hasVoice={!!voiceUser}
       fullscreen={isFullscreenContext}
-      data-test={talking ? 'webcamItemTalkingUser' : 'webcamItem'}
-      animations={animations}
-      isStream={isStream}
+      isStream={isStream && stream.type !== VIDEO_TYPES.AUDIO_ONLY}
+      onMouseEnter={() => {
+        if (!isVideoSqueezed) return;
+        if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
+        setIsHovered(true);
+      }}
+      onMouseLeave={() => {
+        if (!isVideoSqueezed) return;
+        setIsHovered(false);
+      }}
+      onTouchStart={() => {
+        if (!isVideoSqueezed) return;
+        if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
+        hoverTimeoutRef.current = setTimeout(() => {
+          setIsHovered(true);
+          hoverTimeoutRef.current = setTimeout(() => setIsHovered(false), 3000);
+        }, 300);
+      }}
+      onTouchMove={() => {
+        if (!isVideoSqueezed) return;
+        if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current);
+        setIsHovered(false);
+      }}
       {...{
         onDragLeave,
         onDragOver,
@@ -420,25 +577,26 @@ const VideoListItem: React.FC<VideoListItemProps> = (props) => {
         draggingOver,
       }}
     >
-      {renderScreenshareButtons()}
-      <Styled.VideoContainer
-        className="videoContainer"
-        data-stream={streamId}
-        $selfViewDisabled={(isSelfViewDisabled && stream.userId === Auth.userID)
-          || disabledCams.includes(cameraId)}
-      >
-        <Styled.Video
-          mirrored={isMirrored}
-          unhealthyStream={videoDataLoaded && !isStreamHealthy}
-          data-test={isMirrored ? 'mirroredVideoContainer' : 'videoContainer'}
-          data-current-user-stream={stream.userId === Auth.userID ? 'true' : 'false'}
-          data-local-stream={VideoService.isLocalStream(cameraId) ? 'true' : 'false'}
-          ref={videoTag}
-          muted
-          autoPlay
-          playsInline
-        />
-      </Styled.VideoContainer>
+      {stream.type !== VIDEO_TYPES.AUDIO_ONLY && (
+        <Styled.VideoContainer
+          className="videoContainer"
+          data-stream={streamId}
+          $selfViewDisabled={(isSelfViewDisabled && stream.userId === Auth.userID)
+            || disabledCams.includes(cameraId)}
+        >
+          <Styled.Video
+            mirrored={isMirrored}
+            unhealthyStream={videoDataLoaded && !isStreamHealthy}
+            data-test={isMirrored ? 'mirroredVideoContainer' : 'videoContainer'}
+            data-current-user-stream={stream.userId === Auth.userID ? 'true' : 'false'}
+            data-local-stream={VideoService.isLocalStream(cameraId) ? 'true' : 'false'}
+            ref={videoTag}
+            muted
+            autoPlay
+            playsInline
+          />
+        </Styled.VideoContainer>
+      )}
 
       {isStream && ((isSelfViewDisabled && stream.userId === Auth.userID)
       || disabledCams.includes(cameraId)) && (
@@ -447,19 +605,22 @@ const VideoListItem: React.FC<VideoListItemProps> = (props) => {
         </Styled.VideoDisabled>
       )}
 
-      {/* eslint-disable-next-line no-nested-ternary */}
-
-      {(videoIsReady || (isSelfViewDisabled || disabledCams.includes(cameraId))) && (
-        isVideoSqueezed ? renderSqueezedButton() : renderDefaultButtons()
+      {isVideoSqueezed ? renderSqueezedButton() : renderDefaultButtons()}
+      {isVideoSqueezed && isHovered && renderSqueezedName()}
+      {stream.type === VIDEO_TYPES.AUDIO_ONLY && (
+        isVideoSqueezed ? renderWebcamConnectingSqueezed() : renderWebcamConnecting()
       )}
-      {!videoIsReady && (!isSelfViewDisabled || !isStream) && (
+      {!videoIsReady && (!isSelfViewDisabled || !isStream) && stream.type !== VIDEO_TYPES.AUDIO_ONLY && (
         isVideoSqueezed ? renderWebcamConnectingSqueezed() : renderWebcamConnecting()
       )}
       {((isSelfViewDisabled && stream.userId === Auth.userID) || disabledCams.includes(cameraId))
       && renderWebcamConnecting()}
-    </Styled.Content>
+      {stream.type !== VIDEO_TYPES.AUDIO_ONLY && renderCameraHelperButtons()}
+    </TalkingContent>
   );
 };
 
+// DragAndDrop re-renders for its own confirmation modal, registered on mount,
+// and passes the item the same props again.
 // @ts-expect-error -> Until everything in Typescript.
-export default withDragAndDrop(VideoListItem);
+export default withDragAndDrop(React.memo(VideoListItem));

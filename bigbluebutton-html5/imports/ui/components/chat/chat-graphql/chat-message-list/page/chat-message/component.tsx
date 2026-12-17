@@ -12,12 +12,13 @@ import FocusTrap from 'focus-trap-react';
 import classNames from 'classnames';
 import { useMutation } from '@apollo/client';
 import ChatMessageHeader from './message-header/component';
+import { PollHeaderAction } from './message-header/styles';
 import ChatMessageTextContent from './message-content/text-content/component';
-import ChatPollContent from './message-content/poll-content/component';
+import ChatPollContent, { ChatPollContentHandle } from './message-content/poll-content/component';
 import ChatMessagePresentationContent from './message-content/presentation-content/component';
 import {
   ChatWrapper,
-  ChatContent,
+  ChatMessageContentWrapper,
   ChatAvatar,
   MessageItemWrapper,
   Container,
@@ -27,8 +28,14 @@ import {
   ChatContentFooter,
   ChatTime,
   FlexColumn,
+  PluginInformationMetadata,
 } from './styles';
-import { ChatMessageType, SYSTEM_SENDERS, ChatEvents } from '/imports/ui/core/enums/chat';
+import {
+  ChatMessageType,
+  MESSAGE_HIGHLIGHT,
+  ChatEvents,
+  SYSTEM_MESSAGES_WITH_HEADERS,
+} from '/imports/ui/core/enums/chat';
 import MessageReadConfirmation from './message-read-confirmation/component';
 import ChatMessageToolbar from './message-toolbar/component';
 import ChatMessageReactions from './message-reactions/component';
@@ -38,15 +45,18 @@ import { colorBlueLighterChannel } from '/imports/ui/stylesheets/styled-componen
 import ChatMessageNotificationContent from './message-content/notification-content/component';
 import { getValueByPointer } from '/imports/utils/object-utils';
 import Tooltip from '/imports/ui/components/common/tooltip/container';
-import KEY_CODES from '/imports/utils/keyCodes';
+import Auth from '/imports/ui/services/auth';
+import KEYS from '/imports/utils/keys';
 import ConfirmationModal from '/imports/ui/components/common/modal/confirmation/component';
 import logger from '/imports/startup/client/logger';
-import { CHAT_DELETE_MESSAGE_MUTATION } from './mutations';
+import { CHAT_DELETE_MESSAGE_MUTATION, CHAT_SET_PINNED_MUTATION } from './mutations';
 import { Popover } from '@mui/material';
 import { EmojiPicker, EmojiPickerWrapper } from './message-toolbar/styles';
 import { isMobile } from '/imports/utils/deviceInfo';
 import { layoutSelect } from '/imports/ui/components/layout/context';
 import { Layout } from '/imports/ui/components/layout/layoutTypes';
+import { useModalRegistration } from '/imports/ui/core/singletons/modalController';
+import useChat from '/imports/ui/core/hooks/useChat';
 
 interface ChatMessageProps {
   message: Message;
@@ -63,7 +73,6 @@ interface ChatMessageProps {
   currentUserIsLocked: boolean;
   currentUserId: string;
   currentUserDisablePublicChat: boolean;
-  isBreakoutRoom: boolean;
   isPublicChat: boolean;
   hasToolbar: boolean;
   chatReplyEnabled: boolean;
@@ -121,6 +130,46 @@ const intlMessages = defineMessages({
     id: 'app.chat.toolbar.edit.edited',
     description: 'edited message label',
   },
+  pin: {
+    id: 'app.chat.toolbar.pin',
+    description: 'pin message label',
+  },
+  pinConfirmationTitle: {
+    id: 'app.chat.toolbar.pin.confirmationTitle',
+    description: '',
+  },
+  pinConfirmationQuestion: {
+    id: 'app.chat.toolbar.pin.confirmationQuestion',
+    description: 'Simple question to confirm pinning',
+  },
+  pinConfirmationDescription: {
+    id: 'app.chat.toolbar.pin.confirmationDescription',
+    description: '',
+  },
+  replacePinConfirmationTitle: {
+    id: 'app.chat.toolbar.pin.replaceConfirmationTitle',
+    description: 'Title for pin replacement confirmation modal',
+  },
+  replacePinConfirmationDescription: {
+    id: 'app.chat.toolbar.pin.replaceConfirmationDescription',
+    description: 'Description for pin replacement confirmation modal',
+  },
+  replacePinConfirmButton: {
+    id: 'app.chat.toolbar.pin.replaceConfirmButton',
+    description: 'Confirm button label for pin replacement modal',
+  },
+  unpinConfirmationTitle: {
+    id: 'app.chat.pinnedMessages.confirmModal.unpinTitle',
+    description: 'Title for unpin confirmation modal',
+  },
+  unpinConfirmationDescription: {
+    id: 'app.chat.pinnedMessages.confirmModal.unpinMessage',
+    description: 'Description for unpin confirmation modal',
+  },
+  unpinConfirmButton: {
+    id: 'app.chat.pinnedMessages.confirmModal.confirm',
+    description: 'Confirm button label for unpin modal',
+  },
   delete: {
     id: 'app.chat.toolbar.delete',
     description: 'delete label',
@@ -129,17 +178,37 @@ const intlMessages = defineMessages({
     id: 'app.chat.toolbar.delete.cancelLabel',
     description: '',
   },
-  confirmationTitle: {
+  deleteConfirmationTitle: {
     id: 'app.chat.toolbar.delete.confirmationTitle',
     description: '',
   },
-  confirmationDescription: {
+  deleteConfirmationDescription: {
     id: 'app.chat.toolbar.delete.confirmationDescription',
     description: '',
   },
   quizResult: {
     id: 'app.chat.quizResult',
     description: 'Quiz result label in chat',
+  },
+  pluginMetadataInformation: {
+    id: 'app.chat.plugin.metadataInformation',
+    description: 'Plugin metadata information within chat message',
+  },
+  copyPollResults: {
+    id: 'app.chat.pollResult.copy',
+    description: 'Copy poll results',
+  },
+  copiedPollResults: {
+    id: 'app.chat.pollResult.copySuccess',
+    description: 'Confirmation after poll results are copied',
+  },
+  downloadPollResults: {
+    id: 'app.chat.pollResult.download',
+    description: 'Download poll results as PNG',
+  },
+  breakoutCallModerator: {
+    id: 'app.chat.breakoutCallModerator',
+    description: 'Breakout room call moderator system message',
   },
 });
 
@@ -171,7 +240,6 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
   currentUserId,
   currentUserIsLocked,
   currentUserIsModerator,
-  isBreakoutRoom,
   isPublicChat,
   hasToolbar,
   chatDeleteEnabled,
@@ -183,16 +251,69 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
   focused,
 }, ref) => {
   const intl = useIntl();
-  const messageContentRef = React.useRef<HTMLDivElement>(null);
+  const chatMessageContentWrapperRef = React.useRef<HTMLDivElement>(null);
   const [isToolbarReactionPopoverOpen, setIsToolbarReactionPopoverOpen] = React.useState(false);
   const [keyboardFocused, setKeyboardFocused] = React.useState(false);
   const [isTryingToDelete, setIsTryingToDelete] = React.useState(false);
+  const [isTryingToPin, setIsTryingToPin] = React.useState(false);
+  const [isTryingToReplacePin, setIsTryingToReplacePin] = React.useState(false);
+  const [isTryingToUnpin, setIsTryingToUnpin] = React.useState(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const pollActionsRef = React.useRef<ChatPollContentHandle>(null);
+  const [pollResultCopied, setPollResultCopied] = React.useState(false);
+  const pollCopyTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const animationInitialTimestamp = React.useRef(0);
   const animationInitialScrollPosition = React.useRef(0);
   const animationScrollPositionDiff = React.useRef(0);
   const animationInitialBgColor = React.useRef('');
+  const animationScrollDirection = React.useRef<'up' | 'down'>('up');
   const onFocusTrapDeactivation = React.useRef<(() => void) | null>(null);
+
+  const { data: chatData } = useChat(
+    (chat) => ({ chatId: chat.chatId, pinnedMessageId: chat.pinnedMessageId }),
+    { chatId: message.chatId, skip: !message.chatId },
+  );
+  const currentPinnedMessageId: string | null = useMemo(() => {
+    const chat = Array.isArray(chatData) ? chatData[0] : chatData;
+    return chat?.pinnedMessageId ?? null;
+  }, [chatData]);
+
+  const [chatSetPinned] = useMutation(CHAT_SET_PINNED_MUTATION);
+  const pinMessageAction = useCallback(() => {
+    chatSetPinned({
+      variables: {
+        chatId: message.chatId,
+        messageId: message.messageId,
+        pinned: true,
+      },
+    }).catch((e) => {
+      logger.error({
+        logCode: 'chat_set_pinned_error',
+        extraInfo: {
+          errorName: e?.name,
+          errorMessage: e?.message,
+        },
+      }, `Pinning the message failed: ${e?.message}`);
+    });
+  }, [chatSetPinned, message.chatId, message.messageId]);
+
+  const unpinMessageAction = useCallback(() => {
+    chatSetPinned({
+      variables: {
+        chatId: message.chatId,
+        messageId: message.messageId,
+        pinned: false,
+      },
+    }).catch((e) => {
+      logger.error({
+        logCode: 'chat_set_pinned_error',
+        extraInfo: {
+          errorName: e?.name,
+          errorMessage: e?.message,
+        },
+      }, `Unpinning the message failed: ${e?.message}`);
+    });
+  }, [chatSetPinned, message.chatId, message.messageId]);
 
   const [chatDeleteMessage] = useMutation(CHAT_DELETE_MESSAGE_MUTATION);
   const onDeleteConfirmation = useCallback(() => {
@@ -212,6 +333,15 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
     });
   }, [chatDeleteMessage, message.chatId, message.messageId]);
   const isRTL = layoutSelect((i: Layout) => i.isRTL);
+
+  const {
+    isOpen: isTryingToDeleteModalOpen,
+    close: tryingToDeleteModalClose,
+    open: tryingToDeleteModalOpen,
+  } = useModalRegistration({
+    id: 'chatMessageTryingToDeleteModal',
+    priority: 'high',
+  });
 
   const disablePublicChat = meetingDisablePublicChat || currentUserDisablePublicChat;
 
@@ -235,15 +365,34 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
   }), [message.messageSequence]);
 
   const startScrollAnimation = (timestamp: number) => {
-    if ((containerRef.current?.offsetTop || 0) > (scrollRef.current?.scrollTop || 0)) {
+    const containerOffset = containerRef.current?.offsetTop || 0;
+    const scrollTop = scrollRef.current?.scrollTop || 0;
+    const viewportHeight = scrollRef.current?.offsetHeight || 0;
+
+    // If no scroll is needed (message is already visible)
+    if (containerOffset >= scrollTop && containerOffset <= scrollTop + viewportHeight) {
       requestAnimationFrame(startBackgroundAnimation);
       return;
     }
-    animationInitialScrollPosition.current = scrollRef.current?.scrollTop || 0;
-    animationScrollPositionDiff.current = (scrollRef.current?.scrollTop || 0)
-      - ((containerRef.current?.offsetTop || 0) - ((scrollRef.current?.offsetHeight || 0) / 2));
-    animationInitialTimestamp.current = timestamp;
-    requestAnimationFrame(animateScrollPosition);
+
+    // If scroll up is needed
+    if (containerOffset < scrollTop) {
+      animationScrollDirection.current = 'up';
+      animationInitialScrollPosition.current = scrollTop;
+      animationScrollPositionDiff.current = scrollTop - (containerOffset - (viewportHeight / 2));
+      animationInitialTimestamp.current = timestamp;
+      requestAnimationFrame(animateScrollPosition);
+      return;
+    }
+
+    // If scroll down is needed
+    if (containerOffset > scrollTop + viewportHeight) {
+      animationScrollDirection.current = 'down';
+      animationInitialScrollPosition.current = scrollTop;
+      animationScrollPositionDiff.current = (containerOffset - (viewportHeight / 2)) - scrollTop;
+      animationInitialTimestamp.current = timestamp;
+      requestAnimationFrame(animateScrollPosition);
+    }
   };
 
   const startBackgroundAnimation = (timestamp: number) => {
@@ -258,38 +407,60 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
     const { current: messageContainer } = containerRef;
     const { current: initialPosition } = animationInitialScrollPosition;
     const { current: diff } = animationScrollPositionDiff;
+    const { current: direction } = animationScrollDirection;
+
     if (!scrollContainer || !messageContainer) return;
+
     if (value <= 1) {
-      scrollContainer.scrollTop = initialPosition - (value * diff);
+      if (direction === 'up') {
+        scrollContainer.scrollTop = initialPosition - (value * diff);
+      } else {
+        scrollContainer.scrollTop = initialPosition + (value * diff);
+      }
       requestAnimationFrame(animateScrollPosition);
     } else {
-      scrollContainer.scrollTop = initialPosition - diff;
+      if (direction === 'up') {
+        scrollContainer.scrollTop = initialPosition - diff;
+      } else {
+        scrollContainer.scrollTop = initialPosition + diff;
+      }
       requestAnimationFrame(startBackgroundAnimation);
     }
   };
 
   const animateBackgroundColor = (timestamp: number) => {
-    if (!messageContentRef.current) return;
+    if (!chatMessageContentWrapperRef.current) return;
     const value = (timestamp - animationInitialTimestamp.current) / ANIMATION_DURATION;
     if (value < 1) {
-      messageContentRef.current.style.backgroundColor = `rgb(${colorBlueLighterChannel} / ${1 - value})`;
+      chatMessageContentWrapperRef.current.style.backgroundColor = `rgb(${colorBlueLighterChannel} / ${1 - value})`;
       requestAnimationFrame(animateBackgroundColor);
     } else {
-      messageContentRef.current.style.backgroundColor = animationInitialBgColor.current;
+      chatMessageContentWrapperRef.current.style.backgroundColor = animationInitialBgColor.current;
     }
   };
 
-  useEffect(() => {
-    setRenderedChatMessages((messages) => {
-      if (messageContentRef.current && !messages.some((m) => m.messageId === message.messageId)) {
-        messages.push({
-          messageId: message.messageId,
-          message: messageContentRef.current,
-        });
+  // Registering through a callback ref instead of an effect ties the element plugins receive
+  // to the node's own lifecycle: React detaches the ref before attaching the replacement, so
+  // a deletion drops the entry and a remount swaps in the node that is actually on the page
+  const registerMessageContent = useCallback((domElement: HTMLDivElement | null) => {
+    setRenderedChatMessages((renderedMessages) => {
+      const index = renderedMessages.findIndex((m) => m.messageId === message.messageId);
+
+      if (!domElement) {
+        return index === -1 ? renderedMessages : renderedMessages.filter((_, i) => i !== index);
       }
-      return messages;
+
+      if (index === -1) {
+        return [...renderedMessages, { messageId: message.messageId, message: domElement }];
+      }
+
+      if (renderedMessages[index].message === domElement) return renderedMessages;
+
+      return renderedMessages.map((renderedMessage, i) => (
+        i === index ? { messageId: message.messageId, message: domElement } : renderedMessage
+      ));
     });
-  }, [messageContentRef]);
+  }, [message.messageId, setRenderedChatMessages]);
 
   const scrollEndFrameRef = React.useRef<number>();
 
@@ -357,22 +528,49 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
     }
   }, [focused]);
 
+  useEffect(() => () => {
+    if (pollCopyTimeoutRef.current) clearTimeout(pollCopyTimeoutRef.current);
+  }, []);
+
   const pluginMessageNotCustom = (previousMessage?.messageType !== ChatMessageType.PLUGIN
     || !JSON.parse(previousMessage?.messageMetadata).custom);
   let sameSender = ((previousMessage?.user?.userId
     || lastSenderPreviousPage) === message?.user?.userId) && pluginMessageNotCustom;
-  const isSystemSender = SYSTEM_SENDERS.has(message.messageType as ChatMessageType);
-  const currentPluginMessageMetadata = message.messageType === ChatMessageType.PLUGIN
-    && JSON.parse(message.messageMetadata);
-  const isCustomPluginMessage = currentPluginMessageMetadata.custom;
+  // System message doesn't have a user
+  const isSystemSender = message.user === null;
+  const messageHighlight = MESSAGE_HIGHLIGHT.has(message.messageType as ChatMessageType);
+  const messagesWithHeaders = SYSTEM_MESSAGES_WITH_HEADERS.has(message.messageType as ChatMessageType);
+
+  const currentPluginMessageMetadata: {
+    custom: boolean;
+    pluginName: string;
+    pluginCustomMetadata?: unknown;
+  } | null = useMemo(() => {
+    if (message.messageType === ChatMessageType.PLUGIN) {
+      const parsedPluginData = JSON.parse(message.messageMetadata);
+      const isParsedPluginDataValid = 'custom' in parsedPluginData
+        && 'pluginName' in parsedPluginData;
+      if (isParsedPluginDataValid) {
+        return {
+          custom: parsedPluginData.custom,
+          pluginName: parsedPluginData?.pluginName,
+          pluginCustomMetadata: parsedPluginData?.pluginName,
+        };
+      }
+    }
+    return null;
+  }, [message]);
+  const isCustomPluginMessage: boolean = currentPluginMessageMetadata !== null && currentPluginMessageMetadata.custom;
+  const isCustomMessageFromPlugin: boolean = message.messageType === ChatMessageType.PLUGIN && isCustomPluginMessage;
+
   const dateTime = new Date(message?.createdAt);
   const formattedTime = intl.formatTime(dateTime, {
     hour: 'numeric',
     minute: 'numeric',
-    hour12: false,
   });
   const editTime = message.editedAt ? new Date(message.editedAt) : null;
   const deleteTime = message.deletedAt ? new Date(message.deletedAt) : null;
+  const isPinned = message.messageId === currentPinnedMessageId;
 
   const msgTime = formattedTime;
   const clearMessage = `${msgTime} ${intl.formatMessage(intlMessages.chatClear)}`;
@@ -389,6 +587,10 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
     showHeading: boolean;
     showToolbar: boolean;
   } = useMemo(() => {
+    const textContent = message.messageAsHtml !== null
+      ? <ChatMessageTextContent text={message.messageAsHtml} />
+      : null;
+
     switch (message.messageType) {
       case ChatMessageType.POLL: {
         const pollData = JSON.parse(message.messageMetadata) as { quiz: boolean;};
@@ -398,7 +600,7 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
           color: '#3B48A9',
           isModerator: true,
           component: (
-            <ChatPollContent metadata={message.messageMetadata} />
+            <ChatPollContent ref={pollActionsRef} metadata={message.messageMetadata} createdAt={message.createdAt} />
           ),
           avatarIcon: 'icon-bbb-polling',
           showAvatar: true,
@@ -420,8 +622,8 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
             />
           ),
           avatarIcon: 'icon-bbb-download',
-          showAvatar: true,
-          showHeading: true,
+          showAvatar: false,
+          showHeading: false,
           showToolbar: false,
         };
       case ChatMessageType.CHAT_CLEAR:
@@ -446,11 +648,7 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
           color: '#0F70D7',
           isModerator: true,
           isSystemSender: true,
-          component: (
-            <ChatMessageTextContent
-              text={message.message}
-            />
-          ),
+          component: textContent,
           showAvatar: true,
           showHeading: true,
           showToolbar: true,
@@ -461,11 +659,7 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
           color: '#0F70D7',
           isModerator: true,
           isSystemSender: true,
-          component: (
-            <ChatMessageTextContent
-              text={message.message}
-            />
-          ),
+          component: textContent,
           showAvatar: true,
           showHeading: true,
           showToolbar: false,
@@ -515,6 +709,33 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
           showToolbar: false,
         };
       }
+      case ChatMessageType.BREAKOUT_CALL_MODERATOR: {
+        const meta = (() => {
+          try {
+            const parsed = JSON.parse(message.messageMetadata);
+            return parsed && typeof parsed === 'object' ? parsed : {};
+          } catch { return {}; }
+        })();
+        const callModeratorMsg = intl.formatMessage(intlMessages.breakoutCallModerator, {
+          userName: message.senderName,
+          roomName: meta.roomName || '',
+        });
+        return {
+          name: message.senderName,
+          color: '#0F70D7',
+          isModerator: false,
+          isSystemSender: true,
+          component: (
+            <ChatMessageNotificationContent
+              iconName="rooms"
+              text={callModeratorMsg}
+            />
+          ),
+          showAvatar: false,
+          showHeading: false,
+          showToolbar: false,
+        };
+      }
       case ChatMessageType.PLUGIN: {
         return {
           name: message.user?.name,
@@ -524,13 +745,7 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
           showAvatar: true,
           showHeading: true,
           showToolbar: true,
-          component: currentPluginMessageMetadata.custom
-            ? null
-            : (
-              <ChatMessageTextContent
-                text={message.message}
-              />
-            ),
+          component: isCustomPluginMessage ? null : textContent,
         };
       }
       case ChatMessageType.TEXT:
@@ -543,14 +758,45 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
           showAvatar: true,
           showHeading: true,
           showToolbar: true,
-          component: (
-            <ChatMessageTextContent
-              text={message.message}
-            />
-          ),
+          component: textContent,
         };
     }
   }, [message.message, intl.locale]);
+
+  const pollHeaderActions = message.messageType === ChatMessageType.POLL ? (
+    <>
+      <PollHeaderAction
+        type="button"
+        title={intl.formatMessage(intlMessages.copyPollResults)}
+        aria-label={intl.formatMessage(intlMessages.copyPollResults)}
+        aria-describedby={`poll-action-copy-desc-${message.messageId}`}
+        onClick={() => {
+          pollActionsRef.current?.copy(() => {
+            if (pollCopyTimeoutRef.current) clearTimeout(pollCopyTimeoutRef.current);
+            setPollResultCopied(true);
+            pollCopyTimeoutRef.current = setTimeout(() => setPollResultCopied(false), 2000);
+          });
+        }}
+      >
+        <Icon iconName={pollResultCopied ? 'check' : 'copy'} />
+        <span id={`poll-action-copy-desc-${message.messageId}`} style={{ display: 'none' }}>
+          {intl.formatMessage(intlMessages.copyPollResults)}
+        </span>
+      </PollHeaderAction>
+      <PollHeaderAction
+        type="button"
+        title={intl.formatMessage(intlMessages.downloadPollResults)}
+        aria-label={intl.formatMessage(intlMessages.downloadPollResults)}
+        aria-describedby={`poll-action-download-desc-${message.messageId}`}
+        onClick={() => pollActionsRef.current?.download()}
+      >
+        <Icon iconName="download" />
+        <span id={`poll-action-download-desc-${message.messageId}`} style={{ display: 'none' }}>
+          {intl.formatMessage(intlMessages.downloadPollResults)}
+        </span>
+      </PollHeaderAction>
+    </>
+  ) : null;
 
   sameSender = message.messageType === ChatMessageType.BREAKOUT_ROOM
     ? false
@@ -572,6 +818,7 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
   const {
     user,
     message: messageText,
+    messageAsHtml,
     messageId,
     chatId,
     chatEmphasizedText,
@@ -586,7 +833,7 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
         new CustomEvent(ChatEvents.CHAT_REPLY_INTENTION, {
           detail: {
             username: user?.name,
-            message: messageText,
+            message: messageAsHtml,
             messageId,
             chatId,
             emphasizedMessage: chatEmphasizedText,
@@ -607,7 +854,7 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
     }
   }, [
     user?.name,
-    messageText,
+    messageAsHtml,
     messageId,
     chatId,
     chatEmphasizedText,
@@ -640,13 +887,49 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
     } else {
       handler();
     }
-  }, [messageId, chatId, messageText, deactivateFocusTrap, keyboardFocused]);
+  }, [messageId, chatId, message, deactivateFocusTrap, keyboardFocused]);
+
+  const togglePin = useCallback((e: React.MouseEvent<HTMLButtonElement, MouseEvent>) => {
+    e.stopPropagation();
+    if (isPinned) {
+      const handler = () => {
+        setIsTryingToUnpin(true);
+      };
+
+      if (keyboardFocused) {
+        onFocusTrapDeactivation.current = handler;
+        deactivateFocusTrap();
+      } else {
+        handler();
+      }
+      return;
+    }
+
+    const otherPinnedIds = currentPinnedMessageId && currentPinnedMessageId !== message.messageId;
+    const hasOtherPinned = !!otherPinnedIds;
+
+    const handler = () => {
+      if (hasOtherPinned) {
+        setIsTryingToReplacePin(true);
+      } else {
+        setIsTryingToPin(true);
+      }
+    };
+
+    if (keyboardFocused) {
+      onFocusTrapDeactivation.current = handler;
+      deactivateFocusTrap();
+    } else {
+      handler();
+    }
+  }, [deactivateFocusTrap, keyboardFocused, isPinned, message.message, currentPinnedMessageId]);
 
   const onDelete = useCallback((e: React.MouseEvent<HTMLButtonElement, MouseEvent>) => {
     e.stopPropagation();
 
     const handler = () => {
       setIsTryingToDelete(true);
+      tryingToDeleteModalOpen();
     };
 
     if (keyboardFocused) {
@@ -677,13 +960,15 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
     avatarDisplay = <i className={messageContent.avatarIcon} />;
   }
 
+  const showPluginMetadataFooter = !deleteTime && isCustomMessageFromPlugin && currentUserIsModerator;
+
   const contentElement = (
-    <ChatContent
-      className="chat-message-content"
-      ref={messageContentRef}
+    <ChatMessageContentWrapper
+      className="chat-message-content bbb-chat-message__bubble"
+      ref={chatMessageContentWrapperRef}
       sameSender={message?.user ? sameSender : false}
       isCustomPluginMessage={isCustomPluginMessage}
-      $isSystemSender={messageContent.isSystemSender}
+      $isSystemSender={isSystemSender}
       data-chat-message-id={message?.messageId}
       $highlight={hasToolbar && messageContent.showToolbar && !deleteTime}
       $editing={editing}
@@ -693,12 +978,13 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
       role="listitem"
     >
       <ChatMessageToolbar
+        isCustomPluginMessage={isCustomPluginMessage}
         hasToolbar={hasToolbar && messageContent.showToolbar}
         locked={locked}
         deleted={!!deleteTime}
+        isPinned={isPinned}
         own={message.user?.userId === currentUserId}
         amIModerator={currentUserIsModerator}
-        isBreakoutRoom={isBreakoutRoom}
         messageSequence={message.messageSequence}
         onReactionPopoverOpenChange={setIsToolbarReactionPopoverOpen}
         reactionPopoverIsOpen={isToolbarReactionPopoverOpen}
@@ -709,16 +995,23 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
         onDelete={onDelete}
         onEdit={onEdit}
         onReply={onReply}
+        togglePin={togglePin}
+        isPublicChat={isPublicChat}
       />
       {message.replyToMessage && !deleteTime && (
         <ChatMessageReplied
-          message={message.replyToMessage.message || ''}
+          message={message.replyToMessage.messageAsHtml || ''}
           sequence={message.replyToMessage.messageSequence}
           deletedByUser={message.replyToMessage.deletedBy?.name ?? null}
+          userName={message.replyToMessage.user?.name ?? ''}
         />
       )}
       {!deleteTime && (
-        <MessageItemWrapper>
+        <MessageItemWrapper
+          data-test="chatMessageContent"
+          data-chat-message-id={message?.messageId}
+          ref={registerMessageContent}
+        >
           {messageContent.component}
           {messageReadFeedbackEnabled && (
             <MessageReadConfirmation
@@ -727,18 +1020,31 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
           )}
         </MessageItemWrapper>
       )}
-      {sameSender && (
+      {
+        (showPluginMetadataFooter) && (
+          <PluginInformationMetadata>
+            {intl.formatMessage(intlMessages.pluginMetadataInformation, {
+              userName: message.user.name,
+              pluginName: currentPluginMessageMetadata?.pluginName,
+            })}
+            {' '}
+            &nbsp;
+            <FormattedTime value={dateTime} />
+          </PluginInformationMetadata>
+        )
+      }
+      {((sameSender || (isSystemSender && !messagesWithHeaders)) && !isCustomMessageFromPlugin) && (
         <ChatContentFooter>
           {!deleteTime && editTime && (
-            <Tooltip title={intl.formatTime(editTime, { hour12: false })}>
-              <EditLabel>
+            <Tooltip title={intl.formatTime(editTime)}>
+              <EditLabel data-test="chatMessageFooterEditedLabel">
                 <Icon iconName="pen_tool" />
                 <span>{intl.formatMessage(intlMessages.edited)}</span>
               </EditLabel>
             </Tooltip>
           )}
-          <ChatTime>
-            <FormattedTime value={dateTime} hour12={false} />
+          <ChatTime className="bbb-chat-message__time" data-test="chatMessageFooterTime">
+            <FormattedTime value={dateTime} />
           </ChatTime>
         </ChatContentFooter>
       )}
@@ -747,7 +1053,7 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
           {intl.formatMessage(intlMessages.deleteMessage, { userName: message.deletedBy?.name })}
         </DeleteMessage>
       )}
-    </ChatContent>
+    </ChatMessageContentWrapper>
   );
 
   const reactionsElement = !deleteTime && (
@@ -790,13 +1096,17 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
     </Popover>
   );
 
-  const focusable = !deleteTime && (!messageContent.isSystemSender || message.messageType === ChatMessageType.POLL);
+  const focusable = !deleteTime
+    && (!messageContent.isSystemSender || message.messageType === ChatMessageType.POLL)
+    && !isCustomPluginMessage;
 
   return (
     <Container
       data-test="chatMessageItem"
-      className={classNames('chat-message-container', {
+      className={classNames('chat-message-container', 'bbb-chat-message', {
         'chat-message-container-keyboard-focused': keyboardFocused,
+        'bbb-chat-message--own': !!message.user && message.user.userId === Auth.userID,
+        'bbb-chat-message--system': isSystemSender,
       })}
       ref={containerRef}
       $sequence={message.messageSequence}
@@ -805,14 +1115,14 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
       data-focusable={focusable}
       onKeyDown={(e) => {
         const isTargetElement = e.target === e.currentTarget;
-        if (e.keyCode === KEY_CODES.TAB && isTargetElement) {
+        if (e.key === KEYS.TAB && isTargetElement) {
           setKeyboardFocused(true);
         }
       }}
       tabIndex={focusable ? -1 : undefined}
     >
       <ChatWrapper
-        isSystemSender={isSystemSender}
+        messageHighlight={messageHighlight}
         sameSender={sameSender}
         ref={messageRef}
         isPresentationUpload={messageContent.isPresentationUpload}
@@ -825,8 +1135,10 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
                 avatar={message.user?.avatar || ''}
                 color={messageContent.color}
                 moderator={messageContent.isModerator}
+                you={message.user?.userId === Auth.userID}
               >
-                {avatarDisplay}
+                {/* @ts-ignore */}
+                {typeof avatarDisplay === 'string' ? <span>{avatarDisplay}</span> : avatarDisplay}
               </ChatAvatar>
             )}
             {shouldRenderHeader && (
@@ -838,6 +1150,7 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
                 deleteTime={deleteTime}
                 editTime={editTime}
                 role="listitem"
+                actions={pollHeaderActions}
               />
             )}
           </ChatHeading>
@@ -871,19 +1184,66 @@ const ChatMessage = React.forwardRef<ChatMessageRef, ChatMessageProps>(({
           </>
         )}
       </ChatWrapper>
-      {isTryingToDelete && (
+      {isTryingToPin && (
+        <ConfirmationModal
+          isOpen={isTryingToPin}
+          setIsOpen={setIsTryingToPin}
+          onConfirm={pinMessageAction}
+          title={intl.formatMessage(intlMessages.pinConfirmationTitle)}
+          description={intl.formatMessage(intlMessages.pinConfirmationQuestion)}
+          confirmButtonLabel={intl.formatMessage(intlMessages.pin)}
+          cancelButtonLabel={intl.formatMessage(intlMessages.cancelLabel)}
+          intl={intl}
+        />
+      )}
+      {isTryingToReplacePin && (
+        <ConfirmationModal
+          isOpen={isTryingToReplacePin}
+          setIsOpen={setIsTryingToReplacePin}
+          onConfirm={pinMessageAction}
+          title={intl.formatMessage(intlMessages.replacePinConfirmationTitle)}
+          description={intl.formatMessage(intlMessages.replacePinConfirmationDescription)}
+          confirmButtonLabel={intl.formatMessage(intlMessages.replacePinConfirmButton)}
+          cancelButtonLabel={intl.formatMessage(intlMessages.cancelLabel)}
+          intl={intl}
+        />
+      )}
+      {isTryingToDeleteModalOpen && (
         <ConfirmationModal
           isOpen={isTryingToDelete}
-          setIsOpen={setIsTryingToDelete}
-          onRequestClose={() => setIsTryingToDelete(false)}
+          setIsOpen={(value: boolean) => {
+            setIsTryingToDelete(value);
+            if (value) {
+              tryingToDeleteModalOpen();
+            } else {
+              tryingToDeleteModalClose();
+            }
+          }}
+          onRequestClose={() => {
+            setIsTryingToDelete(false);
+            tryingToDeleteModalClose();
+          }}
           onConfirm={onDeleteConfirmation}
-          title={intl.formatMessage(intlMessages.confirmationTitle)}
+          title={intl.formatMessage(intlMessages.deleteConfirmationTitle)}
           confirmButtonLabel={intl.formatMessage(intlMessages.delete)}
           cancelButtonLabel={intl.formatMessage(intlMessages.cancelLabel)}
-          description={intl.formatMessage(intlMessages.confirmationDescription)}
+          description={intl.formatMessage(intlMessages.deleteConfirmationDescription)}
           confirmButtonColor="danger"
           priority="high"
           confirmButtonDataTest="confirmDeleteChatMessageButton"
+          intl={intl}
+        />
+      )}
+      {isTryingToUnpin && (
+        <ConfirmationModal
+          isOpen={isTryingToUnpin}
+          setIsOpen={setIsTryingToUnpin}
+          onConfirm={unpinMessageAction}
+          title={intl.formatMessage(intlMessages.unpinConfirmationTitle)}
+          description={intl.formatMessage(intlMessages.unpinConfirmationDescription)}
+          confirmButtonLabel={intl.formatMessage(intlMessages.unpinConfirmButton)}
+          cancelButtonLabel={intl.formatMessage(intlMessages.cancelLabel)}
+          intl={intl}
         />
       )}
     </Container>
@@ -907,6 +1267,7 @@ const propsToCompare = [
   'focused',
   'message.createdAt',
   'message.message',
+  'message.deletedAt',
   'message.recipientHasSeen',
   'message.user.currentlyInMeeting',
   'message.reactions.length',

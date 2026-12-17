@@ -1,21 +1,11 @@
 package org.bigbluebutton.core.models
 
 import com.softwaremill.quicklens._
-import org.bigbluebutton.core.db.{ UserDAO, UserLockSettingsDAO, UserReactionDAO, UserStateDAO }
-import org.bigbluebutton.core.util.TimeUtil
-import org.bigbluebutton.core2.message.senders.MsgBuilder
+import org.bigbluebutton.core.db.{ UserLockSettingsDAO, UserReactionDAO, UserStateDAO }
 
 object Users2x {
   def findWithIntId(users: Users2x, intId: String): Option[UserState] = {
     users.toVector find (u => u.intId == intId)
-  }
-
-  def findWithBreakoutRoomId(users: Users2x, breakoutRoomId: String): Option[UserState] = {
-    //userId + "-" + roomSequence
-    val userIdParts = breakoutRoomId.split("-")
-    val userExtId = userIdParts(0)
-
-    users.toVector find (u => u.extId == userExtId)
   }
 
   def findAll(users: Users2x): Vector[UserState] = users.toVector
@@ -121,6 +111,12 @@ object Users2x {
     val newUserState = modify(u)(_.mobile).setTo(true)
     users.save(newUserState)
     UserStateDAO.update((newUserState))
+    newUserState
+  }
+
+  def setLoggedOut(users: Users2x, u: UserState): UserState = {
+    val newUserState = modify(u)(_.loggedOut).setTo(true)
+    users.save(newUserState)
     newUserState
   }
 
@@ -238,6 +234,17 @@ object Users2x {
     }
   }
 
+  def setUserWhiteboardWriteAccess(users: Users2x, intId: String, whiteboardWriteAccess: Boolean): Option[UserState] = {
+    for {
+      u <- findWithIntId(users, intId)
+    } yield {
+      val newUser = u.modify(_.whiteboardWriteAccess).setTo(whiteboardWriteAccess)
+      users.save(newUser)
+      UserStateDAO.update(newUser)
+      newUser
+    }
+  }
+
   def setUserLockSettings(users: Users2x, intId: String, userLockSettings: UserLockSettings): Option[UserState] = {
     for {
       u <- findWithIntId(users, intId)
@@ -245,6 +252,28 @@ object Users2x {
       val newUser = u.modify(_.userLockSettings).setTo(userLockSettings)
       UserLockSettingsDAO.insertOrUpdate(u.meetingId, u.intId, userLockSettings)
       users.save(newUser)
+      newUser
+    }
+  }
+
+  def setUserUnmuteRequested(users: Users2x, intId: String): Option[UserState] = {
+    for {
+      u <- findWithIntId(users, intId)
+    } yield {
+      val newUser = u.modify(_.requestedUnmuteByMod).setTo(true)
+      users.save(newUser)
+      UserStateDAO.update(newUser)
+      newUser
+    }
+  }
+
+  def resetUserUnmuteRequested(users: Users2x, intId: String): Option[UserState] = {
+    for {
+      u <- findWithIntId(users, intId)
+    } yield {
+      val newUser = u.modify(_.requestedUnmuteByMod).setTo(false)
+      users.save(newUser)
+      UserStateDAO.update(newUser)
       newUser
     }
   }
@@ -335,6 +364,16 @@ object Users2x {
     users2x.presenterGroup.contains(userId)
   }
 
+  def setUserRequestedPresenter(users: Users2x, userId: String, requested: Boolean): Option[UserState] = {
+    for {
+      u <- findWithIntId(users, userId)
+    } yield {
+      val newUser = u.modify(_.requestedPresenter).setTo(requested)
+      users.save(newUser)
+      UserStateDAO.updateRequestedPresenter(u.intId, requested)
+      newUser
+    }
+  }
 }
 
 class Users2x {
@@ -441,16 +480,21 @@ case class UserState(
     away:                  Boolean,
     locked:                Boolean,
     presenter:             Boolean,
+    whiteboardWriteAccess: Boolean,
     avatar:                String,
     webcamBackground:      String,
     color:                 String,
     roleChangedOn:         Long                = System.currentTimeMillis(),
     lastActivityTime:      Long                = System.currentTimeMillis(),
     lastInactivityInspect: Long                = 0,
+    requestedUnmuteByMod:  Boolean             = false,
+    requestedPresenter:    Boolean             = false,
     clientType:            String,
     userLeftFlag:          UserLeftFlag,
+    loggedOut:             Boolean             = false,
     speechLocale:          String              = "",
     captionLocale:         String              = "",
+    joinRequestMetadata:   Map[String, String] = Map.empty,
     userMetadata:          Map[String, String] = Map.empty,
     userLockSettings:      UserLockSettings    = UserLockSettings()
 )
@@ -474,6 +518,7 @@ object Roles {
 object ClientType {
   val FLASH = "FLASH"
   val HTML5 = "HTML5"
+  val DIAL_IN = "dial-in-user"
 }
 
 object SystemUser {

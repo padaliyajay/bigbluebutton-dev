@@ -1,17 +1,20 @@
 import styled from 'styled-components';
 import {
   smPaddingX,
-  smPaddingY,
-  mdPaddingY,
-  mdPaddingX,
 } from '/imports/ui/stylesheets/styled-components/general';
 import { smallOnly } from '/imports/ui/stylesheets/styled-components/breakpoints';
 import {
   colorGrayDark,
   colorPrimary,
+  colorText,
   colorWhite,
+  settingsModalTabSelected,
+  colorBorder,
 } from '/imports/ui/stylesheets/styled-components/palette';
-import { fontSizeLarge } from '/imports/ui/stylesheets/styled-components/typography';
+import {
+  fontSizeLarge,
+  fontSizeMedium,
+} from '/imports/ui/stylesheets/styled-components/typography';
 import {
   Tab, Tabs, TabList, TabPanel,
 } from 'react-tabs';
@@ -27,12 +30,17 @@ const ToggleLabel = styled.span`
 
 const SettingsTabs = styled(Tabs)`
   display: flex;
-  flex-flow: row;
-  justify-content: flex-start;
+  flex-direction: row;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
 
   @media ${smallOnly} {
+    display: flex;
+    flex-direction: column;
+    flex-grow: 1;
     width: 100%;
-    flex-flow: column;
+    overflow-x: hidden;
   }
 `;
 
@@ -40,33 +48,36 @@ const SettingsTabList = styled(TabList)`
   display: flex;
   flex-flow: column;
   margin: 0;
-  border: none;
   padding: 0;
   width: calc(100% / 3);
 
   @media ${smallOnly} {
     width: 100%;
-    flex-flow: row;
-    flex-wrap: wrap;
-    justify-content: center;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    height: auto;
+    border: none;
+    padding: 0;
+    margin: 0 0 0.5rem 0;
+    background: transparent;
+    overflow-y: hidden;
   }
 `;
 
 const SettingsTabSelector = styled(Tab)`
   display: flex;
-  flex-flow: row;
-  font-size: 0.9rem;
-  flex: 0 0 auto;
   justify-content: flex-start;
-  border: none !important;
-  padding: ${mdPaddingY} ${mdPaddingX};
-  color: ${colorGrayDark};
-  border-radius: .2rem;
-  cursor: pointer;
-  margin-bottom: ${smPaddingY};
   align-items: center;
-  flex-grow: 0;
-  min-width: 0;
+  font-size: ${fontSizeMedium};
+  flex: none;
+  padding: 1rem;
+  color: ${colorGrayDark};
+  cursor: pointer;
+  border-radius: 10px;
+  margin-block: 1rem;
+  margin-inline: 0 1.5rem;
+  transition: background-color 0.3s, color 0.3s;
 
   & > span {
     min-width: 0;
@@ -77,25 +88,45 @@ const SettingsTabSelector = styled(Tab)`
   }
 
   @media ${smallOnly} {
-    max-width: 100%;
-    margin: 0 ${smPaddingX} 0 0;
-    & > i {
-      display: none;
+    margin: 0;
+    padding: 0.5rem;
+    font-size: 0.85rem;
+    min-height: 3rem;
+    border-radius: 8px;
+    background: ${colorWhite};
+    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    transition: all 0.2s ease;
+    margin: 0 2px;
+    text-overflow: ellipsis;
+
+    &:first-child {
+      border-radius: 8px 0 0 8px;
     }
 
-    [dir="rtl"] & {
-       margin: 0 0 0 ${smPaddingX};
+    &:last-child {
+      border-radius: 0 8px 8px 0;
+    }
+
+    &.is-selected {
+      background: ${colorPrimary};
+      color: ${colorWhite};
+      z-index: 2;
+      transform: scale(1.02);
+    }
+
+    & > span {
+      -webkit-line-clamp: 2;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
     }
   }
 
   &.is-selected {
-    color: ${colorWhite};
-    background-color: ${colorPrimary};
+    color: ${colorText};
+    background-color: ${settingsModalTabSelected};
     font-weight: bold;
-
-    & > i {
-      color: ${colorWhite};
-    }
+    box-shadow: 0px 2px 4px rgba(0, 0, 0, 0.1);
   }
 `;
 
@@ -110,7 +141,10 @@ const SettingsIcon = styled(Icon)`
 
 const SettingsTabPanel = styled(TabPanel)`
   display: none;
-  margin: 0 0 0 1rem;
+  flex-grow: 1;
+  // BBBModal already pads the outer edge, so only the side next to the tab list gets 3rem.
+  ${({ $noPadding }) => !$noPadding && 'padding-block: 1.5rem; padding-inline: 3rem 1.5rem'};
+  border-left: 1px solid ${colorBorder};
   width: calc(100% / 3 * 2);
 
   [dir="rtl"] & {
@@ -118,14 +152,19 @@ const SettingsTabPanel = styled(TabPanel)`
   }
 
   &.is-selected {
-    display: block;
+    display: flex;
+    flex-direction: column;
   }
 
   @media ${smallOnly} {
     width: 100%;
     margin: 0;
-    padding-left: 1rem;
-    padding-right: 1rem;
+    padding: 0.5rem 0;
+    border: none;
+    height: auto;
+    flex-grow: 1;
+    flex-basis: 0;
+    overflow-x: hidden;
   }
 `;
 

@@ -24,7 +24,6 @@ public class MimeTypeUtils {
     private  static final String PDF = "application/pdf";
     private  static final String JPEG = "image/jpeg";
     private  static final String PNG = "image/png";
-    private  static final String SVG = "image/svg+xml";
     private  static final String WEBP = "image/webp";
 
     // If the following mime-types are changed, please, make sure to also change:
@@ -48,7 +47,6 @@ public class MimeTypeUtils {
             put(FileTypeConstants.JPG, Arrays.asList(JPEG));
             put(FileTypeConstants.JPEG, Arrays.asList(JPEG));
             put(FileTypeConstants.PNG, Arrays.asList(PNG));
-            put(FileTypeConstants.SVG, Arrays.asList(SVG));
             put(FileTypeConstants.WEBP, Arrays.asList(WEBP));
         }
     };
@@ -79,7 +77,7 @@ public class MimeTypeUtils {
     public List<String> getValidMimeTypes() {
         List<String> validMimeTypes = Arrays.asList(XLS, XLSX,
                 DOC, DOCX, PPT, PPTX, ODT, RTF, TXT, ODS, ODP, ODG,
-                PDF, JPEG, PNG, SVG, TIKA_MSOFFICE, TIKA_MSOFFICE_X,
+                PDF, JPEG, PNG, TIKA_MSOFFICE, TIKA_MSOFFICE_X,
                 WEBP
         );
         return validMimeTypes;

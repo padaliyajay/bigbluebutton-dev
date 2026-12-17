@@ -74,7 +74,6 @@ class AnalyticsActor(val includeChat: Boolean) extends Actor with ActorLogging {
       case m: UserDisconnectedFromGlobalAudioMsg             => logMessage(msg)
       case m: AssignPresenterReqMsg                          => logMessage(msg)
       case m: ChangeUserPinStateReqMsg                       => logMessage(msg)
-      case m: UserConnectionAliveReqMsg                      => logMessage(msg)
       case m: ScreenshareRtmpBroadcastStartedVoiceConfEvtMsg => logMessage(msg)
       case m: ScreenshareRtmpBroadcastStoppedVoiceConfEvtMsg => logMessage(msg)
       case m: ScreenshareRtmpBroadcastStartedEvtMsg          => logMessage(msg)
@@ -94,23 +93,16 @@ class AnalyticsActor(val includeChat: Boolean) extends Actor with ActorLogging {
 
       case m: ChangeUserRoleCmdMsg                           => logMessage(msg)
 
-      // Audio groups
-      case m: CreateAudioGroupReqMsg                         => logMessage(msg)
-      case m: AudioGroupCreatedEvtMsg                        => logMessage(msg)
-      case m: DestroyAudioGroupReqMsg                        => logMessage(msg)
-      case m: AudioGroupDestroyedEvtMsg                      => logMessage(msg)
-      case m: GetAudioGroupsReqMsg                           => logMessage(msg)
-      case m: GetAudioGroupsRespMsg                          => logMessage(msg)
-      case m: AudioGroupAddParticipantsReqMsg                => logMessage(msg)
-      case m: AudioGroupParticipantsAddedEvtMsg              => logMessage(msg)
-      case m: AudioGroupRemoveParticipantsReqMsg             => logMessage(msg)
-      case m: AudioGroupParticipantsRemovedEvtMsg            => logMessage(msg)
-      case m: JoinAudioGroupReqMsg                           => logMessage(msg)
-      case m: AudioGroupParticipantJoinedEvtMsg              => logMessage(msg)
-      case m: LeaveAudioGroupReqMsg                          => logMessage(msg)
-      case m: AudioGroupParticipantLeftEvtMsg                => logMessage(msg)
-      case m: AudioGroupUpdateParticipantReqMsg              => logMessage(msg)
-      case m: AudioGroupParticipantUpdatedEvtMsg             => logMessage(msg)
+      // Media groups
+      case m: CreateMediaGroupReqMsg                         => logMessage(msg)
+      case m: MediaGroupCreatedEvtMsg                        => logMessage(msg)
+      case m: MediaGroupUpdatedEvtMsg                        => logMessage(msg)
+      case m: DestroyMediaGroupReqMsg                        => logMessage(msg)
+      case m: MediaGroupDestroyedEvtMsg                      => logMessage(msg)
+      case m: GetMediaGroupsReqMsg                           => logMessage(msg)
+      case m: GetMediaGroupsRespMsg                          => logMessage(msg)
+      case m: SetUserMediaGroupStateReqMsg                   => logMessage(msg)
+      case m: SetUserMediaGroupStateRespMsg                  => logMessage(msg)
 
       // Voice
       case m: UserMutedVoiceEvtMsg =>
@@ -123,6 +115,7 @@ class AnalyticsActor(val includeChat: Boolean) extends Actor with ActorLogging {
       case m: ListenOnlyModeToggledInSfuEvtMsg => logMessage(msg)
       case m: MeetingMutedEvtMsg => logMessage(msg)
       case m: AudioFloorChangedEvtMsg => logMessage(msg)
+      case m: UnmuteRequestAnswerEvtMsg => logMessage(msg)
 
       // LiveKit/RTC
       case m: GenerateLiveKitTokenReqMsg => logMessage(msg)
@@ -154,6 +147,7 @@ class AnalyticsActor(val includeChat: Boolean) extends Actor with ActorLogging {
       //case m: PresentationPageGeneratedEvtMsg => logMessage(msg)
       //case m: ResizeAndMovePagePubMsg => logMessage(msg)
       case m: PresentationConversionUpdateSysPubMsg => logMessage(msg)
+      case m: PresentationConversionStartedSysPubMsg => logMessage(msg)
       case m: PresentationConversionUpdateEvtMsgBody => logMessage(msg)
       case m: PresentationPageCountErrorSysPubMsg => logMessage(msg)
       case m: PresentationPageCountErrorEvtMsg => logMessage(msg)
@@ -169,6 +163,8 @@ class AnalyticsActor(val includeChat: Boolean) extends Actor with ActorLogging {
       case m: SendGroupChatMessageMsg => logChatMessage(msg)
       case m: EditGroupChatMessageReqMsg => logChatMessage(msg)
       case m: DeleteGroupChatMessageReqMsg => logChatMessage(msg)
+      case m: PinGroupChatMessageReqMsg => logChatMessage(msg)
+      case m: UnpinGroupChatMessageReqMsg => logChatMessage(msg)
       case m: SendGroupChatMessageReactionReqMsg => logChatMessage(msg)
       case m: DeleteGroupChatMessageReactionReqMsg => logChatMessage(msg)
       case m: GroupChatMessageBroadcastEvtMsg => logChatMessage(msg)
@@ -184,16 +180,10 @@ class AnalyticsActor(val includeChat: Boolean) extends Actor with ActorLogging {
       // Guest Management
       case m: GuestsWaitingApprovedMsg => logMessage(msg)
       case m: GuestsWaitingApprovedEvtMsg => logMessage(msg)
-      case m: GuestWaitingLeftEvtMsg => logMessage(msg)
-      case m: GuestsWaitingForApprovalEvtMsg => logMessage(msg)
-      case m: UpdatePositionInWaitingQueueReqMsg => logMessage(msg)
-      case m: PosInWaitingQueueUpdatedRespMsg => logMessage(msg)
       case m: SetGuestPolicyCmdMsg => logMessage(msg)
       case m: GuestPolicyChangedEvtMsg => logMessage(msg)
       case m: SetGuestLobbyMessageCmdMsg => logMessage(msg)
-      case m: GuestLobbyMessageChangedEvtMsg => logMessage(msg)
       case m: SetPrivateGuestLobbyMessageCmdMsg => logMessage(msg)
-      case m: PrivateGuestLobbyMsgChangedEvtMsg => logMessage(msg)
 
       // System
       case m: ClientToServerLatencyTracerMsg => traceMessage(msg)
@@ -216,26 +206,17 @@ class AnalyticsActor(val includeChat: Boolean) extends Actor with ActorLogging {
       case m: BroadcastLayoutEvtMsg => logMessage(msg)
 
       // Pads
-      case m: PadCreateGroupCmdMsg => logMessage(msg)
-      case m: PadGroupCreatedEvtMsg => logMessage(msg)
-      case m: PadGroupCreatedRespMsg => logMessage(msg)
-      case m: PadCreateReqMsg => logMessage(msg)
-      case m: PadCreateCmdMsg => logMessage(msg)
-      case m: PadCreatedEvtMsg => logMessage(msg)
+      case m: BNSharedNotesCreatedEvtMsg => logMessage(msg)
+      case m: BNSharedNotesUpdatedEvtMsg => logMessage(msg)
       case m: PadCreatedRespMsg => logMessage(msg)
-      case m: PadCreateSessionReqMsg => logMessage(msg)
-      case m: PadCreateSessionCmdMsg => logMessage(msg)
-      case m: PadSessionCreatedEvtMsg => logMessage(msg)
-      case m: PadSessionCreatedRespMsg => logMessage(msg)
-      case m: PadSessionDeletedSysMsg => logMessage(msg)
-      case m: PadSessionDeletedEvtMsg => logMessage(msg)
-      case m: PadUpdatedSysMsg => logMessage(msg)
-      case m: PadUpdatedEvtMsg => logMessage(msg)
+      // TODO(4.1 etherpad removal, #25720)
       case m: PadUpdatePubMsg => logMessage(msg)
       case m: PadUpdateCmdMsg => logMessage(msg)
 
       // Breakouts
       case m: CreateBreakoutRoomsCmdMsg => logMessage(msg)
+      case m: ChangeUserBreakoutReqMsg => logMessage(msg)
+      case m: UnassignUserFromBreakoutReqMsg => logMessage(msg)
 
       case _ => // ignore message
     }

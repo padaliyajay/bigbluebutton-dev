@@ -2,20 +2,12 @@ export interface Cameras {
   streamId: string;
 }
 
-export interface PresPagesWritable {
-  isCurrentPage: boolean;
-  meetingId: string;
-  pageId: string;
-  presentationId: string;
-  userId: string;
-}
-
 export interface LastBreakoutRoom {
-    breakoutRoomId: string;
+    breakoutRoomMeetingId: string;
     isDefaultName: boolean;
     sequence: number;
     shortName: string;
-    currentlyInRoom: boolean;
+    isUserCurrentlyInRoom: boolean;
     meetingId: string;
     userId: string;
 }
@@ -52,6 +44,7 @@ export interface Voice {
   meetingId: string;
   spoke: boolean;
   startTime: number;
+  requestedUnmuteByMod: boolean;
 }
 
 export interface userLockSettings {
@@ -62,14 +55,17 @@ export interface sessionCurrent {
   enforceLayout: boolean;
 }
 
-export interface Livekit {
-  livekitToken: string;
+export interface LiveKitRoomMembership {
+  roomName: string;
+  purpose: string;
+  token: string | null;
 }
 
 export interface User {
   logoutUrl: string;
   authToken: string;
   userId: string;
+  meetingId: string;
   extId: string;
   name: string;
   nameSortable: string;
@@ -93,6 +89,7 @@ export interface User {
   joinErrorCode: string;
   joinErrorMessage: string;
   inactivityWarningDisplay: boolean;
+  inactivityWarningTimeoutSecs: number;
   joined: boolean;
   loggedOut: boolean;
   mobile?: boolean;
@@ -101,30 +98,45 @@ export interface User {
   voice?: Partial<Voice>;
   locked: boolean;
   registeredAt: string;
-  hasDrawPermissionOnCurrentPage: boolean;
+  requestedUnmuteByMod: boolean;
+  whiteboardWriteAccess: boolean;
   lastBreakoutRoom?: LastBreakoutRoom;
   breakoutRoomsSummary?: BreakoutRoomsSummary;
   cameras: Array<Cameras>;
-  presPagesWritable: Array<PresPagesWritable>;
   speechLocale: string;
   captionLocale: string;
   authed: boolean;
   size: number;
   away: boolean;
   raiseHand: boolean;
+  requestedPresenter?: boolean;
+  raiseHandTime?: string;
   userLockSettings: userLockSettings;
   sessionCurrent: sessionCurrent;
-  livekit?: Livekit;
+  livekitRooms?: LiveKitRoomMembership[];
   meeting: UserMeeting;
+  presPagesWritable: Array<{
+    pageId: string;
+    isCurrentPage: boolean;
+    userId: string;
+  }>;
 }
 
 export interface UserBasicInfo {
   userId: string;
   extId: string;
   name: string;
+  nameSortable: string;
+  bot: boolean;
   isModerator: boolean;
   role: string;
   color: string;
   avatar: string;
   presenter?: boolean;
+}
+
+export interface RaisedHandUser extends Partial<User> {
+  userId: string;
+  name: string;
+  raiseHandTime?: string;
 }

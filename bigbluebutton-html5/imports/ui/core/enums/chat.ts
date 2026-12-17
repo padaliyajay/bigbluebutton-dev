@@ -1,6 +1,8 @@
 export const enum ChatEvents {
   SENT_MESSAGE = 'sentMessage',
   CHAT_FOCUS_MESSAGE_REQUEST = 'ChatFocusMessageRequest',
+  CHAT_KEYBOARD_FOCUS_MESSAGE_REQUEST = 'ChatKeyboardFocusMessageRequest',
+  CHAT_KEYBOARD_FOCUS_MESSAGE_CANCEL = 'ChatKeyboardFocusMessageCancel',
   CHAT_REPLY_INTENTION = 'ChatReplyIntention',
   CHAT_CANCEL_REPLY_INTENTION = 'ChatCancelReplyIntention',
   CHAT_EDIT_REQUEST = 'ChatEditRequest',
@@ -21,10 +23,19 @@ export const enum ChatMessageType {
   BREAKOUT_ROOM = 'breakoutRoomModeratorMsg',
   USER_AWAY_STATUS_MSG = 'userAwayStatusMsg',
   USER_IS_PRESENTER_MSG = 'userIsPresenterMsg',
+  BREAKOUT_CALL_MODERATOR = 'breakoutCallModeratorMsg',
   PLUGIN = 'plugin'
 }
 
-export const SYSTEM_SENDERS = new Set<ChatMessageType>([
+export const MESSAGE_HIGHLIGHT = new Set<ChatMessageType>([
   ChatMessageType.BREAKOUT_ROOM,
   ChatMessageType.API,
+]);
+
+export const SYSTEM_MESSAGES_WITH_HEADERS = new Set<ChatMessageType>([
+  ChatMessageType.BREAKOUT_ROOM,
+  ChatMessageType.API,
+  ChatMessageType.PLUGIN,
+  ChatMessageType.PRESENTATION,
+  ChatMessageType.POLL,
 ]);

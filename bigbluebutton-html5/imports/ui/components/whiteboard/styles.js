@@ -1,8 +1,9 @@
 import styled, { createGlobalStyle } from 'styled-components';
 import { colorOffWhite, colorWhite } from '/imports/ui/stylesheets/styled-components/palette';
+import { lgBorderRadius } from '/imports/ui/stylesheets/styled-components/general';
 
 const TldrawV2GlobalStyle = createGlobalStyle`
-  ${({ isPresenter, hasWBAccess }) => (!isPresenter && hasWBAccess) && `
+  ${({ isPresenter, hasWBAccess, viewerCanPan }) => (!isPresenter && hasWBAccess && !viewerCanPan) && `
     [data-testid="tools.hand"] {
       display: none !important;
     }
@@ -49,6 +50,10 @@ const TldrawV2GlobalStyle = createGlobalStyle`
     outline: none !important;
   }
 
+  .tl-container {
+    border-radius: ${({ isPresenter }) => (isPresenter ? `${lgBorderRadius} ${lgBorderRadius} 0 0` : `${lgBorderRadius}`)};
+  }
+
   .tlui-style-panel__wrapper {
     right: 0px;
     top: -0.35rem;
@@ -64,17 +69,27 @@ const TldrawV2GlobalStyle = createGlobalStyle`
     left: -50px !important;
   }
 
-  ${({ isPresenter, isMultiUserActive }) => !isPresenter && !isMultiUserActive && `
+  ${({ isPresenter, isMultiUserActive, pointerDiameter = 5 }) => {
+    const numericDiameter = Number(pointerDiameter);
+    const safeDiameter = Number.isFinite(numericDiameter) && numericDiameter > 0
+      ? numericDiameter
+      : 5;
+    const scale = safeDiameter / 100;
+    const topOffset = 0;
+    const leftOffset = 0;
+    return !isPresenter && !isMultiUserActive && `
     .tl-cursor use {
-      transform: scale(0.05)!important;
+      transform: scale(${scale})!important;
+      transform-origin: 0 0 !important;
     }
 
     .tl-collaborator__cursor {
       position: absolute !important;
-      left: -7px !important;
-      top: -6px !important;
+      left: ${leftOffset}px !important;
+      top: ${topOffset}px !important;
     }
-  `}
+  `;
+  }}
 
   .tlui-toolbar__extras {
     position: fixed !important;
@@ -216,10 +231,30 @@ const TldrawV2GlobalStyle = createGlobalStyle`
           grid-row: auto / auto !important;
           position: relative !important;
           top: 2px !important;
+          left: 0 !important;
+          right: 0 !important;
+          max-width: 100% !important;
+        }
+
+        .tlui-toolbar,
+        .tlui-toolbar__inner,
+        .tlui-toolbar__left {
+          max-width: 100% !important;
+        }
+
+        .tlui-toolbar__tools {
+          flex-wrap: wrap !important;
+          justify-content: center !important;
+        }
+
+        .tlui-toolbar__tools .tlui-button__tool {
+          width: 30px !important;
+          min-width: 30px !important;
         }
 
         .tlui-toolbar__tools.tlui-toolbar__tools__mobile {
-          height: 30px !important;
+          min-height: 30px !important;
+          height: auto !important;
         }
 
         [data-side="top"][role="dialog"]:has(.tlui-style-panel) {
@@ -230,6 +265,10 @@ const TldrawV2GlobalStyle = createGlobalStyle`
 
     return `.tlui-layout__bottom { top: ${topValue} !important; }${additionalStyles}`;
   }}
+  ${({ hiddenGeoShapes }) => hiddenGeoShapes?.length > 0 && hiddenGeoShapes.map((shape) => `
+    [data-testid="style.geo.${shape}"] { display: none !important; }
+  `).join('')}
+
   [data-darkreader-scheme="dark"] button[data-testid="mobile.styles"] {
     & > div.tlui-icon {
       color: ${colorWhite};

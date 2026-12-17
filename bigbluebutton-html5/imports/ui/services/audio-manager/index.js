@@ -1,12 +1,12 @@
 import Auth from '/imports/ui/services/auth';
-import SIPBridge from '/imports/api/audio/client/bridge/sip';
 import SFUAudioBridge from '/imports/api/audio/client/bridge/sfu-audio-bridge';
 import LiveKitAudioBridge from '/imports/api/audio/client/bridge/livekit';
 import logger from '/imports/startup/client/logger';
 import { notify } from '/imports/ui/services/notification';
 import playAndRetry from '/imports/utils/mediaElementPlayRetry';
-import { monitorAudioConnection } from '/imports/utils/stats';
-import browserInfo from '/imports/utils/browserInfo';
+import {
+  getRTCStatsLogMetadata,
+} from '/imports/utils/stats';
 import {
   DEFAULT_INPUT_DEVICE_ID,
   reloadAudioElement,
@@ -17,17 +17,20 @@ import {
   storeAudioOutputDeviceId,
   getAudioConstraints,
   doGUM,
+  destroyWasmProcessor,
+  isWasmProcessingEnabled,
 } from '/imports/api/audio/client/bridge/service';
 import MediaStreamUtils from '/imports/utils/media-stream-utils';
 import { makeVar } from '@apollo/client';
 import { hasMediaDevicesEventTarget } from '/imports/ui/services/webrtc-base/utils';
 import AudioErrors from '/imports/ui/services/audio-manager/error-codes';
-import GrahqlSubscriptionStore, { stringToHash } from '/imports/ui/core/singletons/subscriptionStore';
-import VOICE_ACTIVITY from '../../core/graphql/queries/whoIsTalking';
+import GrahqlSubscriptionStore, { getSubscriptionHash } from '/imports/ui/core/singletons/subscriptionStore';
+import VOICE_ACTIVITY from '../../core/graphql/queries/voiceActivity';
 import {
   setUserSelectedMicrophone,
   setUserSelectedListenOnly,
 } from '/imports/ui/components/audio/service';
+import { getActiveProviderId } from '/imports/ui/components/audio/audio-processor/service';
 
 const CALL_STATES = {
   STARTED: 'started',
@@ -43,17 +46,6 @@ const BREAKOUT_AUDIO_TRANSFER_STATES = {
   DISCONNECTED: 'disconnected',
   RETURNING: 'returning',
 };
-
-/**
- * Audio status to be filtered in getStats()
- */
-const FILTER_AUDIO_STATS = [
-  'outbound-rtp',
-  'inbound-rtp',
-  'candidate-pair',
-  'local-candidate',
-  'transport',
-];
 
 const checkMediaDevicesTarget = () => {
   if (!hasMediaDevicesEventTarget()) {
@@ -105,6 +97,7 @@ class AudioManager {
       bypassGUM: makeVar(false),
       permissionStatus: makeVar(null),
       transparentListenOnlySupported: makeVar(false),
+      isUsingLiveKit: makeVar(false),
     });
 
     this._inputStream = makeVar(null);
@@ -123,15 +116,26 @@ class AudioManager {
     this._inputStreamInactivityTrackers = new Map();
 
     this.handlePlayElementFailed = this.handlePlayElementFailed.bind(this);
-    this.monitor = this.monitor.bind(this);
     this.isUsingAudio = this.isUsingAudio.bind(this);
     this.callStateCallback = this.callStateCallback.bind(this);
     this.onBeforeUnload = this.onBeforeUnload.bind(this);
     this.handleMediaStreamInactive = this.handleMediaStreamInactive.bind(this);
+    this.onAudioJoining = this.onAudioJoining.bind(this);
 
     window.addEventListener('StopAudioTracks', () => this.forceExitAudio());
     window.addEventListener('beforeunload', this.onBeforeUnload);
     checkMediaDevicesTarget();
+  }
+
+  isBridgeLiveKit() {
+    return this.bridge?.bridgeName === 'livekit';
+  }
+
+  shouldUseLiveKitAudioState() {
+    const livekitConfig = window?.meetingClientSettings?.public?.media?.livekit;
+    const useLiveKitAudioState = livekitConfig?.audio?.useLiveKitAudioState ?? false;
+
+    return this.isUsingLiveKit && useLiveKitAudioState;
   }
 
   onBeforeUnload() {
@@ -166,8 +170,10 @@ class AudioManager {
       logger.warn({
         logCode: 'audiomanager_permission_tracking_failed',
         extraInfo: {
+          bridge: this.bridgeName,
           errorName: error.name,
           errorMessage: error.message,
+          errorStack: error?.stack,
         },
       }, `Failed to track microphone permission status: ${error.message}`);
     };
@@ -180,6 +186,7 @@ class AudioManager {
             logger.debug({
               logCode: 'audiomanager_permission_status_changed',
               extraInfo: {
+                bridge: this.bridgeName,
                 newStatus: status.state,
               },
             }, `Microphone permission status changed: ${status.state}`);
@@ -201,16 +208,16 @@ class AudioManager {
           this.outputDeviceId = cachedId;
         })
         .catch((error) => {
-          logger.warn(
-            {
-              logCode: 'audiomanager_output_device_storage_failed',
-              extraInfo: {
-                deviceId: cachedId,
-                errorMessage: error.message,
-              },
+          logger.warn({
+            logCode: 'audiomanager_output_device_storage_failed',
+            extraInfo: {
+              bridge: this.bridgeName,
+              deviceId: cachedId,
+              errorMessage: error.message,
+              errorName: error.name,
+              errorStack: error?.stack,
             },
-            `Failed to apply output audio device from storage: ${error.message}`
-          );
+          }, `Failed to apply output audio device from storage: ${error.message}`);
         });
     }
   }
@@ -300,8 +307,10 @@ class AudioManager {
       logger.warn({
         logCode: 'audiomanager_enumerate_devices_failed',
         extraInfo: {
+          bridge: this.bridgeName,
           errorName: error.name,
           errorMessage: error.message,
+          errorStack: error?.stack,
         },
       }, `Audio manager: error enumerating devices - {${error.name}: ${error.message}}`);
 
@@ -325,9 +334,7 @@ class AudioManager {
     // Observe voice activity changes to update any relevant *local* states
     // (see onVoiceUserChanges)
     if (!this._voiceActivityObserver) {
-      const subHash = stringToHash(JSON.stringify({
-        subscription: VOICE_ACTIVITY,
-      }));
+      const subHash = getSubscriptionHash(VOICE_ACTIVITY);
       this._voiceActivityObserver = GrahqlSubscriptionStore.makeSubscription(VOICE_ACTIVITY);
       window.addEventListener('graphqlSubscription', (e) => {
         const { subscriptionHash, response } = e.detail;
@@ -350,8 +357,12 @@ class AudioManager {
     this.loadBridges(bridges, userData);
     this._applyCachedOutputDeviceId();
     this.transparentListenOnlySupported = this.supportsTransparentListenOnly();
+    this.isUsingLiveKit = this.isBridgeLiveKit();
     this.audioEventHandler = audioEventHandler;
-    this.observeVoiceActivity();
+
+    // Only observe GraphQL voice activity if not using LiveKit's audio state
+    if (!this.shouldUseLiveKitAudioState()) this.observeVoiceActivity();
+
     this.initialized = true;
   }
 
@@ -368,8 +379,8 @@ class AudioManager {
 
     const { fullAudioBridge, listenOnlyBridge } = bridges;
 
-    let FullAudioBridge = SFUAudioBridge;
-    let ListenOnlyBridge = SFUAudioBridge;
+    let FullAudioBridge = LiveKitAudioBridge;
+    let ListenOnlyBridge = LiveKitAudioBridge;
 
     switch (fullAudioBridge) {
       case 'bbb-webrtc-sfu':
@@ -378,9 +389,6 @@ class AudioManager {
         break;
       case 'livekit':
         FullAudioBridge = LiveKitAudioBridge;
-        break;
-      case 'sip':
-        FullAudioBridge = SIPBridge;
         break;
       default:
         logger.warn({
@@ -398,9 +406,6 @@ class AudioManager {
         break;
       case 'livekit':
         ListenOnlyBridge = LiveKitAudioBridge;
-        break;
-      case 'sip':
-        ListenOnlyBridge = SIPBridge;
         break;
       default:
         logger.warn({
@@ -456,56 +461,11 @@ class AudioManager {
     });
   }
 
-  async trickleIce() {
-    const { isFirefox, isIe, isSafari } = browserInfo;
-
-    if (
-      !this.listenOnlyBridge ||
-      typeof this.listenOnlyBridge.trickleIce !== 'function' ||
-      isFirefox ||
-      isIe ||
-      isSafari
-    ) {
-      return [];
-    }
-
-    if (this.validIceCandidates && this.validIceCandidates.length) {
-      logger.info(
-        { logCode: 'audiomanager_trickle_ice_reuse_candidate' },
-        'Reusing trickle ICE information before activating microphone'
-      );
-      return this.validIceCandidates;
-    }
-
-    logger.info(
-      { logCode: 'audiomanager_trickle_ice_get_local_candidate' },
-      'Performing trickle ICE before activating microphone'
-    );
-
-    try {
-      this.validIceCandidates = await this.listenOnlyBridge.trickleIce();
-      return this.validIceCandidates;
-    } catch (error) {
-      logger.error(
-        {
-          logCode: 'audiomanager_trickle_ice_failed',
-          extraInfo: {
-            errorName: error.name,
-            errorMessage: error.message,
-          },
-        },
-        `Trickle ICE before activating microphone failed: ${error.message}`
-      );
-      return [];
-    }
-  }
-
   joinMicrophone({ muted }) {
     this.isListenOnly = false;
     this.isEchoTest = false;
 
-    return this.onAudioJoining
-      .bind(this)()
+    return this.onAudioJoining({ muted })
       .then(() => {
         const callOptions = {
           isListenOnly: false,
@@ -524,22 +484,13 @@ class AudioManager {
 
     const MEDIA = window.meetingClientSettings.public.media;
     const ECHO_TEST_NUMBER = MEDIA.echoTestNumber;
-    const EXPERIMENTAL_USE_KMS_TRICKLE_ICE_FOR_MICROPHONE =
-    window.meetingClientSettings.public.app.experimentalUseKmsTrickleIceForMicrophone;
 
-    return this.onAudioJoining
-      .bind(this)()
-      .then(async () => {
-        let validIceCandidates = [];
-        if (EXPERIMENTAL_USE_KMS_TRICKLE_ICE_FOR_MICROPHONE) {
-          validIceCandidates = await this.trickleIce();
-        }
-
+    return this.onAudioJoining({ muted })
+      .then(() => {
         const callOptions = {
           isListenOnly: false,
           extension: ECHO_TEST_NUMBER,
           inputStream: this.inputStream,
-          validIceCandidates,
           bypassGUM: this.shouldBypassGUM(),
           muted,
         };
@@ -556,6 +507,18 @@ class AudioManager {
 
   async joinAudio(callOptions, callStateCallback) {
     window.addEventListener('audioPlayFailed', this.handlePlayElementFailed);
+
+    logger.info({
+      logCode: 'audio_joining',
+      extraInfo: {
+        bridge: this.bridgeName,
+        inputDeviceId: this.inputDeviceId,
+        inputDevices: this.inputDevicesJSON,
+        outputDeviceId: this.outputDeviceId,
+        outputDevices: this.outputDevicesJSON,
+        isListenOnly: this.isListenOnly,
+      },
+    }, 'Joining audio');
 
     const enumDevicesIfNecessary = () => {
       // If we don't have I/O devices yet (e.g.: skipCheck/Echo), enumerate
@@ -576,7 +539,7 @@ class AudioManager {
         && !callOptions.isListenOnly) {
         const constraints = getAudioConstraints({ deviceId: this?.bridge?.inputDeviceId });
 
-        this.inputStream = await doGUM({ audio: constraints }, true);
+        this.inputStream = await doGUM({ audio: constraints }, { retryOnFailure: true });
         await enumDevicesIfNecessary();
 
         // eslint-disable-next-line no-param-reassign
@@ -605,6 +568,7 @@ class AudioManager {
         logCode: 'audio_join_failure',
         extraInfo: {
           secondsToAudioFailure,
+          bridge: this.bridgeName,
           errorName: error.name,
           errorMessage: error.message,
           errorStack: error?.stack,
@@ -640,7 +604,7 @@ class AudioManager {
 
     logger.info({
       logCode: 'audiomanager_join_listenonly',
-      extraInfo: { logType: 'user_action' },
+      extraInfo: { logType: 'user_action', bridge: this.bridgeName },
     }, 'user requested to connect to audio conference as listen only');
 
     // If the bridge supports transparent listen-only, we set the placeholder
@@ -650,7 +614,7 @@ class AudioManager {
       this.inputDeviceId = 'listen-only';
     }
 
-    return this.onAudioJoining.bind(this)()
+    return this.onAudioJoining({ muted: true })
       .then(() => {
         const callOptions = {
           isListenOnly: true,
@@ -661,9 +625,9 @@ class AudioManager {
       });
   }
 
-  onAudioJoining() {
+  onAudioJoining({ muted } = {}) {
     this.isConnecting = true;
-    this.isMuted = true;
+    this.isMuted = (typeof muted === 'boolean') ? muted : true;
     this.error = false;
     // Ensure the local mute state (this.isMuted) is aligned with the initial
     // placeholder value before joining audio.
@@ -698,9 +662,32 @@ class AudioManager {
     return this.bridge.transferCall(this.onAudioJoin.bind(this));
   }
 
-  onVoiceUserChanges(fields = {}) {
-    if (fields.muted !== undefined && fields.muted !== this.isMuted) {
-      this.isMuted = fields.muted;
+  onVoiceUserChanges({
+    leftVoiceConf,
+    muted,
+    talking,
+  } = {}) {
+    // When using LiveKit audio state, mute/talking states are derived
+    // via the useAudioManagerStateSync hook, which pulls data from the unified
+    // audio state hooks (useWhoIsUnmuted and useWhoIsTalking).
+    if (this.shouldUseLiveKitAudioState()) return;
+
+    let newMuteState;
+
+    // On the FreeSWITCH bridge a voice-conf leave means a transfer may be under
+    // way, so the user is unmuted. Under LiveKit it can only be a reconnect or a
+    // disconnect, and the event carries no observed voice state at all: akka
+    // builds it from an empty voice user, whose mute field is a hard-coded
+    // placeholder. Neither half of it says anything about this user, so the
+    // whole event is ignored rather than just its unmute.
+    if (leftVoiceConf !== undefined && leftVoiceConf) {
+      if (!this.isUsingLiveKit) newMuteState = false;
+    } else if (muted !== undefined && muted !== this.isMuted) {
+      newMuteState = muted;
+    }
+
+    if (newMuteState !== undefined && newMuteState !== this.isMuted) {
+      this.isMuted = newMuteState;
 
       if (this.isMuted) {
         this.mute();
@@ -709,8 +696,8 @@ class AudioManager {
       }
     }
 
-    if (fields.talking !== undefined && fields.talking !== this.isTalking) {
-      this.isTalking = fields.talking;
+    if (talking !== undefined && talking !== this.isTalking) {
+      this.isTalking = talking;
     }
 
     if (this.isMuted) {
@@ -723,7 +710,6 @@ class AudioManager {
     this.isDeafened = deafened;
     this.isConnecting = false;
     this.isHangingUp = false;
-    const STATS = window.meetingClientSettings.public.stats;
 
     // If the user is deafened, we don't want to proceed any further until
     // undeafened. Callers that specify deafened = true should handle this case
@@ -748,8 +734,11 @@ class AudioManager {
       // eg, there's no default/pre-set deviceId ('') and the browser's
       // default device has been altered by the user (browser default != system's
       // default).
+      const previousDeviceId = this.inputDeviceId;
+      let extractedDeviceId = null;
+
       if (this.inputStream) {
-        const extractedDeviceId = MediaStreamUtils.extractDeviceIdFromStream(
+        extractedDeviceId = MediaStreamUtils.extractDeviceIdFromStream(
           this.inputStream,
           'audio',
         );
@@ -757,6 +746,18 @@ class AudioManager {
           this.changeInputDevice(extractedDeviceId);
         }
       }
+
+      logger.debug({
+        logCode: 'audiomanager_onaudiojoin_device_extraction',
+        extraInfo: {
+          bridge: this.bridgeName,
+          extractedDeviceId: extractedDeviceId ?? 'N/A',
+          previousDeviceId: previousDeviceId ?? 'N/A',
+          finalDeviceId: this.inputDeviceId ?? 'N/A',
+          streamData: MediaStreamUtils.getMediaStreamLogData(this.inputStream),
+          wasmProcessingEnabled: isWasmProcessingEnabled(),
+        },
+      }, `onAudioJoin: device ID extraction finished: ${extractedDeviceId}`);
       // Audio joined successfully - add device IDs to session storage so they
       // can be re-used on refreshes/other sessions
       storeAudioInputDeviceId(this.inputDeviceId);
@@ -764,31 +765,40 @@ class AudioManager {
       logger.warn({
         logCode: 'audiomanager_device_enforce_failed',
         extraInfo: {
+          bridge: this.bridgeName,
           errorName: error.name,
           errorMessage: error.message,
+          errorStack: error?.stack,
           inputDeviceId: this.inputDeviceId,
           outputDeviceId: this.outputDeviceId,
         },
       }, `Failed to enforce input/output devices: ${error.message}`);
+    } finally {
+      this.setSenderTrackEnabled(!this.isMuted);
     }
 
     if (!this.isEchoTest) {
       const secondsToActivateAudio = this._calculateAudioJoinTime();
 
       this.notify(this.intl.formatMessage(this.messages.info.JOINED_AUDIO));
-      logger.info({
-        logCode: 'audio_joined',
-        extraInfo: {
-          secondsToActivateAudio,
-          inputDeviceId: this.inputDeviceId,
-          inputDevices: this.inputDevicesJSON,
-          outputDeviceId: this.outputDeviceId,
-          outputDevices: this.outputDevicesJSON,
-          isListenOnly: this.isListenOnly,
-        },
-      }, 'Audio Joined');
-
-      if (STATS.enabled) this.monitor();
+      this.getStats().then((stats) => {
+        logger.info({
+          logCode: 'audio_joined',
+          extraInfo: {
+            secondsToActivateAudio,
+            bridge: this.bridgeName,
+            inputDeviceId: this.inputDeviceId,
+            inputDevices: this.inputDevicesJSON,
+            outputDeviceId: this.outputDeviceId,
+            outputDevices: this.outputDevicesJSON,
+            isListenOnly: this.isListenOnly,
+            stats: getRTCStatsLogMetadata(stats),
+            clientSessionNumber: this.bridge.clientSessionNumber,
+            wasmProcessingEnabled: isWasmProcessingEnabled(),
+            wasmProcessingProvider: getActiveProviderId(),
+          },
+        }, 'Audio Joined');
+      });
       this.audioEventHandler({
         name: 'started',
         isListenOnly: this.isListenOnly,
@@ -851,7 +861,9 @@ class AudioManager {
         bridgeError,
         silenceNotifications,
         bridge,
+        stats = {},
       } = response;
+
       if (status === STARTED) {
         this.isReconnecting = false;
         this.onAudioJoin();
@@ -866,11 +878,14 @@ class AudioManager {
         logger.info({
           logCode: 'audio_ended',
           extraInfo: {
+            bridge: this.bridgeName,
             inputDeviceId: this.inputDeviceId,
             inputDevices: this.inputDevicesJSON,
             outputDeviceId: this.outputDeviceId,
             outputDevices: this.outputDevicesJSON,
             isListenOnly: this.isListenOnly,
+            wasmProcessingEnabled: isWasmProcessingEnabled(),
+            wasmProcessingProvider: getActiveProviderId(),
           },
         }, 'Audio ended without issue');
       } else if (status === FAILED) {
@@ -895,6 +910,7 @@ class AudioManager {
             outputDeviceId: this.outputDeviceId,
             outputDevices: this.outputDevicesJSON,
             isListenOnly: this.isListenOnly,
+            stats,
           },
         }, `Audio error - errorCode=${error}, cause=${bridgeError}`);
 
@@ -916,6 +932,7 @@ class AudioManager {
             inputDeviceId: this.inputDeviceId,
             outputDeviceId: this.outputDeviceId,
             isListenOnly: this.isListenOnly,
+            stats,
           },
         }, 'Attempting to reconnect audio');
         this.notify(
@@ -951,6 +968,7 @@ class AudioManager {
     logger.warn({
       logCode: 'audiomanager_stream_inactive',
       extraInfo: {
+        bridge: this.bridgeName,
         currentStreamData: MediaStreamUtils.getMediaStreamLogData(this.inputStream),
         streamData: MediaStreamUtils.getMediaStreamLogData(stream),
       },
@@ -965,10 +983,13 @@ class AudioManager {
           logger.error({
             logCode: 'audiomanager_stream_inactive_device_reset_failed',
             extraInfo: {
+              bridge: this.bridgeName,
               errorName: error.name,
               errorMessage: error.message,
+              errorStack: error?.stack,
             },
           }, `Failed to reset input device after stream became inactive: ${error.message}`);
+          notify(this.intl.formatMessage(this.messages.error.DEVICE_CHANGE_FAILED), 'error');
         });
       }
     }
@@ -1015,8 +1036,10 @@ class AudioManager {
       logger.error({
         logCode: 'audiomanager_stream_termination_tracking_failed',
         extraInfo: {
+          bridge: this.bridgeName,
           errorName: error.name,
           errorMessage: error.message,
+          errorStack: error?.stack,
         },
       }, `Failed to track stream termination - {${error.name}: ${error.message}}`);
     }
@@ -1030,6 +1053,7 @@ class AudioManager {
     logger.debug({
       logCode: 'audiomanager_input_device_change',
       extraInfo: {
+        bridge: this.bridgeName,
         deviceId: currentDeviceId,
         newDeviceId: deviceId || 'none',
       },
@@ -1040,37 +1064,78 @@ class AudioManager {
 
   liveChangeInputDevice(deviceId) {
     const currentDeviceId = this.inputDeviceId ?? 'none';
+    const prevInputStream = this.inputStream;
+    const updateInputDevice = () => {
+      const extractedDeviceId = MediaStreamUtils.extractDeviceIdFromStream(
+        this.inputStream,
+        'audio',
+      );
+
+      if (extractedDeviceId && extractedDeviceId !== this.inputDeviceId) {
+        this.changeInputDevice(extractedDeviceId);
+      }
+
+      return this.inputDeviceId;
+    };
+
     // we force stream to be null, so MutedAlert will deallocate it and
     // a new one will be created for the new stream
     this.inputStream = null;
+
     return this.bridge
       .liveChangeInputDevice(deviceId)
       .then((stream) => {
         this.inputStream = stream;
-        const extractedDeviceId = MediaStreamUtils.extractDeviceIdFromStream(
-          this.inputStream,
-          'audio',
-        );
-        if (extractedDeviceId && extractedDeviceId !== this.inputDeviceId) {
-          this.changeInputDevice(extractedDeviceId);
+        // Clean up any previous WASM processor now that the switch succeeded.
+        if (prevInputStream && prevInputStream.id !== stream?.id) {
+          destroyWasmProcessor(prevInputStream);
         }
+
         // Live input device change - add device ID to session storage so it
         // can be re-used on refreshes/other sessions
-        storeAudioInputDeviceId(extractedDeviceId);
-        if (this.isMuted) this.setSenderTrackEnabled(false);
+        const newDeviceId = updateInputDevice();
+        // Only store successfully changed device IDs. In case of failures,
+        // cleanup in case of failures is done elsewhere (see doGUM)
+        storeAudioInputDeviceId(newDeviceId);
+
+        logger.debug({
+          logCode: 'audiomanager_live_change_input_result',
+          extraInfo: {
+            bridge: this.bridgeName,
+            requestedDeviceId: deviceId,
+            previousDeviceId: currentDeviceId,
+            resolvedDeviceId: newDeviceId,
+            streamData: MediaStreamUtils.getMediaStreamLogData(this.inputStream),
+            wasmProcessingEnabled: isWasmProcessingEnabled(),
+          },
+        }, `liveChangeInputDevice completed: ${newDeviceId}`);
+
+        this.setSenderTrackEnabled(!this.isMuted);
       })
       .catch((error) => {
         logger.error({
           logCode: 'audiomanager_input_live_device_change_failure',
           extraInfo: {
+            bridge: this.bridgeName,
             errorName: error.name,
             errorMessage: error.message,
+            errorStack: error?.stack,
             deviceId: currentDeviceId,
             newDeviceId: deviceId,
             inputDevices: this.inputDevicesJSON,
           },
         }, `Input device live change failed - {${error.name}: ${error.message}}`);
+        // Recover input stream from whatever is left in the bridge
+        this.inputStream = this.bridge ? this.bridge.inputStream : this.inputStream;
+        // Clean up the previous stream's WASM processor if it differs from
+        // what the bridge rolled back to (avoids orphaned AudioContexts).
+        if (prevInputStream && (prevInputStream.id !== this.inputStream?.id)) {
+          destroyWasmProcessor(prevInputStream);
+        }
 
+        // Rollback input device ID
+        updateInputDevice();
+        this.setSenderTrackEnabled(!this.isMuted);
         throw error;
       });
   }
@@ -1098,6 +1163,7 @@ class AudioManager {
         logger.debug({
           logCode: 'audiomanager_output_device_change',
           extraInfo: {
+            bridge: this.bridgeName,
             deviceId: currentDeviceId,
             newDeviceId: deviceId,
           },
@@ -1113,8 +1179,10 @@ class AudioManager {
         logger.error({
           logCode: 'audiomanager_output_device_change_failure',
           extraInfo: {
+            bridge: this.bridgeName,
             errorName: error.name,
             errorMessage: error.message,
+            errorStack: error?.stack,
             deviceId: currentDeviceId,
             newDeviceId: targetDeviceId,
             outputDevices: this.outputDevicesJSON,
@@ -1141,6 +1209,10 @@ class AudioManager {
 
   get bridge() {
     return this.isListenOnly ? this.listenOnlyBridge : this.fullAudioBridge;
+  }
+
+  get bridgeName() {
+    return this.bridge?.bridgeName;
   }
 
   set inputStream(stream) {
@@ -1225,11 +1297,6 @@ class AudioManager {
     notify(message, error ? 'error' : 'info', audioIcon);
   }
 
-  monitor() {
-    const peer = this.bridge.getPeerConnection();
-    monitorAudioConnection(peer);
-  }
-
   handleAllowAutoplay() {
     window.removeEventListener('audioPlayFailed', this.handlePlayElementFailed);
 
@@ -1283,6 +1350,9 @@ class AudioManager {
       // disrupting the join flow.
       logger.info({
         logCode: 'audiomanager_autoplay_prompt',
+        extraInfo: {
+          bridge: this.bridgeName,
+        },
       }, 'Prompting user for action to play listen only media');
       this.callStateCallback({
         status: AUTOPLAY_BLOCKED,
@@ -1318,7 +1388,7 @@ class AudioManager {
 
     if (outputDeviceId && typeof audioAlert.setSinkId === 'function') {
       return audioAlert
-        .setSinkId(outputDeviceId)
+        .setSinkId(outputDeviceId || 'default')
         .then(() => AudioManager.playAudioElement(audioAlert));
     }
 
@@ -1326,165 +1396,32 @@ class AudioManager {
   }
 
   async updateAudioConstraints(constraints) {
+    const prevInputStream = this.inputStream;
+
     await this.bridge.updateAudioConstraints(constraints);
-  }
+    this.inputStream = this.bridge ? this.bridge.inputStream : this.inputStream;
 
-  /**
-   * Get the info about candidate-pair that is being used by the current peer.
-   * For firefox, or any other browser that doesn't support iceTransport
-   * property of RTCDtlsTransport, we retrieve the selected local candidate
-   * by looking into stats returned from getStats() api. For other browsers,
-   * we should use getSelectedCandidatePairFromPeer instead, because it has
-   * relatedAddress and relatedPort information about local candidate.
-   *
-   * @param {Object} stats object returned by getStats() api
-   * @returns An Object of type RTCIceCandidatePairStats containing information
-   *          about the candidate-pair being used by the peer.
-   *
-   * For firefox, we can use the 'selected' flag to find the candidate pair
-   * being used, while in chrome we can retrieved the selected pair
-   * by looking for the corresponding transport of the active peer.
-   * For more information see:
-   * https://www.w3.org/TR/webrtc-stats/#dom-rtcicecandidatepairstats
-   * and
-   * https://developer.mozilla.org/en-US/docs/Web/API/RTCIceCandidatePairStats/selected#value
-   */
-  static getSelectedCandidatePairFromStats(stats) {
-    if (!stats || typeof stats !== 'object') return null;
+    logger.info({
+      logCode: 'audio_constraints_updated',
+      extraInfo: {
+        bridge: this.bridgeName,
+        inputDeviceId: this.inputDeviceId,
+        inputDevices: this.inputDevicesJSON,
+        outputDeviceId: this.outputDeviceId,
+        outputDevices: this.outputDevicesJSON,
+        clientSessionNumber: this.bridge.clientSessionNumber,
+        streamData: MediaStreamUtils.getMediaStreamLogData(this.inputStream),
+        wasmProcessingEnabled: isWasmProcessingEnabled(),
+        wasmProcessingProvider: getActiveProviderId(),
+      },
+    });
 
-    const transport = Object.values(stats).find((stat) => stat.type === 'transport') || {};
-
-    return Object.values(stats).find(
-      (stat) =>
-        stat.type === 'candidate-pair' &&
-        stat.nominated &&
-        (stat.selected || stat.id === transport.selectedCandidatePairId)
-    );
-  }
-
-  /**
-   * Get the info about candidate-pair that is being used by the current peer.
-   * This function's return value (RTCIceCandidatePair object ) is different
-   * from getSelectedCandidatePairFromStats (RTCIceCandidatePairStats object).
-   * The information returned here contains the relatedAddress and relatedPort
-   * fields (only for candidates that are derived from another candidate, for
-   * host candidates, these fields are null). These field can be helpful for
-   * debugging network issues. For all the browsers that support iceTransport
-   * field of RTCDtlsTransport, we use this function as default to retrieve
-   * information about current selected-pair. For other browsers we retrieve it
-   * from getSelectedCandidatePairFromStats
-   *
-   * @returns {Object} An RTCIceCandidatePair represented the selected
-   *                   candidate-pair of the active peer.
-   *
-   * For more info see:
-   * https://www.w3.org/TR/webrtc/#dom-rtcicecandidatepair
-   * and
-   * https://developer.mozilla.org/en-US/docs/Web/API/RTCIceCandidatePair
-   * and
-   * https://developer.mozilla.org/en-US/docs/Web/API/RTCDtlsTransport
-   */
-  getSelectedCandidatePairFromPeer() {
-    if (!this.bridge) return null;
-
-    const peer = this.bridge.getPeerConnection();
-
-    if (!peer) return null;
-
-    let selectedPair = null;
-
-    const receivers = peer.getReceivers();
-    if (
-      receivers &&
-      receivers[0] &&
-      receivers[0].transport &&
-      receivers[0].transport.iceTransport &&
-      typeof receivers[0].transport.iceTransport.getSelectedCandidatePair === 'function'
-    ) {
-      selectedPair = receivers[0].transport.iceTransport.getSelectedCandidatePair();
+    // Bridges may re-acquire the stream when doing this. Cleanup is in order if
+    // applicable (i.e.: old one is stale, compare via id).
+    if (prevInputStream && (prevInputStream.id !== this.inputStream?.id)) {
+      destroyWasmProcessor(prevInputStream);
+      MediaStreamUtils.stopMediaStreamTracks(prevInputStream);
     }
-
-    return selectedPair;
-  }
-
-  /**
-   * Gets the selected local-candidate information. For browsers that support
-   * iceTransport property (see getSelectedCandidatePairFromPeer) we get this
-   * info from peer, otherwise we retrieve this information from getStats() api
-   *
-   * @param {Object} [stats] The status object returned from getStats() api
-   * @returns {Object} An Object containing the information about the
-   *                   local-candidate. For browsers that support iceTransport
-   *                   property, the object's type is RCIceCandidate. A
-   *                   RTCIceCandidateStats is returned, otherwise.
-   *
-   * For more info see:
-   * https://www.w3.org/TR/webrtc/#dom-rtcicecandidate
-   * and
-   * https://www.w3.org/TR/webrtc-stats/#dom-rtcicecandidatestats
-   *
-   */
-  getSelectedLocalCandidate(stats) {
-    let selectedPair = this.getSelectedCandidatePairFromPeer();
-
-    if (selectedPair) return selectedPair.local;
-
-    if (!stats) return null;
-
-    selectedPair = AudioManager.getSelectedCandidatePairFromStats(stats);
-
-    if (selectedPair) return stats[selectedPair.localCandidateId];
-
-    return null;
-  }
-
-  /**
-   * Gets the information about private/public ip address from peer
-   * stats. The information retrieved from selected pair from the current
-   * RTCIceTransport and returned in a new Object with format:
-   * {
-   *   address: String,
-   *   relatedAddress: String,
-   *   port: Number,
-   *   relatedPort: Number,
-   *   candidateType: String,
-   *   selectedLocalCandidate: Object,
-   * }
-   *
-   * If users isn't behind NAT, relatedAddress and relatedPort may be null.
-   *
-   * @returns An Object containing the information about private/public IP
-   *          addresses and ports.
-   *
-   * For more information see:
-   * https://www.w3.org/TR/webrtc-stats/#dom-rtcicecandidatepairstats
-   * and
-   * https://www.w3.org/TR/webrtc-stats/#dom-rtcicecandidatestats
-   * and
-   * https://www.w3.org/TR/webrtc/#rtcicecandidatetype-enum
-   */
-  async getInternalExternalIpAddresses(stats) {
-    let transports = {};
-
-    if (stats) {
-      const selectedLocalCandidate = this.getSelectedLocalCandidate(stats);
-
-      if (!selectedLocalCandidate) return transports;
-
-      const candidateType = selectedLocalCandidate.candidateType || selectedLocalCandidate.type;
-
-      transports = {
-        isUsingTurn: candidateType === 'relay',
-        address: selectedLocalCandidate.address,
-        relatedAddress: selectedLocalCandidate.relatedAddress,
-        port: selectedLocalCandidate.port,
-        relatedPort: selectedLocalCandidate.relatedPort,
-        candidateType,
-        selectedLocalCandidate,
-      };
-    }
-
-    return transports;
   }
 
   /**
@@ -1492,7 +1429,10 @@ class AudioManager {
    * We filter the status based on FILTER_AUDIO_STATS constant.
    * We also append to the returned object the information about peer's
    * transport. This transport information is retrieved by
-   * getInternalExternalIpAddressesFromPeer().
+   * getTransportStatsFromPeer().
+   *
+   * @param [additionalStatsTypes] - A list of additional stats types to be included
+   * in the parsing.
    *
    * @returns An Object containing the status about the active audio peer.
    *
@@ -1501,35 +1441,23 @@ class AudioManager {
    * and
    * https://developer.mozilla.org/en-US/docs/Web/API/RTCStatsReport
    */
-  async getStats() {
+  async getStats(additionalStatsTypes = []) {
     if (!this.bridge) return null;
 
-    let stats = null;
+    try {
+      const processedStats = await this.bridge.getStats(additionalStatsTypes);
 
-    if (typeof this.bridge.getStats === 'function') {
-      stats = await this.bridge.getStats();
-    } else {
-      const peer = this.bridge.getPeerConnection();
-
-      if (!peer) return null;
-
-      stats = await peer.getStats();
+      return processedStats;
+    } catch (error) {
+      logger.debug({
+        logCode: 'audiomanager_get_stats_failed',
+        extraInfo: {
+          errorName: error.name,
+          errorMessage: error.message,
+        },
+      }, `Failed to get audio stats: ${error.message}`);
+      return null;
     }
-
-    if (!stats) return null;
-
-    const audioStats = {};
-
-    stats.forEach((stat) => {
-      if (FILTER_AUDIO_STATS.includes(stat.type)
-        && (!stat.kind || stat.kind === 'audio')) {
-        audioStats[stat.id] = stat;
-      }
-    });
-
-    const transportStats = await this.getInternalExternalIpAddresses(audioStats);
-
-    return { transportStats, ...audioStats };
   }
 }
 

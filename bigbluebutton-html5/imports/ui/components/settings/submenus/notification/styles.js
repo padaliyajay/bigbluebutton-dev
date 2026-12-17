@@ -15,13 +15,11 @@ const FormElement = styled(Styled.FormElement)``;
 
 const FormElementRight = styled(Styled.FormElementRight)``;
 
-const FormElementCenter = styled(Styled.FormElementCenter)``;
-
 const Label = styled(Styled.Label)``;
 
 const ColHeading = styled(Styled.Col)`
   display: block;
-  text-align: center;
+  text-align: end;
   font-size: 0.9rem;
   margin-bottom: 0.5rem;
   font-weight: bold;
@@ -35,7 +33,6 @@ export default {
   Col,
   FormElement,
   FormElementRight,
-  FormElementCenter,
   Label,
   ColHeading,
 };

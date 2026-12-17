@@ -1,14 +1,23 @@
 import { makeVar, ReactiveVar } from '@apollo/client';
 import logger from '/imports/startup/client/logger';
 import { User } from '/imports/ui/Types/user';
+import { StorageData } from '/imports/ui/services/storage/observable';
 
 type NetworkData = {
   ready: boolean;
-  user: User;
+  user: {
+    time: Date;
+    username: StorageData | undefined;
+    meeting_name: StorageData | undefined;
+    meeting_id: StorageData | undefined;
+    connection_id: StorageData;
+    user_id: StorageData | undefined;
+    extern_user_id: StorageData | undefined;
+  },
   audio: {
     audioCurrentUploadRate: number;
     audioCurrentDownloadRate: number;
-    jitter: number;
+    jitter: number | string;
     packetsLost: number;
     transportStats: Record<string, unknown>;
   },
@@ -39,7 +48,21 @@ class ConnectionStatus {
 
   private rttValue = makeVar(0);
 
+  private minRtt: number = Infinity;
+
+  public setMinRtt(value: number): void {
+    this.minRtt = value;
+  }
+
+  public getMinRtt(): number {
+    return this.minRtt;
+  }
+
   private subscriptionFailed = makeVar(false);
+
+  // Set when the server refuses a subscription because this connection holds the maximum
+  // allowed. Nothing new can load until the client reconnects, so it stays set until reload.
+  private subscriptionLimitReached = makeVar(false);
 
   // @ts-ignore
   private networkData: ReactiveVar<NetworkData> = makeVar({
@@ -278,6 +301,17 @@ class ConnectionStatus {
 
   public getSubscriptionFailedVar() {
     return this.subscriptionFailed;
+  }
+
+  public setSubscriptionLimitReached(): void {
+    if (!this.subscriptionLimitReached()) {
+      logger.warn({ logCode: 'stats_subscription_limit_reached' }, 'Subscription refused: concurrent subscription limit reached');
+      this.subscriptionLimitReached(true);
+    }
+  }
+
+  public getSubscriptionLimitReachedVar() {
+    return this.subscriptionLimitReached;
   }
 
   public addUserNetworkHistory(

@@ -3,32 +3,37 @@ package org.bigbluebutton.endpoint.redis
 import org.apache.pekko.actor.{Actor, ActorLogging, ActorSystem, Props}
 import org.bigbluebutton.common2.domain.PresentationVO
 import org.bigbluebutton.common2.msgs._
+import com.fasterxml.jackson.annotation.JsonIgnore
 import org.bigbluebutton.common2.util.JsonUtil
 import org.bigbluebutton.core.OutMessageGateway
 import org.bigbluebutton.core.apps.groupchats.GroupChatApp
+import org.bigbluebutton.core.db.UserActivityDAO
 import org.bigbluebutton.core.models._
 import org.bigbluebutton.core2.message.senders.MsgBuilder
 
 import java.security.MessageDigest
+import scala.annotation.meta.field
 import scala.concurrent.duration._
 import scala.concurrent._
 import ExecutionContext.Implicits.global
+import scala.util.control.NonFatal
 
 case object SendPeriodicReport
 
 case class Meeting(
-  intId: String,
-  extId: String,
-  name:  String,
-  downloadSessionDataEnabled: Boolean,
-  other: Map[String, String] = Map(),
-  users: Map[String, User] = Map(),
-  genericDataTitles: Vector[String],
-  polls: Map[String, Poll] = Map(),
-  screenshares: Vector[Screenshare] = Vector(),
-  presentationSlides: Vector[PresentationSlide] = Vector(),
-  createdOn: Long = System.currentTimeMillis(),
-  endedOn: Long = 0,
+                    intId: String,
+                    extId: String,
+                    name:  String,
+                    learningDashboardDisabled: Boolean,
+                    downloadSessionDataEnabled: Boolean,
+                    other: Map[String, String] = Map(),
+                    users: Map[String, User] = Map(),
+                    pluginUserDataCardTitles: Vector[String],
+                    polls: Map[String, Poll] = Map(),
+                    screenshares: Vector[Screenshare] = Vector(),
+                    presentationSlides: Vector[PresentationSlide] = Vector(),
+                    createdOn: Long = System.currentTimeMillis(),
+                    endedOn: Long = 0,
 )
 
 case class User(
@@ -42,84 +47,94 @@ case class User(
                  avatar:             String = null,
                  currentIntId:       String = null,
                  answers:            Map[String,Vector[String]] = Map(),
-                 genericData:        Map[String, Vector[GenericData]] = Map(),
+                 pluginUserData:     Map[String, Vector[PluginUserData]] = Map(),
                  talk:               Talk = Talk(),
                  reactions:          Vector[Reaction] = Vector(),
                  raiseHand:          Vector[Long] = Vector(),
                  away:               Vector[Away] = Vector(),
                  webcams:            Vector[Webcam] = Vector(),
-                 totalOfMessages:    Long = 0,
-)
+                 totalOfMessages:                 Long = 0,
+                 totalOfSharedNotes:              Long = 0,
+                 totalOfWhiteboardAnnotations:    Long = 0,
+                 registeredInLadOn:               Long = System.currentTimeMillis(),
+                 lastUserDisconnectionOn:         java.lang.Long = null,
+               )
 
 case class UserId(
-  intId:         String,
-  sessions: Vector[UserSession] = Vector(UserSession()),
-  userLeftFlag:  Boolean = false,
-)
+                   intId:         String,
+                   sessions: Vector[UserSession] = Vector(UserSession()),
+                   userLeftFlag:  Boolean = false,
+                 )
 
 case class UserSession(
-  registeredOn:  Long = System.currentTimeMillis(),
-  leftOn:        Long = 0,
-)
+                        registeredOn:  Long = System.currentTimeMillis(),
+                        leftOn:        Long = 0,
+                      )
 
 case class Poll(
-  pollId:         String,
-  pollType:       String,
-  anonymous:      Boolean,
-  multiple:       Boolean,
-  quiz:           Boolean,
-  question:       String,
-  options:        Vector[String] = Vector(),
-  correctOption:  String = "",
-  ended:          Boolean = false,
-  published:      Boolean = false,
-  anonymousAnswers: Vector[String] = Vector(),
-  createdOn:      Long = System.currentTimeMillis(),
-)
+                 pollId:         String,
+                 pollType:       String,
+                 anonymous:      Boolean,
+                 multiple:       Boolean,
+                 quiz:           Boolean,
+                 question:       String,
+                 options:        Vector[String] = Vector(),
+                 correctOption:  String = "",
+                 ended:          Boolean = false,
+                 published:      Boolean = false,
+                 anonymousAnswers: Vector[String] = Vector(),
+                 createdOn:      Long = System.currentTimeMillis(),
+               )
 
-case class GenericData(
+case class PluginUserData(
   columnTitle: String,
   value: String,
+  pluginName: String
 )
 
 case class Talk(
-  totalTime: Long = 0,
-  lastTalkStartedOn: Long = 0,
-)
+                 totalTime: Long = 0,
+                 lastTalkStartedOn: Long = 0,
+               )
 
 case class Reaction(
-  name: String,
-  sentOn: Long = System.currentTimeMillis(),
-)
+                     name: String,
+                     sentOn: Long = System.currentTimeMillis(),
+                   )
 
 case class Away(
-  startedOn: Long = System.currentTimeMillis(),
-  stoppedOn: Long = 0,
-)
+                 startedOn: Long = System.currentTimeMillis(),
+                 stoppedOn: Long = 0,
+               )
 
 case class Webcam(
-  startedOn: Long = System.currentTimeMillis(),
-  stoppedOn: Long = 0,
-)
+                   // Server-side correlation key only: it matches a cam-stopped event to the entry
+                   // it closes. No dashboard consumer reads it, and it carries the publisher's
+                   // client session id and browser device id, so keep it out of the published report.
+                   @(JsonIgnore @field) stream: String = null,
+                   startedOn: Long = System.currentTimeMillis(),
+                   stoppedOn: Long = 0,
+                 )
 
 case class Screenshare(
-  startedOn: Long = System.currentTimeMillis(),
-  stoppedOn: Long = 0,
-)
+                        startedOn: Long = System.currentTimeMillis(),
+                        stoppedOn: Long = 0,
+                      )
 
 case class PresentationSlide(
-  presentationId: String,
-  pageNum: Long,
-  setOn: Long = System.currentTimeMillis(),
-  presentationName: String,
-)
+                              presentationId: String,
+                              pageNum: Long,
+                              setOn: Long = System.currentTimeMillis(),
+                              presentationName: String,
+                              pageToken: String = "",
+                            )
 
 
 object LearningDashboardActor {
   def props(
              system:         ActorSystem,
              outGW:          OutMessageGateway,
-  ): Props =
+           ): Props =
     Props(
       classOf[LearningDashboardActor],
       system,
@@ -128,30 +143,47 @@ object LearningDashboardActor {
 }
 
 class LearningDashboardActor(
-    system:         ActorSystem,
-    val outGW:          OutMessageGateway,
-) extends Actor with ActorLogging {
+                              system:         ActorSystem,
+                              val outGW:          OutMessageGateway,
+                            ) extends Actor with ActorLogging {
 
   private var meetings: Map[String, Meeting] = Map()
   private var meetingAccessTokens: Map[String,String] = Map()
   private var meetingsLastJsonHash : Map[String,String] = Map()
   private var meetingPresentations : Map[String,Map[String,PresentationVO]] = Map()
-  private var meetingExcludedUserIds : Map[String,Vector[String]] = Map()
+  private var meetingExcludedFromDashboardUserIds : Map[String,Vector[String]] = Map()
+  // Last time a BlockNote edit was counted, per meeting and user (see handleBNSharedNotesUpdatedEvtMsg)
+  private var meetingSharedNotesEditCountedOn : Map[String,Map[String,Long]] = Map()
 
   system.scheduler.scheduleWithFixedDelay(0.seconds, 5.seconds, self, SendPeriodicReport)
 
   def receive = {
     //=============================
     // 2x messages
-    case msg: BbbCommonEnvCoreMsg => handleBbbCommonEnvCoreMsg(msg)
+    case msg: BbbCommonEnvCoreMsg => handleBbbCommonEnvCoreMsgSafely(msg)
     case SendPeriodicReport       => sendPeriodicReport()
     case _                        => // do nothing
+  }
+
+  private def handleBbbCommonEnvCoreMsgSafely(msg: BbbCommonEnvCoreMsg): Unit = {
+    try {
+      handleBbbCommonEnvCoreMsg(msg)
+    } catch {
+      case NonFatal(e) =>
+        log.error(e, "Failed to handle Learning Dashboard message {} with routing {}.", msg.envelope.name, msg.envelope.routing)
+    }
   }
 
   private def handleBbbCommonEnvCoreMsg(msg: BbbCommonEnvCoreMsg): Unit = {
     msg.core match {
       // Chat
       case m: GroupChatMessageBroadcastEvtMsg       => handleGroupChatMessageBroadcastEvtMsg(m)
+
+      // SharedNotes
+      case m: BNSharedNotesUpdatedEvtMsg => handleBNSharedNotesUpdatedEvtMsg(m)
+
+      // Whiteboard
+      case m: SendWhiteboardAnnotationsEvtMsg       => handleSendWhiteboardAnnotationsEvtMsg(m)
 
       // Presentation
       case m: PresentationConversionCompletedEvtMsg => handlePresentationConversionCompletedEvtMsg(m)
@@ -164,6 +196,7 @@ class LearningDashboardActor(
       case m: UserJoinedMeetingEvtMsg               => handleUserJoinedMeetingEvtMsg(m)
       case m: UserJoinMeetingReqMsg                 => handleUserJoinMeetingReqMsg(m)
       case m: UserLeaveReqMsg                       => handleUserLeaveReqMsg(m)
+      case m: UserLeftFlagUpdatedEvtMsg             => handleUserLeftFlagUpdatedEvtMsg(m)
       case m: UserLeftMeetingEvtMsg                 => handleUserLeftMeetingEvtMsg(m)
       case m: UserAwayChangedEvtMsg                 => handleUserAwayChangedEvtMsg(m)
       case m: UserRaiseHandChangedEvtMsg            => handleUserRaiseHandChangedEvtMsg(m)
@@ -179,8 +212,12 @@ class LearningDashboardActor(
       case m: UserTalkingVoiceEvtMsg                => handleUserTalkingVoiceEvtMsg(m)
 
       // Plugin
-      case m: PluginLearningAnalyticsDashboardSendGenericDataMsg =>
-        handlePluginLearningAnalyticsDashboardSendGenericDataMsg(m)
+      case m: PluginLearningAnalyticsDashboardUpsertUserDataMsg =>
+        handlePluginLearningAnalyticsDashboardUpsertUserDataMsg(m)
+      case m: PluginLearningAnalyticsDashboardDeleteUserDataMsg =>
+        handlePluginLearningAnalyticsDashboardDeletePluginDataMsg(m)
+      case m: PluginLearningAnalyticsDashboardClearAllUsersDataMsg =>
+        handlePluginLearningAnalyticsDashboardClearAllUsersDataMsg(m)
 
       // Screenshare
       case m: ScreenshareRtmpBroadcastStartedEvtMsg => handleScreenshareRtmpBroadcastStartedEvtMsg(m)
@@ -188,7 +225,7 @@ class LearningDashboardActor(
 
       // Meeting
       case m: CreateMeetingReqMsg         => handleCreateMeetingReqMsg(m)
-      case m: MeetingEndingEvtMsg     => handleMeetingEndingEvtMsg(m)
+      case m: MeetingEndingEvtMsg         => handleMeetingEndingEvtMsg(m)
 
       // Poll
       case m: PollStartedEvtMsg                     => handlePollStartedEvtMsg(m)
@@ -210,7 +247,52 @@ class LearningDashboardActor(
         val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
 
         meetings += (updatedMeeting.intId -> updatedMeeting)
+
+        UserActivityDAO.insert(msg.header.meetingId, msg.header.userId, "chat-message")
       }
+    }
+  }
+
+  // bbb-shared-notes-server sends one BNSharedNotesUpdatedEvtMsg per Yjs update, i.e. roughly per
+  // keystroke, while Etherpad commits at most one changeset per user every 500ms. Counting at most
+  // one edit per user in that window keeps the numbers comparable with the Etherpad-era metric.
+  // Server-side changes carry intUserId "SYSTEM", which matches no user and is ignored.
+  // Only the meeting's notes document counts, the counterpart of the Etherpad-era
+  // externalId == "notes" filter (prefix defined in bbb-shared-notes-server src/hocuspocus/utils.ts).
+  private val sharedNotesEditCountWindowMs = 500
+
+  private def handleBNSharedNotesUpdatedEvtMsg(msg: BNSharedNotesUpdatedEvtMsg) {
+    for {
+      meeting <- meetings.values.find(m => m.intId == msg.header.meetingId)
+      if msg.body.documentName == s"bn-document__${meeting.intId}"
+      user <- findUserByIntId(meeting, msg.body.intUserId)
+    } yield {
+      val now = System.currentTimeMillis()
+      val countedOn = meetingSharedNotesEditCountedOn.getOrElse(meeting.intId, Map())
+      if (now - countedOn.getOrElse(user.userKey, 0L) >= sharedNotesEditCountWindowMs) {
+        meetingSharedNotesEditCountedOn += (meeting.intId -> (countedOn + (user.userKey -> now)))
+
+        val updatedUser = user.copy(totalOfSharedNotes = user.totalOfSharedNotes + 1)
+        val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
+
+        meetings += (updatedMeeting.intId -> updatedMeeting)
+
+        UserActivityDAO.insert(msg.header.meetingId, msg.body.intUserId, "shared-notes")
+      }
+    }
+  }
+
+  private def handleSendWhiteboardAnnotationsEvtMsg(msg: SendWhiteboardAnnotationsEvtMsg) {
+    for {
+      meeting <- meetings.values.find(m => m.intId == msg.header.meetingId)
+      user <- findUserByIntId(meeting, msg.header.userId)
+    } yield {
+      val updatedUser = user.copy(totalOfWhiteboardAnnotations = user.totalOfWhiteboardAnnotations + 1)
+      val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
+
+      meetings += (updatedMeeting.intId -> updatedMeeting)
+
+      UserActivityDAO.insert(msg.header.meetingId, msg.header.userId, "whiteboard-annotation")
     }
   }
 
@@ -218,13 +300,13 @@ class LearningDashboardActor(
     for {
       meeting <- meetings.values.find(m => m.intId == msg.header.meetingId)
     } yield {
-      val updatedPresentations = meetingPresentations.get(meeting.intId).getOrElse(Map()) + (msg.body.presentation.id -> msg.body.presentation)
+      val updatedPresentations = meetingPresentations.getOrElse(meeting.intId, Map()) + (msg.body.presentation.id -> msg.body.presentation)
       meetingPresentations += (meeting.intId -> updatedPresentations)
-      if(msg.body.presentation.current == true) {
+      if(msg.body.presentation.current) {
         for {
-          page <- msg.body.presentation.pages.find(p => p.current == true)
+          page <- msg.body.presentation.pages.find(p => p.current)
         } yield {
-          this.setPresentationSlide(meeting.intId, msg.body.presentation.id,page.num, msg.body.presentation.name)
+          this.setPresentationSlide(meeting.intId, msg.body.presentation.id,page.num, msg.body.presentation.name, page.pageToken)
         }
       }
     }
@@ -237,7 +319,7 @@ class LearningDashboardActor(
       presentation <- presentations.get(msg.body.presentationId)
       page <- presentation.pages.find(p => p.id == msg.body.pageId)
     } yield {
-      this.setPresentationSlide(meeting.intId, msg.body.presentationId,page.num, presentation.name)
+      this.setPresentationSlide(meeting.intId, msg.body.presentationId,page.num, presentation.name, page.pageToken)
     }
   }
 
@@ -245,8 +327,10 @@ class LearningDashboardActor(
     for {
       meeting <- meetings.values.find(m => m.intId == msg.header.meetingId)
     } yield {
-      if(meeting.presentationSlides.last.presentationId == msg.body.presentationId) {
-        this.setPresentationSlide(meeting.intId, "",0, "")
+      meeting.presentationSlides.lastOption match {
+        case Some(slide) if slide.presentationId == msg.body.presentationId =>
+          this.setPresentationSlide(meeting.intId, "",0, "", "")
+        case _ => // No matching current presentation slide to remove.
       }
     }
   }
@@ -255,31 +339,38 @@ class LearningDashboardActor(
     for {
       meeting <- meetings.values.find(m => m.intId == msg.header.meetingId)
     } yield {
-      val presPreviousSlides: Vector[PresentationSlide] = meeting.presentationSlides.filter(p => p.presentationId == msg.body.presentationId);
-      if(presPreviousSlides.length > 0) {
-        //Set last page showed for this presentation
-        this.setPresentationSlide(meeting.intId, msg.body.presentationId,presPreviousSlides.last.pageNum, presPreviousSlides.last.presentationName)
-      } else {
-        //If none page was showed yet, set the current page (page 1 by default)
-        for {
-          presentations <- meetingPresentations.get(meeting.intId)
-          presentation <- presentations.get(msg.body.presentationId)
-          page <- presentation.pages.find(s => s.current == true)
-        } yield  {
-          this.setPresentationSlide(meeting.intId, msg.body.presentationId,page.num, presentation.name)
-        }
+      val previousSlide = meeting.presentationSlides
+        .filter(_.presentationId == msg.body.presentationId)
+        .lastOption
+
+      previousSlide match {
+        case Some(slide) =>
+          //Set last page showed for this presentation
+          this.setPresentationSlide(meeting.intId, msg.body.presentationId, slide.pageNum, slide.presentationName, slide.pageToken)
+        case None =>
+          //If none page was showed yet, set the current page (page 1 by default)
+          for {
+            presentations <- meetingPresentations.get(meeting.intId)
+            presentation <- presentations.get(msg.body.presentationId)
+            page <- presentation.pages.find(s => s.current == true)
+          } yield  {
+            this.setPresentationSlide(meeting.intId, msg.body.presentationId,page.num, presentation.name, page.pageToken)
+          }
       }
     }
   }
 
-  private def setPresentationSlide(meetingId: String, presentationId: String, pageNum: Long, presentationName: String) {
+  private def setPresentationSlide(meetingId: String, presentationId: String, pageNum: Long, presentationName: String, pageToken: String) {
     for {
       meeting <- meetings.values.find(m => m.intId == meetingId)
     } yield {
-      if (meeting.presentationSlides.length == 0 ||
-        meeting.presentationSlides.last.presentationId != presentationId ||
-        meeting.presentationSlides.last.pageNum != pageNum) {
-        val updatedMeeting = meeting.copy(presentationSlides = meeting.presentationSlides :+ PresentationSlide(presentationId, pageNum, presentationName = presentationName))
+      val shouldAppendSlide = meeting.presentationSlides.lastOption match {
+        case Some(slide) => slide.presentationId != presentationId || slide.pageNum != pageNum
+        case None => true
+      }
+
+      if (shouldAppendSlide) {
+        val updatedMeeting = meeting.copy(presentationSlides = meeting.presentationSlides :+ PresentationSlide(presentationId, pageNum, presentationName = presentationName, pageToken = pageToken))
 
         meetings += (updatedMeeting.intId -> updatedMeeting)
       }
@@ -290,26 +381,120 @@ class LearningDashboardActor(
     for {
       meeting <- meetings.values.find(m => m.intId == msg.header.meetingId)
     } yield {
-     if(msg.body.excludeFromDashboard == true) {
-       meetingExcludedUserIds += (meeting.intId -> {
-         meetingExcludedUserIds.get(meeting.intId).getOrElse(Vector()) :+ msg.body.userId
-       })
-     }
+      if(msg.body.excludeFromDashboard) {
+        meetingExcludedFromDashboardUserIds += (meeting.intId -> {
+          meetingExcludedFromDashboardUserIds.getOrElse(meeting.intId, Vector()) :+ msg.body.userId
+        })
+      }
     }
   }
 
   private def findUserByIntId(meeting: Meeting, intId: String): Option[User] = {
-    meeting.users.values.find(u => u.currentIntId == intId ||  (u.currentIntId == null && u.intIds.exists(uId => uId._2.intId == intId && uId._2.sessions.last.leftOn == 0)))
+    meeting.users.values.find { user =>
+      user.currentIntId == intId ||
+        (user.currentIntId == null && user.intIds.values.exists(userId => userId.intId == intId && hasOpenSession(userId)))
+    }
   }
 
-  private def findUserByExtId(meeting: Meeting, extId: String, filterUserLeft: Boolean = false): Option[User] = {
-    meeting.users.values.find(u => {
-      u.extId == extId && (filterUserLeft == false || !u.intIds.exists(uId => uId._2.sessions.last.leftOn == 0 && uId._2.userLeftFlag == false))
-    })
+  private def findUserByAnyIntId(meeting: Meeting, intId: String): Option[User] = {
+    meeting.users.values.find(u => u.intIds.contains(intId))
+  }
+
+  private def userHasActiveSession(user: User): Boolean = {
+    user.intIds.values.exists(hasOpenUnflaggedSession)
+  }
+
+  private def findUserByExtId(meeting: Meeting, extId: String, onlyIfLeft: Boolean = false): Option[User] = {
+    val latestUserWithExtId = meeting.users.values
+      .filter(u => u.extId == extId)
+      .toVector
+      .sortBy(_.registeredInLadOn)
+      .lastOption
+
+    if(onlyIfLeft) {
+      latestUserWithExtId.filterNot(userHasActiveSession)
+    } else {
+      latestUserWithExtId
+    }
+  }
+
+  // The open entry for the stream that stopped. Every entry has one: the dashboard keeps its
+  // meetings in memory only, so none of them predates this process.
+  private def findOpenWebcamIndex(user: User, stream: String): Option[Int] = {
+    val index = user.webcams.lastIndexWhere(w => w.stoppedOn == 0 && w.stream == stream)
+
+    if (index >= 0) Some(index) else None
+  }
+
+  private def replaceLastItem[T](items: Vector[T], replacement: T): Vector[T] = {
+    if (items.nonEmpty) items.updated(items.size - 1, replacement)
+    else items
+  }
+
+  private def hasOpenSession(userId: UserId): Boolean = {
+    userId.sessions.lastOption.exists(_.leftOn == 0)
+  }
+
+  private def hasOpenUnflaggedSession(userId: UserId): Boolean = {
+    hasOpenSession(userId) && !userId.userLeftFlag
+  }
+
+  private def hasOpenFlaggedSession(userId: UserId): Boolean = {
+    hasOpenSession(userId) && userId.userLeftFlag
+  }
+
+  private def closeOpenSession(userId: UserId, leftOn: Long): UserId = {
+    userId.sessions.lastOption match {
+      case Some(session) if session.leftOn == 0 =>
+        userId.copy(sessions = replaceLastItem(userId.sessions, session.copy(leftOn = leftOn)))
+      case _ => userId
+    }
+  }
+
+  private def reopenSession(userId: UserId): UserId = {
+    userId.sessions.lastOption match {
+      case Some(session) =>
+        userId.copy(
+          sessions = replaceLastItem(userId.sessions, session.copy(leftOn = 0)),
+          userLeftFlag = false
+        )
+      case None =>
+        userId.copy(
+          sessions = Vector(UserSession()),
+          userLeftFlag = false
+        )
+    }
+  }
+
+  private def closeUserIdForMeetingEnd(userId: UserId, endedOn: Long, forceFlaggedIdsToLeft: Boolean): UserId = {
+    userId.sessions.lastOption match {
+      case Some(session) if session.leftOn > 0 => userId
+      case Some(_) if !forceFlaggedIdsToLeft && userId.userLeftFlag => userId
+      case Some(session) =>
+        userId.copy(sessions = replaceLastItem(userId.sessions, session.copy(leftOn = endedOn)))
+      case None => userId
+    }
   }
 
   private def getNextKey(meeting: Meeting, extId: String): String = {
-    extId + "-" + (meeting.users.values.filter(u => u.extId == extId).toVector.size + 1).toString
+    val keyPrefix = extId + "-"
+    val lastUsedIndex = meeting.users.values
+      .filter(u => u.extId == extId)
+      .flatMap(u => {
+        if(u.userKey.startsWith(keyPrefix)) {
+          u.userKey.stripPrefix(keyPrefix).toIntOption
+        } else {
+          None
+        }
+      })
+      .foldLeft(0)(math.max)
+
+    var nextIndex = lastUsedIndex + 1
+    while(meeting.users.contains(extId + "-" + nextIndex.toString)) {
+      nextIndex += 1
+    }
+
+    extId + "-" + nextIndex.toString
   }
 
   private def handleUserJoinMeetingReqMsg(msg: UserJoinMeetingReqMsg): Unit = {
@@ -322,13 +507,11 @@ class LearningDashboardActor(
         for {
           userId <- user.intIds.get(msg.body.userId)
         } yield {
-          val updatedUserId = userId.copy(
-            sessions = userId.sessions.init :+ userId.sessions.last.copy(leftOn = 0),
-            userLeftFlag = false
-          )
+          val updatedUserId = reopenSession(userId)
           val updatedUser = user.copy(
             currentIntId = userId.intId,
-            intIds = user.intIds + (userId.intId -> updatedUserId)
+            intIds = user.intIds + (userId.intId -> updatedUserId),
+            lastUserDisconnectionOn = null,
           )
           val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
 
@@ -336,20 +519,20 @@ class LearningDashboardActor(
         }
       } else {
         val userLeftFlagged = meeting.users.values.filter(u => u.intIds.exists(uId => {
-          uId._2.intId == msg.body.userId && uId._2.userLeftFlag == true && uId._2.sessions.last.leftOn == 0
+          uId._2.intId == msg.body.userId && hasOpenFlaggedSession(uId._2)
         }))
 
         //Flagged user must be reactivated, once UserJoinedMeetingEvtMsg won't be sent
-        if(userLeftFlagged.nonEmpty) {
+        userLeftFlagged.lastOption.foreach { flaggedUser =>
           this.addUserToMeeting(
             msg.header.meetingId,
             msg.body.userId,
-            userLeftFlagged.last.extId,
-            userLeftFlagged.last.name,
-            userLeftFlagged.last.isModerator,
-            userLeftFlagged.last.isDialIn,
-            userLeftFlagged.last.avatar,
-            userLeftFlagged.last.color,
+            flaggedUser.extId,
+            flaggedUser.name,
+            flaggedUser.isModerator,
+            flaggedUser.isDialIn,
+            flaggedUser.avatar,
+            flaggedUser.color,
           )
         }
       }
@@ -372,9 +555,22 @@ class LearningDashboardActor(
     for {
       meeting <- meetings.values.find(m => m.intId == msg.header.meetingId)
       user <- findUserByIntId(meeting, msg.body.userId)
-      userId <- user.intIds.get(msg.body.userId)
     } yield {
-      val updatedUser = user.copy(currentIntId = null, intIds = user.intIds + (userId.intId -> userId.copy(userLeftFlag = true)))
+      val updatedUser = user.copy(currentIntId = null)
+      val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
+
+      meetings += (updatedMeeting.intId -> updatedMeeting)
+    }
+  }
+
+  private def handleUserLeftFlagUpdatedEvtMsg(msg: UserLeftFlagUpdatedEvtMsg): Unit = {
+    for {
+      meeting <- meetings.values.find(m => m.intId == msg.header.meetingId)
+      user <- findUserByAnyIntId(meeting, msg.body.intId)
+    } yield {
+      val updatedUser = user.copy(
+        lastUserDisconnectionOn = if(msg.body.userLeftFlag) System.currentTimeMillis() else null,
+      )
       val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
 
       meetings += (updatedMeeting.intId -> updatedMeeting)
@@ -384,21 +580,18 @@ class LearningDashboardActor(
   private def handleUserLeftMeetingEvtMsg(msg: UserLeftMeetingEvtMsg): Unit = {
     for {
       meeting <- meetings.values.find(m => m.intId == msg.header.meetingId)
-      user <- meeting.users.values.find(u => u.intIds.exists(uId => uId._2.intId == msg.body.intId && uId._2.sessions.last.leftOn == 0))
+      user <- meeting.users.values.find(u => u.intIds.exists(uId => uId._2.intId == msg.body.intId && hasOpenSession(uId._2)))
       userId <- user.intIds.get(msg.body.intId)
     } yield {
-      val updatedSessions = userId.sessions.init :+ userId.sessions.last.copy(leftOn = System.currentTimeMillis())
-      val updatedUserId = userId.copy(
-        userLeftFlag = true,
-        sessions = updatedSessions
-      )
+      val updatedUserId = closeOpenSession(userId, System.currentTimeMillis()).copy(userLeftFlag = true)
       val updatedUser = user.copy(
         currentIntId = if(user.currentIntId == userId.intId) null else user.currentIntId,
         intIds = user.intIds + (userId.intId -> updatedUserId)
       )
       val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
+      val mergedMeeting = mergeNextRegisteredUserAfterDisconnection(updatedMeeting, updatedUser.userKey)
 
-      meetings += (updatedMeeting.intId -> updatedMeeting)
+      meetings += (mergedMeeting.intId -> mergedMeeting)
     }
   }
 
@@ -412,6 +605,8 @@ class LearningDashboardActor(
         val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
 
         meetings += (updatedMeeting.intId -> updatedMeeting)
+
+        UserActivityDAO.insert(msg.header.meetingId, msg.header.userId, "raise-hand")
       }
     }
   }
@@ -429,11 +624,12 @@ class LearningDashboardActor(
           user.copy(away = user.away :+ Away())
         }
       } else {
-        if(user.away.last.stoppedOn == 0) {
-          user.copy(away = user.away.dropRight(1) :+ user.away.last.copy(stoppedOn = System.currentTimeMillis()))
-        } else {
-          //do nothing if user is not away
-          user
+        user.away.lastOption match {
+          case Some(away) if away.stoppedOn == 0 =>
+            user.copy(away = replaceLastItem(user.away, away.copy(stoppedOn = System.currentTimeMillis())))
+          case _ =>
+            //do nothing if user is not away
+            user
         }
       }
 
@@ -458,6 +654,8 @@ class LearningDashboardActor(
           val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
           meetings += (updatedMeeting.intId -> updatedMeeting)
         }
+
+        UserActivityDAO.insert(msg.header.meetingId, msg.header.userId, "reaction")
       }
     }
   }
@@ -480,21 +678,32 @@ class LearningDashboardActor(
       user <- findUserByIntId(meeting, msg.body.userId)
     } yield {
 
-      val updatedUser = user.copy(webcams = user.webcams :+ Webcam())
+      val updatedUser = user.copy(webcams = user.webcams :+ Webcam(stream = msg.body.stream))
       val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
       meetings += (updatedMeeting.intId -> updatedMeeting)
+
+      UserActivityDAO.insert(msg.header.meetingId, msg.header.userId, "camera-shared")
     }
   }
 
   private def handleUserBroadcastCamStoppedEvtMsg(msg: UserBroadcastCamStoppedEvtMsg) {
     for {
       meeting <- meetings.values.find(m => m.intId == msg.header.meetingId)
+      // Fall back to findUserByAnyIntId: a cam-stopped event can arrive right after the user
+      // already left (session closed and currentIntId nulled), which findUserByIntId can't
+      // resolve. Without this the webcam stays open and gets clamped to the meeting's end,
+      // making webcam time exceed online time.
       user <- findUserByIntId(meeting, msg.body.userId)
+        .orElse(findUserByAnyIntId(meeting, msg.body.userId))
     } yield {
-      val lastWebcam: Webcam = user.webcams.last.copy(stoppedOn = System.currentTimeMillis())
-      val updatedUser = user.copy(webcams = user.webcams.dropRight(1) :+ lastWebcam)
-      val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
-      meetings += (updatedMeeting.intId -> updatedMeeting)
+      findOpenWebcamIndex(user, msg.body.stream) match {
+        case Some(index) =>
+          val stoppedWebcam: Webcam = user.webcams(index).copy(stoppedOn = System.currentTimeMillis())
+          val updatedUser = user.copy(webcams = user.webcams.updated(index, stoppedWebcam))
+          val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
+          meetings += (updatedMeeting.intId -> updatedMeeting)
+        case None => // No active webcam to stop.
+      }
     }
   }
 
@@ -522,10 +731,7 @@ class LearningDashboardActor(
       endUserTalk(meeting, user)
 
       if(user.isDialIn) {
-        val updatedSessions = userId.sessions.init :+ userId.sessions.last.copy(leftOn = System.currentTimeMillis())
-        val updatedUserId = userId.copy(
-          sessions = updatedSessions
-        )
+        val updatedUserId = closeOpenSession(userId, System.currentTimeMillis())
         val updatedUser = user.copy(intIds = user.intIds + (userId.intId -> updatedUserId))
         val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
 
@@ -552,6 +758,8 @@ class LearningDashboardActor(
         val updatedUser = user.copy(talk = user.talk.copy(lastTalkStartedOn = System.currentTimeMillis()))
         val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
         meetings += (updatedMeeting.intId -> updatedMeeting)
+
+        UserActivityDAO.insert(msg.header.meetingId, msg.header.userId, "talking")
       } else {
         endUserTalk(meeting, user)
       }
@@ -587,6 +795,8 @@ class LearningDashboardActor(
 
       val updatedMeeting = meeting.copy(polls = meeting.polls + (newPoll.pollId -> newPoll))
       meetings += (updatedMeeting.intId -> updatedMeeting)
+
+      UserActivityDAO.insert(msg.header.meetingId, msg.header.userId, "poll-created")
     }
   }
 
@@ -630,10 +840,10 @@ class LearningDashboardActor(
 
         // Remove if Poll was not published
         // commented as it will be discussed
-//        if(!poll._2.published) {
-//          val updatedMeeting = meeting.copy(polls = meeting.polls.-(poll._1))
-//          meetings += (updatedMeeting.intId -> updatedMeeting)
-//        }
+        //        if(!poll._2.published) {
+        //          val updatedMeeting = meeting.copy(polls = meeting.polls.-(poll._1))
+        //          meetings += (updatedMeeting.intId -> updatedMeeting)
+        //        }
       }
     }
   }
@@ -657,6 +867,8 @@ class LearningDashboardActor(
         val updatedUser = user.copy(answers = user.answers + (msg.body.pollId -> (user.answers.get(msg.body.pollId).getOrElse(Vector()) :+ msg.body.answer)))
         val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser))
         meetings += (updatedMeeting.intId -> updatedMeeting)
+
+        UserActivityDAO.insert(msg.header.meetingId, msg.header.userId, "poll-response")
       }
     }
   }
@@ -667,28 +879,158 @@ class LearningDashboardActor(
     } yield {
       val updatedMeeting = meeting.copy(screenshares = meeting.screenshares :+ Screenshare())
       meetings += (updatedMeeting.intId -> updatedMeeting)
+
+      UserActivityDAO.insert(msg.header.meetingId, msg.body.userId, "screenshare")
     }
   }
 
-  private def handlePluginLearningAnalyticsDashboardSendGenericDataMsg(msg: PluginLearningAnalyticsDashboardSendGenericDataMsg) = {
+  private def updatePluginUserDataInLadHelper(meeting: Meeting, updatedUser: User, updatedPluginUserDataCardTitles: Vector[String]): Unit = {
+    val updatedMeeting = meeting.copy(
+      users = meeting.users + (updatedUser.userKey -> updatedUser),
+      pluginUserDataCardTitles = updatedPluginUserDataCardTitles
+    )
+
+    meetings += (updatedMeeting.intId -> updatedMeeting)
+  }
+
+  private def handlePluginLearningAnalyticsDashboardUpsertUserDataMsg(msg: PluginLearningAnalyticsDashboardUpsertUserDataMsg): Unit = {
+    val targetUserId: String = if (msg.body.targetUserId.isEmpty) msg.header.userId else msg.body.targetUserId
+
     for {
       meeting <- meetings.values.find(m => m.intId == msg.header.meetingId)
-      user <- findUserByIntId(meeting, msg.header.userId)
+      fromUser <- findUserByIntId(meeting, msg.header.userId)
+      targetUser <- findUserByIntId(meeting, targetUserId)
     } yield {
-      val currentUserGenericData = user.genericData.getOrElse(msg.body.genericDataForLearningAnalyticsDashboard.cardTitle,Vector())
-      val newGenericDataEntry = GenericData(msg.body.genericDataForLearningAnalyticsDashboard.columnTitle, msg.body.genericDataForLearningAnalyticsDashboard.value)
-      val updatedUser = user.copy(genericData = user.genericData + (msg.body.genericDataForLearningAnalyticsDashboard.cardTitle -> (currentUserGenericData :+ newGenericDataEntry)))
 
-      val updatedGenericDataTitles = if(!meeting.genericDataTitles.contains(msg.body.genericDataForLearningAnalyticsDashboard.cardTitle)) {
-        meeting.genericDataTitles :+ msg.body.genericDataForLearningAnalyticsDashboard.cardTitle
+      // Only moderators can alter learning-dashboard data from different user
+      if (targetUserId != msg.header.userId && !fromUser.isModerator) {
+        return
+      }
+      val currentPluginUserData = targetUser.pluginUserData.getOrElse(msg.body.userDataForLearningAnalyticsDashboard.cardTitle, Vector())
+      val newPluginUserDataEntry = PluginUserData(
+        msg.body.userDataForLearningAnalyticsDashboard.columnTitle,
+        msg.body.userDataForLearningAnalyticsDashboard.value,
+        msg.body.pluginName
+      )
+      val updatedUser = targetUser.copy(
+        pluginUserData = targetUser.pluginUserData + (msg.body.userDataForLearningAnalyticsDashboard.cardTitle -> (currentPluginUserData :+ newPluginUserDataEntry)))
+
+      val updatedPluginUserDataCardTitles = if(!meeting.pluginUserDataCardTitles.contains(msg.body.userDataForLearningAnalyticsDashboard.cardTitle)) {
+        meeting.pluginUserDataCardTitles :+ msg.body.userDataForLearningAnalyticsDashboard.cardTitle
       } else {
-        meeting.genericDataTitles
+        meeting.pluginUserDataCardTitles
       }
 
-      val updatedMeeting = meeting.copy(users = meeting.users + (updatedUser.userKey -> updatedUser), genericDataTitles = updatedGenericDataTitles)
+      updatePluginUserDataInLadHelper(meeting, updatedUser, updatedPluginUserDataCardTitles)
+      log.debug("New user data received from a plugin '{}': {}", msg.body.pluginName,msg.body.userDataForLearningAnalyticsDashboard)
+    }
+  }
 
-      meetings += (updatedMeeting.intId -> updatedMeeting)
-      log.debug("New generic data received from a plugin '{}': {}", msg.body.pluginName,msg.body.genericDataForLearningAnalyticsDashboard)
+  private def handlePluginLearningAnalyticsDashboardDeletePluginDataMsg(msg: PluginLearningAnalyticsDashboardDeleteUserDataMsg): Unit = {
+    val targetUserId: String = if (msg.body.targetUserId.isEmpty) msg.header.userId else msg.body.targetUserId
+
+    for {
+      meeting <- meetings.values.find(m => m.intId == msg.header.meetingId)
+      fromUser <- findUserByIntId(meeting, msg.header.userId)
+      targetUser <- findUserByIntId(meeting, targetUserId)
+    } yield {
+      // Only moderators can alter learning-dashboard data from different user
+      if (targetUserId != msg.header.userId && !fromUser.isModerator) {
+        return
+      }
+
+      val cardTitle = msg.body.userDataForLearningAnalyticsDashboard.cardTitle
+      val columnTitle = msg.body.userDataForLearningAnalyticsDashboard.columnTitle
+
+      val currentPluginUserData = targetUser.pluginUserData.getOrElse(cardTitle, Vector())
+
+      // Remove entry matching columnTitle
+      val filteredPluginUserData = currentPluginUserData.filterNot(_.columnTitle == columnTitle)
+
+      val updatedPluginUserData = if (filteredPluginUserData.nonEmpty) {
+        targetUser.pluginUserData + (cardTitle -> filteredPluginUserData)
+      } else {
+        // remove the whole card if empty
+        targetUser.pluginUserData - cardTitle
+      }
+
+      val updatedUser = targetUser.copy(pluginUserData = updatedPluginUserData)
+
+      val updatedPluginUserDataTitles =
+        if (filteredPluginUserData.nonEmpty) {
+          meeting.pluginUserDataCardTitles
+        } else {
+          meeting.pluginUserDataCardTitles.filterNot(_ == cardTitle) // remove title if card is gone
+        }
+
+      updatePluginUserDataInLadHelper(meeting, updatedUser, updatedPluginUserDataTitles)
+      log.debug("Generic data deleted for plugin [{}]: {}", msg.body.pluginName, msg.body.userDataForLearningAnalyticsDashboard)
+    }
+  }
+
+  private def clearAllDataFromUsers(cardTitleOpt: Option[String], pluginName: String, meeting: Meeting) = {
+    meeting.users.values.map { user =>
+      val updatedPluginUserData = cardTitleOpt match {
+
+        // Case 1: cardTitle is provided – remove the entire card
+        case Some(cardTitle) =>
+          user.pluginUserData - cardTitle
+
+        // Case 2: no cardTitle – remove all entries for the plugin within all cards
+        case None =>
+          user.pluginUserData.flatMap { case (cardTitle, pluginUserDataVector) =>
+            val filteredPluginUserDataVector = pluginUserDataVector.filterNot(_.pluginName == pluginName)
+
+            if (filteredPluginUserDataVector.nonEmpty) {
+              Some(cardTitle -> filteredPluginUserDataVector)
+            } else {
+              None // remove card entirely if no entries remain
+            }
+          }
+      }
+      user.copy(pluginUserData = updatedPluginUserData)
+    }
+  }
+
+  private def removeEmptyCardTitles(cardTitleOpt: Option[String], meeting: Meeting, updatedUsers: Iterable[User]) = {
+    cardTitleOpt match {
+      case Some(cardTitle) =>
+        meeting.pluginUserDataCardTitles.filterNot(_ == cardTitle)
+      case None =>
+        // Remove any cardTitle from pluginUserDataCardTitles if it no longer exists for any user
+        val remainingCardTitles = updatedUsers.flatMap(_.pluginUserData.keySet).toSet
+        meeting.pluginUserDataCardTitles.filter(remainingCardTitles.contains)
+    }
+  }
+
+  private def handlePluginLearningAnalyticsDashboardClearAllUsersDataMsg(msg: PluginLearningAnalyticsDashboardClearAllUsersDataMsg): Unit = {
+    val cardTitleOpt: Option[String] = if (msg.body.cardTitle.isEmpty) None else Some(msg.body.cardTitle)
+    val pluginName = msg.body.pluginName
+
+    for {
+      meeting <- meetings.values.find(m => m.intId == msg.header.meetingId)
+      fromUser <- findUserByIntId(meeting, msg.header.userId)
+    } yield {
+      // Only moderators can clear all users data
+      if (!fromUser.isModerator) {
+        return
+      }
+
+      val updatedUsers = clearAllDataFromUsers(cardTitleOpt, pluginName, meeting)
+
+      // Update pluginUserDataCardTitles in meeting if any cards were completely removed
+      val updatedPluginUserDataCardTitles: Vector[String] = removeEmptyCardTitles(cardTitleOpt, meeting, updatedUsers)
+
+      updatedUsers.foreach { updatedUser =>
+        updatePluginUserDataInLadHelper(meeting, updatedUser, updatedPluginUserDataCardTitles)
+      }
+
+      cardTitleOpt match {
+        case Some(cardTitle) =>
+          log.debug("Cleared LAD user data for plugin [{}] (cardTitle: [{}]) in meeting [{}]", pluginName, cardTitle, msg.header.meetingId)
+        case None =>
+          log.debug("Cleared LAD user data for plugin [{}] in meeting [{}]", pluginName, msg.header.meetingId)
+      }
     }
   }
 
@@ -696,32 +1038,115 @@ class LearningDashboardActor(
     for {
       meeting <- meetings.values.find(m => m.intId == msg.header.meetingId)
     } yield {
-      val lastScreenshare: Screenshare = meeting.screenshares.last.copy(stoppedOn = System.currentTimeMillis())
-      val updatedMeeting = meeting.copy(screenshares = meeting.screenshares.dropRight(1) :+ lastScreenshare)
-      meetings += (updatedMeeting.intId -> updatedMeeting)
+      meeting.screenshares.lastOption match {
+        case Some(screenshare) if screenshare.stoppedOn == 0 =>
+          val stoppedScreenshare: Screenshare = screenshare.copy(stoppedOn = System.currentTimeMillis())
+          val updatedMeeting = meeting.copy(screenshares = replaceLastItem(meeting.screenshares, stoppedScreenshare))
+          meetings += (updatedMeeting.intId -> updatedMeeting)
+        case _ => // No active screenshare to stop.
+      }
     }
   }
 
   private def handleCreateMeetingReqMsg(msg: CreateMeetingReqMsg): Unit = {
-    if (msg.body.props.meetingProp.disabledFeatures.contains("learningDashboard") == false) {
-      val newMeeting = Meeting(
-        msg.body.props.meetingProp.intId,
-        msg.body.props.meetingProp.extId,
-        msg.body.props.meetingProp.name,
-        downloadSessionDataEnabled = !msg.body.props.meetingProp.disabledFeatures.contains("learningDashboardDownloadSessionData"),
-        genericDataTitles = Vector(),
-        other = Map(
-          "learning-dashboard-learn-more-link"  -> msg.body.props.metadataProp.metadata.get("learning-dashboard-learn-more-link").getOrElse(""),
-          "learning-dashboard-feedback-link" -> msg.body.props.metadataProp.metadata.get("learning-dashboard-feedback-link").getOrElse("")
-        ),
-      )
+    val newMeeting = Meeting(
+      msg.body.props.meetingProp.intId,
+      msg.body.props.meetingProp.extId,
+      msg.body.props.meetingProp.name,
+      learningDashboardDisabled = msg.body.props.meetingProp.disabledFeatures.contains("learningDashboard"),
+      downloadSessionDataEnabled = !msg.body.props.meetingProp.disabledFeatures.contains("learningDashboardDownloadSessionData"),
+      pluginUserDataCardTitles = Vector(),
+      other = Map(
+        "learning-dashboard-learn-more-link"  -> msg.body.props.metadataProp.metadata.get("learning-dashboard-learn-more-link").getOrElse(""),
+        "learning-dashboard-feedback-link" -> msg.body.props.metadataProp.metadata.get("learning-dashboard-feedback-link").getOrElse("")
+      ),
+    )
 
-      meetings += (newMeeting.intId -> newMeeting)
-      meetingAccessTokens += (newMeeting.intId -> msg.body.props.password.learningDashboardAccessToken)
+    meetings += (newMeeting.intId -> newMeeting)
+    meetingAccessTokens += (newMeeting.intId -> msg.body.props.password.learningDashboardAccessToken)
 
-      log.info(" created for meeting {}.",msg.body.props.meetingProp.intId)
-    } else {
+    if (msg.body.props.meetingProp.disabledFeatures.contains("learningDashboard")) {
       log.info(" disabled for meeting {}.",msg.body.props.meetingProp.intId)
+    }
+  }
+
+  private def mergeVectorMap[T](first: Map[String, Vector[T]], second: Map[String, Vector[T]]): Map[String, Vector[T]] = {
+    second.foldLeft(first) {
+      case (acc, (key, values)) => acc + (key -> (acc.getOrElse(key, Vector()) ++ values))
+    }
+  }
+
+  private def mergeUserId(first: UserId, second: UserId): UserId = {
+    val firstLastRegisteredOn = first.sessions.lastOption.map(_.registeredOn).getOrElse(0L)
+    val secondLastRegisteredOn = second.sessions.lastOption.map(_.registeredOn).getOrElse(0L)
+
+    first.copy(
+      sessions = (first.sessions ++ second.sessions).sortBy(_.registeredOn),
+      userLeftFlag = if(secondLastRegisteredOn >= firstLastRegisteredOn) second.userLeftFlag else first.userLeftFlag,
+    )
+  }
+
+  private def mergeIntIds(first: Map[String, UserId], second: Map[String, UserId]): Map[String, UserId] = {
+    second.foldLeft(first) {
+      case (acc, (intId, userId)) =>
+        acc + (intId -> acc.get(intId).map(mergeUserId(_, userId)).getOrElse(userId))
+    }
+  }
+
+  private def mergeUsers(first: User, second: User): User = {
+    first.copy(
+      currentIntId = if(second.currentIntId != null) second.currentIntId else first.currentIntId,
+      intIds = mergeIntIds(first.intIds, second.intIds),
+      isModerator = second.isModerator,
+      isDialIn = first.isDialIn || second.isDialIn,
+      avatar = if(first.avatar == null || first.avatar.isEmpty) second.avatar else first.avatar,
+      answers = mergeVectorMap(first.answers, second.answers),
+      pluginUserData = mergeVectorMap(first.pluginUserData, second.pluginUserData),
+      talk = Talk(
+        totalTime = first.talk.totalTime + second.talk.totalTime,
+        lastTalkStartedOn = if(second.talk.lastTalkStartedOn > 0) second.talk.lastTalkStartedOn else first.talk.lastTalkStartedOn,
+      ),
+      reactions = first.reactions ++ second.reactions,
+      raiseHand = first.raiseHand ++ second.raiseHand,
+      away = first.away ++ second.away,
+      webcams = first.webcams ++ second.webcams,
+      totalOfMessages = first.totalOfMessages + second.totalOfMessages,
+      totalOfSharedNotes = first.totalOfSharedNotes + second.totalOfSharedNotes,
+      totalOfWhiteboardAnnotations = first.totalOfWhiteboardAnnotations + second.totalOfWhiteboardAnnotations,
+      lastUserDisconnectionOn = second.lastUserDisconnectionOn,
+    )
+  }
+
+  private def findNextRegisteredUserAfterDisconnection(meeting: Meeting, user: User): Option[User] = {
+    if(user.lastUserDisconnectionOn == null || userHasActiveSession(user)) {
+      None
+    } else {
+      meeting.users.values.filter(candidate => {
+        candidate.userKey != user.userKey &&
+          candidate.extId == user.extId &&
+          candidate.registeredInLadOn > user.lastUserDisconnectionOn
+      }).toVector.sortBy(_.registeredInLadOn).headOption
+    }
+  }
+
+  private def mergeNextRegisteredUserAfterDisconnection(meeting: Meeting, userKey: String): Meeting = {
+    (for {
+      user <- meeting.users.get(userKey)
+      userToMerge <- findNextRegisteredUserAfterDisconnection(meeting, user)
+    } yield {
+      val mergedUser = mergeUsers(user, userToMerge)
+      meeting.copy(users = (meeting.users - userToMerge.userKey) + (mergedUser.userKey -> mergedUser))
+    }).getOrElse(meeting)
+  }
+
+  private def mergeAllRegisteredUsersAfterDisconnection(meeting: Meeting): Meeting = {
+    val mergeableUser = meeting.users.values.toVector
+      .sortBy(_.registeredInLadOn)
+      .find(user => findNextRegisteredUserAfterDisconnection(meeting, user).nonEmpty)
+
+    mergeableUser match {
+      case Some(user) => mergeAllRegisteredUsersAfterDisconnection(mergeNextRegisteredUserAfterDisconnection(meeting, user.userKey))
+      case None       => meeting
     }
   }
 
@@ -731,53 +1156,67 @@ class LearningDashboardActor(
     } yield {
       //Update endedOn and screenshares.stoppedOn, user.totalTime talks, webcams.stoppedOn
       val endedOn : Long = System.currentTimeMillis()
-      val updatedMeeting = meeting.copy(
+      val meetingWithLeftProps = meeting.copy(
         endedOn = endedOn,
-        screenshares = meeting.screenshares.map(screenshare => {
-          if(screenshare.stoppedOn > 0) screenshare;
+        screenshares = meeting.screenshares.map { screenshare =>
+          if(screenshare.stoppedOn > 0) screenshare
           else screenshare.copy(stoppedOn = endedOn)
-        }),
-        users = meeting.users.map(user => {
-          (user._1 -> userWithLeftProps(user._2, endedOn))
-      })
+        },
+        users = meeting.users.map { case (userKey, user) =>
+          userKey -> userWithLeftProps(user, endedOn)
+        }
       )
+      val updatedMeeting = mergeAllRegisteredUsersAfterDisconnection(meetingWithLeftProps)
 
       meetings += (updatedMeeting.intId -> updatedMeeting)
 
       //Send report one last time
-      sendReport(updatedMeeting)
+      sendReportSafely(updatedMeeting)
 
       meetings = meetings.-(updatedMeeting.intId)
       meetingPresentations = meetingPresentations.-(updatedMeeting.intId)
       meetingAccessTokens = meetingAccessTokens.-(updatedMeeting.intId)
-      meetingExcludedUserIds = meetingExcludedUserIds.-(updatedMeeting.intId)
+      meetingExcludedFromDashboardUserIds = meetingExcludedFromDashboardUserIds.-(updatedMeeting.intId)
+      meetingSharedNotesEditCountedOn = meetingSharedNotesEditCountedOn.-(updatedMeeting.intId)
       meetingsLastJsonHash = meetingsLastJsonHash.-(updatedMeeting.intId)
       log.info(" removed for meeting {}.",updatedMeeting.intId)
     }
   }
 
+  // Latest moment the user was still online: the most recent session end across all their
+  // connections, treating a still-open session (leftOn == 0) as lasting until endedOn.
+  private def lastOnlineTime(user: User, endedOn: Long): Long = {
+    user.intIds.values
+      .map { userId =>
+        userId.sessions.lastOption match {
+          case Some(session) if session.leftOn > 0 => session.leftOn
+          case _                                   => endedOn
+        }
+      }
+      .maxOption
+      .getOrElse(endedOn)
+  }
+
   private def userWithLeftProps(user: User, endedOn: Long, forceFlaggedIdsToLeft: Boolean = true): User = {
     user.copy(
       currentIntId = null,
-      intIds = user.intIds.map(uId => {
-        if(uId._2.sessions.last.leftOn > 0) (uId._1 -> uId._2)
-        else if(forceFlaggedIdsToLeft == false && uId._2.userLeftFlag == true) (uId._1 -> uId._2)
-        else {
-          val updatedSessions = uId._2.sessions.init :+ uId._2.sessions.last.copy(leftOn = endedOn)
-          val updatedUserId = uId._2.copy(
-            sessions = updatedSessions
-          )
-          (uId._1 -> updatedUserId)
-        }
-      }),
+      intIds = user.intIds.map { case (intId, userId) =>
+        intId -> closeUserIdForMeetingEnd(userId, endedOn, forceFlaggedIdsToLeft)
+      },
       talk = user.talk.copy(
         totalTime = user.talk.totalTime + (if (user.talk.lastTalkStartedOn > 0) (endedOn - user.talk.lastTalkStartedOn) else 0),
         lastTalkStartedOn = 0
       ),
-      webcams = user.webcams.map(webcam => {
-        if(webcam.stoppedOn > 0) webcam
-        else webcam.copy(stoppedOn = endedOn)
-      })
+      // Clamp still-open webcams to when the user actually left, so webcam time can't exceed
+      // online time if a cam-stopped event was missed. Users still connected at the meeting end
+      // have lastOnlineTime == endedOn, preserving the previous behavior.
+      webcams = {
+        val clampTo = lastOnlineTime(user, endedOn)
+        user.webcams.map { webcam =>
+          if (webcam.stoppedOn > 0) webcam
+          else webcam.copy(stoppedOn = clampTo)
+        }
+      }
     )
   }
 
@@ -785,12 +1224,12 @@ class LearningDashboardActor(
     for {
       meeting <- meetings.values.find(m => m.intId == meetingIntId)
     } yield {
-      if(!meetingExcludedUserIds.getOrElse(meeting.intId, Vector()).contains(extId)) {
-        val currentTime = System.currentTimeMillis();
+      if(!meetingExcludedFromDashboardUserIds.getOrElse(meeting.intId, Vector()).contains(intId)) {
+        val currentTime = System.currentTimeMillis()
 
-        val user: User = userWithLeftProps(
+        val existingOrNewUser: User =
           findUserByIntId(meeting, intId).getOrElse(
-            findUserByExtId(meeting, extId, filterUserLeft = true).getOrElse({
+            findUserByExtId(meeting, extId, onlyIfLeft = true).getOrElse({
               User(
                 getNextKey(meeting, extId),
                 extId,
@@ -807,55 +1246,79 @@ class LearningDashboardActor(
               )
             })
           )
-          , currentTime, forceFlaggedIdsToLeft = false)
 
-        val currentUserId = user.intIds.get(intId).getOrElse(UserId(intId, sessions = Vector()))
+        val user: User = userWithLeftProps(existingOrNewUser, currentTime, forceFlaggedIdsToLeft = false)
+
+        // Close this user's current session before appending the new one below. This user
+        // is added back after the map, so it would otherwise reintroduce the open session.
+        val currentUserId = closeOpenSession(
+          user.intIds.get(intId).getOrElse(UserId(intId, sessions = Vector())),
+          currentTime
+        )
+
+        // Close any other stored user entry with the same internal id before storing the new session.
+        val usersWithClosedPreviousSessions = meeting.users.map { case (userKey, existingUser) =>
+          val updatedIntIds = existingUser.intIds.map { case (existingIntId, existingUserId) =>
+            val updatedUserId =
+              if (existingUserId.intId == intId && hasOpenSession(existingUserId)) {
+                closeOpenSession(existingUserId, currentTime)
+              } else {
+                existingUserId
+              }
+
+            existingIntId -> updatedUserId
+          }
+
+          userKey -> existingUser.copy(
+            intIds = updatedIntIds
+          )
+        }
+
+        val updatedUser = user.copy(
+          currentIntId = intId,
+          lastUserDisconnectionOn = null,
+          intIds = user.intIds + (intId -> currentUserId.copy(
+            sessions = currentUserId.sessions :+ UserSession(currentTime),
+            userLeftFlag = false
+          ))
+        )
 
         meetings += (meeting.intId -> meeting.copy(
-          //Set leftOn to same intId in past user records
-          users = meeting.users.map(u => {
-            (u._1 -> u._2.copy(
-              intIds = u._2.intIds.map(uId => {
-                (uId._1 -> {
-                  if (uId._2.intId == intId && uId._2.sessions.last.leftOn == 0) {
-                    val updatedSessions = uId._2.sessions.init :+ uId._2.sessions.last.copy(leftOn = currentTime)
-                     uId._2.copy(sessions = updatedSessions)
-                  }
-                  else uId._2
-                })
-              })))
-          }) + (user.userKey -> user.copy(
-            currentIntId = intId,
-            intIds = user.intIds + (intId -> currentUserId.copy(
-              sessions = currentUserId.sessions :+ UserSession(currentTime),
-              userLeftFlag = false
-            ))
-          ))
+          users = usersWithClosedPreviousSessions + (updatedUser.userKey -> updatedUser)
         ))
       }
     }
   }
 
   private def sendPeriodicReport(): Unit = {
-    meetings.foreach(meeting => {
-      sendReport(meeting._2)
-    })
+    meetings.values.foreach(sendReportSafely)
+  }
+
+  private def sendReportSafely(meeting: Meeting): Unit = {
+    try {
+      sendReport(meeting)
+    } catch {
+      case NonFatal(e) =>
+        log.error(e, "Failed to send Learning Dashboard report for meeting {}.", meeting.intId)
+    }
   }
 
   private def sendReport(meeting : Meeting): Unit = {
-    val activityJson: String = JsonUtil.toJson(meeting)
+    if(!meeting.learningDashboardDisabled) {
+      val activityJson: String = JsonUtil.toJson(meeting)
 
-    //Avoid send repeated activity jsons
-    val activityJsonHash : String = MessageDigest.getInstance("MD5").digest(activityJson.getBytes).mkString
-    if(!meetingsLastJsonHash.contains(meeting.intId) || meetingsLastJsonHash.getOrElse(meeting.intId, "") != activityJsonHash) {
-      for {
-        learningDashboardAccessToken <- meetingAccessTokens.get(meeting.intId)
-      } yield {
-        val event = MsgBuilder.buildLearningDashboardEvtMsg(meeting.intId, learningDashboardAccessToken, activityJson)
-        outGW.send(event)
-        meetingsLastJsonHash += (meeting.intId -> activityJsonHash)
+      //Avoid send repeated activity jsons
+      val activityJsonHash : String = MessageDigest.getInstance("MD5").digest(activityJson.getBytes).mkString
+      if(!meetingsLastJsonHash.contains(meeting.intId) || meetingsLastJsonHash.getOrElse(meeting.intId, "") != activityJsonHash) {
+        for {
+          learningDashboardAccessToken <- meetingAccessTokens.get(meeting.intId)
+        } yield {
+          val event = MsgBuilder.buildLearningDashboardEvtMsg(meeting.intId, learningDashboardAccessToken, activityJson)
+          outGW.send(event)
+          meetingsLastJsonHash += (meeting.intId -> activityJsonHash)
 
-        log.debug("Learning Dashboard data sent for meeting {}", meeting.intId)
+          log.debug("Learning Dashboard data sent for meeting {}", meeting.intId)
+        }
       }
     }
   }

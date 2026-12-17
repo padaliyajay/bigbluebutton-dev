@@ -39,7 +39,9 @@ const logUserCouldNotRejoinAudio = () => {
 
 export const rejoinAudio = () => {
   if (didUserSelectMicrophone()) {
-    AudioManager.joinMicrophone({ muted: true }).catch(() => {
+    const storageMuteState = AudioService.getStorageMuteState();
+
+    AudioManager.joinMicrophone({ muted: storageMuteState ?? true }).catch(() => {
       logUserCouldNotRejoinAudio();
     });
   } else if (didUserSelectListenOnly()) {
@@ -49,6 +51,19 @@ export const rejoinAudio = () => {
   }
 };
 
+let breakoutWindowRef: Window | null = null;
+
+export const setBreakoutWindowRef = (win: Window | null) => {
+  breakoutWindowRef = win;
+};
+
+export const closeBreakoutWindow = () => {
+  if (breakoutWindowRef && !breakoutWindowRef.closed) {
+    breakoutWindowRef.close();
+  }
+  breakoutWindowRef = null;
+};
+
 export default {
   getIsMicrophoneUser,
   getIsReconnecting,
@@ -56,4 +71,6 @@ export default {
   stopVideo,
   finishScreenShare,
   rejoinAudio,
+  setBreakoutWindowRef,
+  closeBreakoutWindow,
 };

@@ -1,41 +1,51 @@
 import styled, { css, keyframes } from 'styled-components';
-import Button from '/imports/ui/components/common/button/component';
+import { BBButton } from '@bigbluebutton/bbb-ui-components-react/Button';
+import { BBBHint } from '@bigbluebutton/bbb-ui-components-react/Hint';
+import { BBBTextInput } from '@bigbluebutton/bbb-ui-components-react/TextInput';
+import PollTextArea from './components/PollTextArea';
 import {
+  Separator as BaseSeparator,
+  PanelContent as BasePanelContent,
+} from '/imports/ui/components/sidebar-content/styles';
+import {
+  jumboPaddingY,
   smPaddingX,
   smPaddingY,
   lgPaddingX,
-  borderRadius,
   borderSize,
   pollInputHeight,
   pollSmMargin,
-  pollMdMargin,
   mdPaddingX,
   pollStatsElementWidth,
   pollResultWidth,
   borderSizeLarge,
+  smPadding,
+  contentSidebarPadding,
+  contentSidebarBottomScrollPadding,
   borderRadiusRounded,
   mdPaddingY,
+  lgBorderRadius,
+  borderSizeSmall,
+  lgPadding,
+  $2xlPadding,
 } from '/imports/ui/stylesheets/styled-components/general';
 import {
   colorText,
   colorBlueLight,
-  colorGray,
-  colorGrayLight,
+  colorBorder,
+  colorGrayIcons,
+  colorGrayUserListToolbar,
   colorGrayLighter,
-  colorGrayLightest,
+  colorGrayLight,
   colorDanger,
-  colorWarning,
+  noticeWarningText,
   colorHeading,
   colorPrimary,
   colorGrayDark,
   colorWhite,
-  pollBlue,
   pollStatsBorderColor,
   colorOffWhite,
-  SegmentedButtonRingOffsetShadow,
-  SegmentedButtonRingShadow,
-  SegmentedButtonBoxShadowSm,
-  slate900,
+  colorGray,
   darkCyanLime,
   colorInfoBoxQuizBg,
   colorInfoBoxQuizBorder,
@@ -46,29 +56,55 @@ import {
   colorSelectedCorrectAnswerBgActive,
   colorGreen600,
   colorGreen100,
-  colorBlueLighter,
   colorBlueLightest,
+  colorBlueDark,
 } from '/imports/ui/stylesheets/styled-components/palette';
 import {
   fontSizeBase,
   fontSizeSmall,
   fontSizeSmaller,
   lineHeightComputed,
+  textFontWeight,
 } from '/imports/ui/stylesheets/styled-components/typography';
+import { ScrollboxVertical } from '/imports/ui/stylesheets/styled-components/scrollable';
 
-const ToggleLabel = styled.span`
-  margin-right: ${smPaddingX};
-
-  [dir="rtl"] & {
-    margin: 0 0 0 ${smPaddingX};
-  }
+// Design spec for the text inside every poll button. The library's button hardcodes
+// font-weight 600 and line-height normal, so both are restated wherever one is styled.
+// font-family is deliberately left alone: the spec asks for Nunito Sans, which this app
+// does not ship - it bundles Source Sans Pro only - so naming it here would just fall
+// through to a fallback face and look worse than the app's own font.
+const pollButtonText = css`
+  font-size: ${fontSizeBase};
+  font-weight: ${textFontWeight};
+  line-height: 1;
+  letter-spacing: 0;
 `;
 
+// The metrics every full-width poll button shares, defined once for the live-result
+// actions and the response-type picker.
+const pollButtonBox = css`
+  justify-content: center;
+  min-height: ${pollInputHeight};
+  padding: ${lgPadding} ${$2xlPadding};
+  border-radius: ${lgBorderRadius};
+  white-space: pre-wrap;
+  ${pollButtonText}
+`;
+
+const Separator = styled(BaseSeparator)``;
+
+const PanelContent = styled(BasePanelContent)``;
+
 type PollOptionInputProps = {
-  isCorrect?: boolean;
+  $isCorrect?: boolean;
 };
 
-const PollOptionInput = styled.input<PollOptionInputProps>`
+// The library's text input renders a MUI field, and the class lands on the field root,
+// so the poll's own box - sizing, border and the quiz highlight - is applied to
+// `.MuiInputBase-root`, which is the element that actually draws it.
+const PollOptionInput = styled(BBBTextInput)<PollOptionInputProps>`
+  // No explicit width: the library's wrapper is a column flex, so the field stretches to
+  // it on its own - pinning it to 100% would make the margin below overflow instead.
   margin-right: 1rem;
 
   [dir="rtl"] & {
@@ -76,34 +112,36 @@ const PollOptionInput = styled.input<PollOptionInputProps>`
       margin-left: 1rem;
   }
 
-  &:focus {
-    outline: none;
-    border-radius: ${borderSize};
-    box-shadow: 0 0 0 ${borderSize} ${colorBlueLight}, inset 0 0 0 1px ${colorPrimary};
+  .MuiInputBase-root {
+    min-height: ${pollInputHeight};
+    color: ${colorText};
+    padding: ${lgPadding} ${$2xlPadding};
+    border-radius: ${lgBorderRadius};
+    font-size: ${fontSizeBase};
+    border: ${borderSizeSmall} solid ${colorBorder};
+
+    &.Mui-focused {
+      box-shadow: 0 0 0 ${borderSize} ${colorPrimary}, inset 0 0 0 ${borderSizeSmall} ${colorPrimary};
+    }
+
+    ${({ $isCorrect }) => $isCorrect && `
+      background-color: ${colorGreen100};
+      border-color: ${colorGreen600};
+    `}
   }
-
-  width: 100%;
-  color: ${colorText};
-  -webkit-appearance: none;
-  padding: calc(${smPaddingY} * 2) ${smPaddingX};
-  border-radius: ${borderRadius};
-  font-size: ${fontSizeBase};
-  border: 1px solid ${colorGrayLighter};
-  box-shadow: 0 0 0 1px ${colorGrayLighter};
-
-  ${({ isCorrect }) => isCorrect && ` 
-    background-color: rgb(240, 253, 244);
-    border-color: rgb(134 239 172 / 1);
-  `}
 `;
-// @ts-ignore - Button is a JS Component
-const DeletePollOptionButton = styled(Button)`
-  font-size: ${fontSizeBase};
+// Square, and as tall as the option input next to it.
+const DeletePollOptionButton = styled(BBButton)`
   flex: none;
-  width: 40px;
-  position: relative;
-  & > i {
-    font-size: 150%;
+  width: ${pollInputHeight};
+  height: ${pollInputHeight};
+  margin-left: ${lgPadding};
+  border-radius: ${lgBorderRadius};
+  font-size: ${fontSizeBase};
+
+  [dir="rtl"] & {
+    margin-right: ${lgPadding};
+    margin-left: 0;
   }
 `;
 
@@ -123,93 +161,105 @@ const Instructions = styled.div`
 `;
 
 type PollQuestionAreaProps = {
-  hasError: boolean;
+  $hasError?: boolean;
 };
 
-const PollQuestionArea = styled.textarea<PollQuestionAreaProps>`
-  resize: none;
+// Wraps the library's textarea. The doubled selector (&&) is what makes these rules win:
+// both sides are a single class on the same element, so specificity alone would tie and
+// the result would depend on stylesheet order.
+const PollQuestionArea = styled(PollTextArea)<PollQuestionAreaProps>`
+  && {
+    resize: none;
+    width: 100%;
+    margin: 0;
+    color: ${colorText};
+    -webkit-appearance: none;
+    padding: ${$2xlPadding} ${jumboPaddingY};
+    border-radius: ${lgBorderRadius};
+    font-size: ${fontSizeBase};
+    line-height: ${lineHeightComputed};
+    border: ${borderSizeSmall} solid ${colorBorder};
+    // The library caps its textarea and hides the overflow; the poll question holds up
+    // to 1200 characters, so it has to be able to grow and then scroll.
+    max-height: none;
+    overflow-y: auto;
 
-  &:focus {
-    outline: none;
-    border-radius: ${borderSize};
-    box-shadow: 0 0 0 ${borderSize} ${colorBlueLight}, inset 0 0 0 1px ${colorPrimary};
+    &:focus {
+      outline: none;
+      box-shadow: 0 0 0 ${borderSize} ${colorPrimary}, inset 0 0 0 ${borderSizeSmall} ${colorPrimary};
+    }
+
+    ${({ $hasError }) => $hasError && `
+      border-color: ${colorDanger};
+      box-shadow: 0 0 0 ${borderSizeSmall} ${colorDanger};
+    `}
   }
-
-  width: 100%;
-  color: ${colorText};
-  -webkit-appearance: none;
-  padding: calc(${smPaddingY} * 2) ${smPaddingX};
-  border-radius: ${borderRadius};
-  font-size: ${fontSizeBase};
-  border: 1px solid ${colorGrayLighter};
-  box-shadow: 0 0 0 1px ${colorGrayLighter};
-
-  ${({ hasError }) => hasError && `
-    border-color: ${colorDanger};
-    box-shadow: 0 0 0 1px ${colorDanger};
-  `}
 `;
 
 const PollQuestionAreaWrapper = styled.div`
-  margin-bottom: ${lgPaddingX};
+  margin-bottom: ${$2xlPadding};
 `;
 
 const SectionHeading = styled.h4`
   margin-top: 0;
   font-weight: 600;
   color: ${colorHeading};
-  margin-bottom: .25rem; 
+  margin-bottom: ${lgPadding};
 `;
 
 const ResponseType = styled.div`
   display: flex;
-  justify-content: space-between;
-  flex-flow: wrap;
+  flex-direction: column;
+  gap: ${lgPadding};
   overflow-wrap: break-word;
   position: relative;
   width: 100%;
-  margin-bottom: ${lgPaddingX};
+  margin-bottom: ${$2xlPadding};
+`;
+
+// One wrapper per response type, because the selected/unselected split cannot be
+// expressed through the library's variants alone: its `tertiary` is a blue, borderless
+// button and its `primary` fills with the client's lighter #0F70D7, while the spec asks
+// for a grey box at rest and the darker brand blue once picked. Both states are painted
+// here, so the variant underneath only decides the focus outline.
+const ResponseTypeButton = styled.div<{ $selected: boolean }>`
+  display: flex;
+  width: 100%;
 
   & > button {
     position: relative;
     width: 100%;
-  }
-`;
-
-// @ts-ignore - Button is a JS Component
-const PollConfigButton = styled(Button)`
-  border: solid ${colorGrayLight} 1px;
-  min-height: ${pollInputHeight};
-  font-size: ${fontSizeBase};
-  white-space: pre-wrap;
-  width: 100%;
-  margin-bottom: 1rem;
-
-  & > span {
-    &:hover {
-      opacity: 1;
-    }
+    ${pollButtonBox}
   }
 
-  ${({ selected }) => selected && `
-    background-color: ${colorGrayLightest};
-    font-size: ${fontSizeBase};
-
-    &:hover,
-    &:focus,
-    &:active {
-      background-color: ${colorGrayLightest} !important;
-      box-shadow: none !important;
+  /* !important is load-bearing in both states: the library states its hover as
+     \`&&:hover:not(...)\`, which outranks any selector reachable from this wrapper.
+     Without it the box would flip to the library's own colours on the way to being
+     clicked; a toggle is meant to hold one fill through every interaction state.
+     The library also paints the label span directly (\`& span { color: ... }\`), and a
+     colour set on the span beats one inherited from the button, so the text needs its
+     own rule or it keeps the variant's. */
+  ${({ $selected }) => ($selected ? css`
+    & > button {
+      background-color: ${colorBlueDark} !important;
+      border: ${borderSizeSmall} solid ${colorBlueDark} !important;
     }
-  `}
 
-  ${({ small }) => small && `
-    width: 49% !important;
-  `}
+    & > button,
+    & > button span {
+      color: ${colorWhite} !important;
+    }
+  ` : css`
+    & > button {
+      background-color: ${colorGrayUserListToolbar} !important;
+      border: ${borderSizeSmall} solid ${colorGrayIcons} !important;
+    }
 
-  ${({ full }) => full && `
-    width: 100%;
-  `}
+    & > button,
+    & > button span {
+      color: ${colorGrayIcons} !important;
+    }
+  `)}
 `;
 
 const PollParagraph = styled.div`
@@ -218,29 +268,13 @@ const PollParagraph = styled.div`
 `;
 
 const PollCheckbox = styled.div`
-  display: inline-block;
-  margin-right: ${pollSmMargin};
-  margin-bottom: ${pollMdMargin};
+  display: block;
+  margin-bottom: ${$2xlPadding};
 `;
 
-// @ts-ignore - Button is a JS Component
-const AddItemButton = styled(Button)`
-  top: 1px;
-  position: relative;
-  display: block;
-  width: 100%;
-  text-align: left;
-  color: ${colorPrimary};
-  padding-left: 0;
-  padding-right: 0;
-  font-size: ${fontSizeBase};
-  white-space: pre-wrap;
-
-  &:hover {
-    & > span {
-      opacity: 1;
-    }
-  }
+const AddItemButton = styled(BBButton)`
+  align-self: center;
+  ${pollButtonText}
 `;
 
 const Row = styled.div`
@@ -253,7 +287,7 @@ const Row = styled.div`
 `;
 
 const Warning = styled.div`
-  color: ${colorWarning};
+  color: ${noticeWarningText};
   font-size: ${fontSizeSmall};
 `;
 
@@ -264,117 +298,38 @@ const CustomInputRow = styled.div`
   justify-content: space-between;
 `;
 
-const Col = styled.div`
+const PollFooter = styled.div`
   display: flex;
-  position: relative;
-  flex-flow: column;
-  flex-grow: 1;
-  
-  &:last-child {
-    padding-right: 0;
-    padding-left: 1rem;
-
-    [dir="rtl"] & {
-      padding-right: 0.1rem;
-      padding-left: 0;
-    }
-  }
-`;
-
-const Toggle = styled.label`
-  margin-left: auto;
-  display: flex;
+  flex-direction: column;
   align-items: center;
+  flex-shrink: 0;
+  width: 100%;
+  padding: ${$2xlPadding} ${jumboPaddingY};
+  border-top: ${borderSizeSmall} solid ${colorBorder};
+  background-color: ${colorWhite};
+
+  // The running-poll actions render nothing until their subscription resolves; without
+  // this the footer would flash as an empty bordered bar.
+  &:empty {
+    display: none;
+  }
 `;
 
-// @ts-ignore - Button is a JS Component
-const StartPollBtn = styled(Button)`
-  position: relative;
+// Start and Cancel share one row and one width, the way the timer panel pairs its own two
+// actions. Both keep the library's own sizing so they stay identical; the white fill and
+// the plain (not underlined) label come from the `secondary` variant at the call site.
+// Two equal columns rather than flex: 1, because Cancel is a padded button and Start a
+// bare wrapper, and a flex basis of 0 would still count Cancel's padding.
+const PollActionsRow = styled.div`
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   width: 100%;
-  min-height: ${pollInputHeight};
-  margin-top: 1rem;
-  font-size: ${fontSizeBase};
-  overflow-wrap: break-word;
-  white-space: pre-wrap;
-
-  &:hover {
-    & > span {
-      opacity: 1;
-    }
-  }
+  gap: ${$2xlPadding};
 `;
 
 const NoSlidePanelContainer = styled.div`
   color: ${colorGrayDark};
   text-align: center;
-`;
-
-// @ts-ignore - Button is a JS Component
-const PollButton = styled(Button)`
-  margin-top: ${smPaddingY};
-  margin-bottom: ${smPaddingY};
-  // background-color: ${colorWhite};
-  box-shadow: 0 0 0 1px ${colorPrimary};
-  color: ${colorWhite};
-  background-color: ${colorPrimary}
-
-  & > span {
-    color: ${colorGray};
-  }
-
-  & > span:hover {
-    color: ${colorWhite};
-    opacity: 1;
-  }
-
-  &:active {
-    background-color: ${colorWhite};
-    box-shadow: 0 0 0 1px ${pollBlue};
-
-    & > span {
-      color: ${pollBlue};
-    }
-  }
-
-  &:focus {
-    background-color: ${colorWhite};
-    box-shadow: 0 0 0 1px ${pollBlue};
-
-    & > span {
-      color: ${pollBlue};
-    }
-  }
-
-  &:nth-child(even) {
-    margin-right: inherit;
-    margin-left: ${smPaddingY};
-
-    [dir="rtl"] & {
-      margin-right: ${smPaddingY};
-      margin-left: inherit;
-    }
-  }
-
-  &:nth-child(odd) {
-    margin-right: 1rem;
-    margin-left: inherit;
-
-    [dir="rtl"] & {
-      margin-right: inherit;
-      margin-left: ${smPaddingY};
-    }
-  }
-
-  &:hover {
-    box-shadow: 0 0 0 1px ${colorWhite};
-    background-color: ${colorWhite};
-    color: ${pollBlue};
-
-    & > span {
-      color: ${pollBlue};
-      opacity: 1;
-    }
-  }
 `;
 
 const DragAndDropPollContainer = styled.div`
@@ -397,35 +352,15 @@ const ResponseArea = styled.div`
   flex-flow: column wrap;
 `;
 
-const CustomInputHeading = styled(SectionHeading)`
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  padding-bottom: ${mdPaddingX};
-`;
-
-const CustomInputHeadingCol = styled(Col)`
-  overflow: hidden;
-`;
-
-const CustomInputToggleCol = styled(Col)`
-  flex-shrink: 0;
-`;
-
-const AnonymousHeading = styled(CustomInputHeading)``;
-
-const AnonymousHeadingCol = styled(CustomInputHeadingCol)``;
-
-const AnonymousToggleCol = styled(CustomInputToggleCol)``;
-
 const AnonymousRow = styled(Row)`
   flex-flow: nowrap;
   width: 100%;
+  margin-bottom: ${$2xlPadding};
 `;
 
 const ResultLeft = styled.td`
   padding: 0 .5rem 0 0;
-  border-bottom: 1px solid ${colorGrayLightest};
+  border-bottom: 1px solid ${colorBorder};
 
   [dir="rtl"] & {
     padding: 0 0 0 .5rem;
@@ -464,14 +399,14 @@ const Left = styled.div`
 const Center = styled.div`
   position: relative;
   flex: 3;
-  border-left: 1px solid ${colorGrayLighter};
+  border-left: 1px solid ${colorBorder};
   border-right : none;
   width: 100%;
   height: 100%;
 
   [dir="rtl"] & {
     border-left: none;
-    border-right: 1px solid ${colorGrayLighter};
+    border-right: 1px solid ${colorBorder};
   }
 
   padding: ${smPaddingY};
@@ -575,41 +510,23 @@ const ConnectingAnimation = styled.span<ConnectingAnimationProps>`
   }
 `;
 
-const ButtonsActions = styled.div`
+const LiveResultActionsRow = styled.div`
   display: flex;
+  gap: ${lgPadding};
   width: 100%;
-  justify-content: space-between;
-  align-items: center;
 `;
 
-// @ts-ignore - Button is a JS Component
-const PublishButton = styled(Button)`
-  width: 48%;
+const LiveResultActionButton = styled(BBButton)`
+  flex: 1 1 0;
   overflow-wrap: break-word;
-  white-space: pre-wrap;
+  ${pollButtonBox}
 `;
 
-const CancelButton = styled(PublishButton)``;
-
-// @ts-ignore - Button is a JS Component
-const LiveResultButton = styled(Button)`
-  width: 100%;
-  margin-top: ${smPaddingY};
-  margin-bottom: ${smPaddingY};
-  font-size: ${fontSizeBase};
-  overflow-wrap: break-word;
-  white-space: pre-wrap;
-`;
-
-const Separator = styled.div`
+// Start sits in its own element because that element carries the tooltip that
+// explains a disabled Start: a disabled BBButton ignores pointer events
+// (bigbluebutton/bbb-ui-components-react#125).
+const StartPollButtonWrapper = styled.div`
   display: flex;
-  flex: 1 1 100%;
-  height: 1px;
-  min-height: 1px;
-  background-color: ${colorGrayLightest};
-  padding: 0;
-  margin-top: 1rem;
-  margin-bottom: 1rem;
 `;
 
 const THeading = styled.th`
@@ -620,14 +537,24 @@ const THeading = styled.th`
   }
 `;
 
-const DndTextArea = styled.textarea<{ active: boolean }>`
-  ${({ active }) => active && `
-    background: ${colorGrayLighter};
-  `}
+// Layered on top of PollQuestionArea via its `as` prop, so it only adds the drop
+// highlight; && for the same reason PollQuestionArea needs it.
+const DndTextArea = styled(PollTextArea)<{ $active: boolean }>`
+  && {
+    background: ${({ $active }) => ($active ? colorGrayLighter : colorWhite)};
+  }
+`;
 
-  ${({ active }) => !active && `
-    background: ${colorWhite};
-  `}
+const ContentWrapper = styled(ScrollboxVertical)`
+  // ScrollboxVertical paints scroll shadows as radial-gradients on its background. The
+  // panel is meant to read flat, so they are dropped here rather than in the shared
+  // component, which every other panel still relies on.
+  background: none;
+  margin: 0 ${smPadding} 0;
+  padding: ${contentSidebarPadding} ${jumboPaddingY} ${contentSidebarBottomScrollPadding};
+  flex: 1 1 auto;
+  // Lets the box shrink below its content height so the footer stays pinned
+  min-height: 0;
 `;
 
 const CorrectAnswerCheckbox = styled.input`
@@ -648,6 +575,7 @@ const SegmentedButtonContainer = styled.div`
   display: flex;
   padding: 0.15rem;
   background-color: ${colorOffWhite};
+  border: ${borderSizeSmall} solid ${colorGrayLight};
   border-radius: ${borderRadiusRounded};
 `;
 
@@ -659,7 +587,7 @@ const SegmentedButton = styled.button<TabSelectorButtonProps>`
   border: 0;
   background-color: transparent;
   transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
-  color: rgb(75 85 99 / 1);
+  color: ${colorGray};
   font-weight: 500;
   font-size: ${fontSizeBase};
   line-height: ${lineHeightComputed};
@@ -668,17 +596,18 @@ const SegmentedButton = styled.button<TabSelectorButtonProps>`
   border-radius: .5rem;
   cursor: pointer;
 
-  &:hover {
-    color: rgb(17 24 39 / 1);
-  }
+  ${({ active }) => (active ? `
+    color: ${colorWhite};
+    background-color: ${colorPrimary};
 
-  ${({ active }) => active && `
-    box-shadow: var(${SegmentedButtonRingOffsetShadow}, 0 0 #0000),
-                var(${SegmentedButtonRingShadow}, 0 0 #0000),
-                var(${SegmentedButtonBoxShadowSm});
-    color: ${slate900};
-    background-color: ${colorWhite};
-  `}
+    &:hover {
+      background-color: ${colorBlueDark};
+    }
+  ` : `
+    &:hover {
+      color: ${colorGrayDark};
+    }
+  `)}
 
 
 `;
@@ -711,7 +640,7 @@ const QuizCorrectAnswerCheckbox = styled.input`
   appearance: none;
   aspect-ratio: 1;
   background: var(--backgroundColor, Field);
-  border: 1px solid var(--borderColor, ${colorGrayLight});
+  border: 1px solid var(--borderColor, ${colorBorder});
   border-radius: 50%;
   box-sizing: border-box;
   font-size: 1em;
@@ -756,13 +685,17 @@ const InfoBoxContainer = styled.div<InfoBoxContainerProps>`
 
   color: ${colorBlueLight};
   background-color: ${colorBlueLightest};
-  border: 1px solid ${colorBlueLighter};
+  border: 1px solid ${colorPrimary};
 
   ${({ isQuiz }) => isQuiz && `
     background-color: ${colorInfoBoxQuizBg};
     border: 1px solid ${colorInfoBoxQuizBorder};
     color: ${colorInfoBoxQuizText};
   `}
+`;
+
+const TypedResponseHint = styled(BBBHint)`
+  margin-bottom: ${$2xlPadding};
 `;
 
 const ResponseHeader = styled.div`
@@ -808,7 +741,8 @@ const PollInputContainer = styled.div`
 `;
 
 export default {
-  ToggleLabel,
+  Separator,
+  PanelContent,
   PollOptionInput,
   DeletePollOptionButton,
   ErrorSpacer,
@@ -817,28 +751,23 @@ export default {
   PollQuestionArea,
   SectionHeading,
   ResponseType,
-  PollConfigButton,
+  ResponseTypeButton,
   PollParagraph,
   PollCheckbox,
   AddItemButton,
   Row,
-  Col,
-  Toggle,
-  StartPollBtn,
+  StartPollButtonWrapper,
+  PollFooter,
+  PollActionsRow,
+  LiveResultActionsRow,
+  LiveResultActionButton,
   NoSlidePanelContainer,
-  PollButton,
   DragAndDropPollContainer,
   Warning,
   CustomInputRow,
   Question,
   OptionWrapper,
   ResponseArea,
-  CustomInputHeading,
-  CustomInputHeadingCol,
-  CustomInputToggleCol,
-  AnonymousHeading,
-  AnonymousHeadingCol,
-  AnonymousToggleCol,
   AnonymousRow,
   ResultLeft,
   ResultRight,
@@ -852,13 +781,9 @@ export default {
   Title,
   Status,
   ConnectingAnimation,
-  ButtonsActions,
-  PublishButton,
-  CancelButton,
-  LiveResultButton,
-  Separator,
   THeading,
   DndTextArea,
+  ContentWrapper,
   CorrectAnswerCheckbox,
   SegmentedButtonContainer,
   ShowCorrectAnswerLabel,
@@ -868,6 +793,7 @@ export default {
   QuizCorrectAnswerCheckbox,
   InfoBoxContainer,
   ResponseHeader,
+  TypedResponseHint,
   SelectedCorrectAnswerIndicator,
   CorrectLabel,
   PollInputContainer,

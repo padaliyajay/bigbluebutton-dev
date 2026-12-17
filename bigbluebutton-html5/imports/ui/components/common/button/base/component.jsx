@@ -166,6 +166,7 @@ export default class ButtonBase extends React.Component {
       'panning',
       'panSelected',
       'loading',
+      'hoverColor',
     ];
 
     return (

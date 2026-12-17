@@ -2,7 +2,6 @@ public:
   app:
     mobileFontSize: 16px
     desktopFontSize: 14px
-    audioChatNotification: false
     # Shows the audio modal when user joins the room. The audio modal prompts
     # user to select an option ("Microphone" and/or "Listen only") for joining
     # audio
@@ -28,10 +27,9 @@ public:
     #
     skipEchoTestIfPreviousDevice: false
     clientTitle: BigBlueButton
-    appName: BigBlueButton HTML5 Client
     bbbServerVersion: HTML5_FULL_BBB_VERSION
     displayBbbServerVersion: true
-    copyright: '©2025 BigBlueButton Inc.'
+    copyright: '©2026 BigBlueButton Inc.'
     html5ClientBuild: HTML5_CLIENT_VERSION
     helpLink: https://bigbluebutton.org/html5/
     delayForUnmountOfSharedNote: 120000
@@ -55,17 +53,23 @@ public:
     customStyleUrl: null
     darkTheme:
       enabled: true
+      # When true, the client follows the operating system's light/dark
+      # preference (prefers-color-scheme) as the initial theme, and keeps
+      # following it while the user has not chosen a theme manually. The
+      # per-user "Dark mode" toggle and the bbb_prefer_dark_theme parameter
+      # always take precedence over the detected system theme.
+      autoDetectFromSystem: true
     # the default logoutUrl matches window.location.origin i.e. bigbluebutton.org for demo.bigbluebutton.org
     # in some cases we want only custom logoutUrl to be used when provided on meeting create. Default value: true
     askForConfirmationOnLeave: true
-    wakeLock: 
+    wakeLock:
       enabled: true
     allowDefaultLogoutUrl: true
     skipMeetingEnded: false
-    dynamicGuestPolicy: true
     enableGuestLobbyMessage: true
-    guestPolicyExtraAllowOptions: false
-    alwaysShowWaitingRoomUI: true
+    # Show the guest user's position in the lobby waiting queue.
+    # Set to false when users should not see their place in line.
+    showGuestLobbyWaitingQueuePosition: true
     enableLimitOfViewersInWebcam: false
     enableMultipleCameras: true
     enableCameraAsContent: true
@@ -77,7 +81,6 @@ public:
     enableCameraBrightness: true
     mirrorOwnWebcam: true
     viewersInWebcam: 8
-    ipv4FallbackDomain: ''
     allowLogout: true
     allowFullscreen: true
     preloadNextSlides: 2
@@ -85,7 +88,7 @@ public:
     # Flag used to enable apollo dev tools in production
     enableApolloDevTools: false
     # Time used when the client connection is stale
-    # and a new connection is attempted 
+    # and a new connection is attempted
     terminateAndRetryConnection: 30_000
     # Allows users to enable automatic transcription when joining a meeting.
     # Automatic transcription requires the browser to support the web
@@ -98,6 +101,40 @@ public:
       mobile: false
       # provider: [webspeech, vosk, gladia]
       provider: webspeech
+      # speechProcessing: [cloud, local, auto] - only for the webspeech provider, where the
+      # browser transcribes the speaker's audio.
+      # cloud: the browser decides, as it always did. Chrome sends the audio to Google's servers,
+      #   unless the language pack happens to be installed: then it transcribes on the device.
+      # local: always on the user's device (SpeechRecognition.processLocally); the audio is never
+      #   sent to a speech recognition service. Each language's pack (a few hundred MB) is
+      #   downloaded when the user confirms joining audio with that transcription language, and
+      #   the audio settings stay open until it ends. Only the languages the browser can
+      #   transcribe locally are offered; browsers without on-device speech recognition
+      #   (Chrome 139+ on desktop has it) show transcription as unsupported.
+      # auto: as local, but a language the browser cannot transcribe on the device (or every
+      #   language, in a browser without on-device speech recognition) is still offered and
+      #   transcribed as with cloud.
+      speechProcessing: cloud
+      # If true, the transcriptions and captions settings are displayed as an
+      # entry in the sidebar navigation rather than a button in the actions bar
+      showInSidebarNavigation: false
+      # Alert shown when WebSpeech is enabled and the user is on floor but nothing is being
+      # transcribed, suggesting a wrong microphone device or noisy environment.
+      microphoneAlert:
+        enabled: true
+        # URL to a knowledge base article about microphone settings (empty = no link shown)
+        helpLink: ''
+        # Audio energy threshold (dB) used to detect that the user is speaking.
+        # More negative values are more sensitive (e.g. -60 picks up quieter audio).
+        threshold: -50
+        # How long (ms) the user must be speaking with no transcription result
+        # before the alert is triggered.
+        speakingThreshold: 5000
+        # How long (ms) the alert toast stays on screen before auto-dismissing.
+        # Set to 0 to require manual dismissal.
+        duration: 10000
+        # How often (ms) the audio energy is checked to determine if the user is speaking.
+        interval: 200
       language:
         # Available languages will depend on the transcription service
         # Google: https://cloud.google.com/speech-to-text/docs/speech-to-text-supported-languages
@@ -124,26 +161,47 @@ public:
         # [en-US, es-ES, pt-BR,...]: to set a specific locale
         # disabled: to set disabled
         locale: disabled
+      terms:
+        # The URL to the terms of service for the transcription service
+        # Specify the URL for each locale you want:
+        # en-US: 'https://xxx/SubtitleTerms'
     mutedAlert:
       enabled: true
       interval: 200
       threshold: -50
       duration: 4000
-    remainingTimeThreshold: 30
+    appsGallery:
+      maxPinnedApps: 3
+    # Show the remaining time banner when the meeting has fewer than this many minutes left.
+    remainingTimeThresholdInMinutes: 6
     remainingTimeAlertThresholdArray: [1,5]
     enableDebugWindow: true
     # Warning: increasing the limit of breakout rooms per meeting
     # can generate excessive overhead to the server. We recommend
     # this value to be kept under 16.
     breakouts:
+      # Allow participants to pick their own breakout room instead of being assigned
       allowUserChooseRoomByDefault: false
+      # Show the recording option (if breakout recording is enabled) when creating breakout rooms
       offerRecordingForBreakouts: false
+      # Pre-check the "record breakout room" option
       recordRoomByDefault: false
+      # Pre-check the "capture whiteboard when ending breakouts" option 
       captureWhiteboardByDefault: false
+      # Pre-check the "save shared notes when ending breakouts" option
       captureSharedNotesByDefault: false
+      # Pre-check the "send invitation to assigned moderators" option
       sendInvitationToAssignedModeratorsByDefault: false
+      # Pre-check the "Propagate the current lock settings" option
+      inheritLockSettingsByDefault: false
+      # Minimum number of breakout rooms that can be created
+      breakoutRoomMinimum: 2
+      # Maximum number of breakout rooms that can be created
       breakoutRoomLimit: 16
+      # Allow the presenter role to manage presentations inside breakout rooms
       allowPresentationManagementInBreakouts: true
+      # Set to true to remove the ability for the breakout recording policy to be changed by the moderator at breakout creation time
+      lockBreakoutRecordingSetting: false
     showAllAvailableLocales: true
     # Show "Audio Filters for Microphone" option in settings menu.
     # When set to true, users are able to enable/disable microphone constraints,
@@ -152,26 +210,24 @@ public:
     # For more info, see 'microphoneConstraints' option in this config.
     # If not set, default value is true.
     showAudioFilters: true
+    # audioFilterStorage: where the user's pick in Settings > Audio is kept.
+    # Advanced filtering is experimental, so the default deliberately keeps the
+    # pick from following the user around. Allowed values:
+    # 'session' -> sessionStorage, under a key scoped to the meeting: the pick
+    #              survives neither a new browser session nor another meeting,
+    #              whatever userSettingsStorage says
+    # 'local'   -> the pick follows userSettingsStorage like any other setting,
+    #              so with 'local' there it persists across sessions
+    audioFilterStorage: session
     reactionsButton:
       enabled: true
     emojiRain:
-      # If true, new reactions will be activated
+      # If true, every reaction plays an animated burst of its emoji from the reactions button
       enabled: false
-      # Can set the throttle, the number of emojis that will be displayed and their size
-      intervalEmojis: 2000
+      # numberOfEmojis: how many emojis each reaction bursts
       numberOfEmojis: 5
       # emojiSize: size of the emoji in 'em' units
       emojiSize: 2
-    # If enabled, before joining microphone the client will perform a trickle
-    # ICE against Kurento and use the information about successful
-    # candidate-pairs to filter out local candidates in SIP.js's SDP.
-    # Try enabling this setting in scenarios where the listenonly mode works,
-    # but microphone doesn't (for example, when using VPN).
-    # For compatibility check "Browser compatibility" section in:
-    # https://developer.mozilla.org/en-US/docs/Web/API/RTCDtlsTransport/iceTransport
-    # This is an EXPERIMENTAL setting and the default value is false
-    # experimentalUseKmsTrickleIceForMicrophone: false
-    #
     # Shows stats about download and upload rates, audio jitter, lost packets
     # and turn information
     enableNetworkStats: true
@@ -183,11 +239,11 @@ public:
     # allowed values:
     # 'session' -> settings are stored in browser sessionStorage
     # 'local' -> settings are stored in browser localStorage
+    # A group with a storage flag of its own - see audioFilterStorage - only
+    # falls back to this option when that flag says 'local'.
     userSettingsStorage: session
     defaultSettings:
       application:
-        selectedLayout: 'custom'
-        pushLayout: false
         animations: true
         chatAudioAlerts: false
         chatPushAlerts: false
@@ -199,10 +255,18 @@ public:
         raiseHandPushAlerts: true
         guestWaitingAudioAlerts: true
         guestWaitingPushAlerts: true
+        muteUnmuteAudioAlerts: true
         wakeLock: true
         paginationEnabled: true
         whiteboardToolbarAutoHide: false
-        pushToTalkEnabled: false
+        # Collapse the recording button to an icon and reveal its label on hover.
+        # Off by default: the label stays put, so the button never resizes under
+        # the pointer and never shifts the nav bar around it.
+        recordingIndicatorAutoCollapse: false
+        # Hide the user's own webcam tiles; everyone else still receives the stream.
+        # Each user can change it in Settings > Application ("Disable self-view (all cameras)").
+        selfViewDisable: false
+        pushToTalkEnabled: true
         autoCloseReactionsBar: true
         directLeaveButton: true
         darkTheme: false
@@ -219,28 +283,27 @@ public:
         # but on first page load overrideLocale will trump the browser's
         # preferred locale
         overrideLocale: null
-        #Audio constraints for microphone. Use this to control browser's
-        #filters, such as AGC (Auto Gain Control) , Echo Cancellation,
-        #Noise Suppression, etc.
-        #For more deails, see:
-        # https://developer.mozilla.org/en-US/docs/Web/API/MediaTrackConstraints
-        #Currently, google chrome sets {ideal: true} for autoGainControl,
-        #echoCancellation and noiseSuppression, if not set.
-        #The accepted value for each constraint is an object of type
-        #https://developer.mozilla.org/en-US/docs/Web/API/ConstrainBoolean
-        #These values are used as initial constraints for every new participant,
-        #and can be changed by user in: Settings > Application > Microphone
-        #Audio Filters.
-        # microphoneConstraints:
-        #   autoGainControl:
-        #     ideal: true
-        #   echoCancellation:
-        #     ideal: true
-        #   noiseSuppression:
-        #     ideal: true
       audio:
         inputDeviceId: undefined
         outputDeviceId: undefined
+        # processingMode: which of the audio-processing options in
+        # Settings > Audio comes selected by default for a new user.
+        # Accepted values:
+        #   voiceIsolation: like advanced, at full filtering intensity. Only
+        #             offered with the 'bbba' provider; falls back to
+        #             'advanced' with any other
+        #   advanced: process the microphone through BBBA/WASM (audioWasmProcessing)
+        #   standard: process it with the browser's own filters, i.e. the
+        #             AGC/echo-cancellation/noise-suppression constraints in
+        #             media.audio.microphoneConstraints
+        #   original: no processing at all, transmit the raw microphone signal
+        # If set to 'advanced' or 'voiceIsolation' but the browser doesn't
+        # support BBBA/WASM processing or it is disabled via
+        # media.audio.audioWasmProcessing.enabled, it falls back to 'standard'.
+        # Unless audioFilterStorage is set to 'local', a user's own pick is
+        # kept for the browser session and current meeting only, so a new
+        # meeting or browser session starts from this default.
+        processingMode: standard
       dataSaving:
         viewParticipantsWebcams: true
         viewScreenshare: true
@@ -250,56 +313,45 @@ public:
         partialUtterances: true
         # The minumum length (in seconds) an utterance has to have for we to use it
         minUtteranceLength: 1
+    # Append the keyboard shortcut of a button to its tooltip, e.g. "Mute (Alt + M)".
+    # The modifier shown follows the user's browser/OS (Alt, Alt + Shift, Control + Option).
+    # Not shown on mobile devices. Can be overridden per user with userdata-bbb_show_shortcuts_in_tooltips
+    showShortcutsInTooltips: true
+    # Access key of each client shortcut (Alt + key; Shift + Alt + key on Firefox).
+    # The entry names are fixed: they are what userdata-bbb_shortcuts lists.
     shortcuts:
       openOptions:
         accesskey: O
-        descId: openOptions
       toggleUserList:
         accesskey: U
-        descId: toggleUserList
       openLeaveMenu:
         accesskey: X
-        descId: openLeaveMenu
       toggleMute:
         accesskey: M
-        descId: toggleMute
       joinAudio:
         accesskey: J
-        descId: joinAudio
       leaveAudio:
         accesskey: L
-        descId: leaveAudio
       togglePublicChat:
         accesskey: P
-        descId: togglePublicChat
       hidePrivateChat:
         accesskey: H
-        descId: hidePrivateChat
       closePrivateChat:
         accesskey: G
-        descId: closePrivateChat
       raiseHand:
         accesskey: R
-        descId: raiseHand
       openActions:
         accesskey: A
-        descId: openActions
       openDebugWindow:
         accesskey: K
-        descId: openDebugWindow
     branding:
       displayBrandingArea: true
     connectionTimeout: 60000
     showHelpButton: true
-    effectiveConnection:
-      - critical
-      - danger
-      - warning
     # Whether the fallback mechanism should be used
     # when the locale string is empty. If false, the empty
     # string will be returned.
     fallbackOnEmptyLocaleString: true
-    disableWebsocketFallback: true
     # Maximum number of bytes allowed in each mutation message payload.
     # Defaults to 10485760 (10MB)
     maxMutationPayloadSize: 10485760
@@ -309,17 +361,26 @@ public:
   # plugins:
   #   - name: SamplePresentationToolbarPlugin
   #     url: https://<your-Host>/plugins/SamplePresentationToolbarPlugin.js
+  #     settings:
+  #       isNew: true to display the new ribbon on the app gallery item of the plugin
+  #       pin: true # pin all plugin-injected items
+  #       # or: pin: ["generic-content-id", "app-gallery-item-id"] # pin only specific IDs
+  # Allowed errors to be shown on notifications bar
+    showConnectionErrors:
+      # - 3001
+      - 3002
+      # - 3003
+      - 3004
+      # - 3005
+      # - 3006
+      - 3007
   externalVideoPlayer:
     enabled: true
   kurento:
     wsUrl: HOST
     cameraWsOptions:
-      # Valid for video-provider. Time (ms) before its WS connection times out
-      # and tries to reconnect.
-      wsConnectionTimeout: 4000
-      # maxRetries: max reconnection retries
+      connectionTimeout: 4000
       maxRetries: 7
-      # debug: console trace logging for video-provider's ws
       debug: false
       heartbeat:
         interval: 15000
@@ -479,14 +540,28 @@ public:
     skipVideoPreview: false
     skipVideoPreviewOnFirstJoin: false
     skipVideoPreviewIfPreviousDevice: false
+    # userProfileEagerCameraPrompt: open the camera (and prompt for access) as soon as the Profile
+    # panel is opened. When false and the browser hasn't granted camera access yet, the panel shows
+    # an "Enable webcam" button instead and only opens the camera after the user clicks it.
+    userProfileEagerCameraPrompt: true
     # cameraSortingModes.paginationSorting: sorting mode to be applied when pagination is active
     # cameraSortingModes.defaultSorting: sorting mode when pagination is not active (full mesh)
     # Current implemented modes are:
-    # 'LOCAL_ALPHABETICAL' | 'VOICE_ACTIVITY_LOCAL' | 'LOCAL_VOICE_ACTIVITY' | 'LOCAL_PRESENTER_ALPHABETICAL'
+    # 'LOCAL_ALPHABETICAL' | 'VOICE_ACTIVITY_LOCAL' | 'LOCAL_VOICE_ACTIVITY' | 'LOCAL_PRESENTER_ALPHABETICAL' | 'PRESENTER_LOCAL_PINNED'
     # The algorithm names are self-explanatory.
     cameraSortingModes:
       defaultSorting: LOCAL_ALPHABETICAL
       paginationSorting: VOICE_ACTIVITY_LOCAL
+      # showAudioOnlyOnFirstPage: when enabled, shows audio-only tiles
+      # for speaking users who don't have cameras on first page. These tiles appear on the right side,
+      # bumping previous off-view tiles to the left. (only for unified layout)
+      showAudioOnlyOnFirstPage: true
+      # maxAudioOnlyUsers: maximum number of audio-only tiles to show (only for unified layout).
+      # When pagination is enabled, this limits the number of slots available for audio-only users
+      # When pagination is disabled, this is the limit for audio-only users
+      maxAudioOnlyUsers: 2
+      # If set to true (default), always show privileged streams (pinned users and local cameras)
+      partitionPrivilegedStreams: true
     # Entry `thresholds` is an array of:
     # - threshold: minimum number of cameras being shared for profile to applied
     #   profile: a camera profile id from the cameraProfiles configuration array
@@ -518,6 +593,10 @@ public:
       # paginationToggleEnabled: show a pagination toggle in settings for the
       # user to enable/disable it
       paginationToggleEnabled: true
+      # paginationToggleModeratorOnly: only moderators can change the pagination
+      # toggle. Viewers still see it, disabled, and always get the default value
+      # in public.app.defaultSettings.application.paginationEnabled
+      paginationToggleModeratorOnly: false
       # how long (in ms) the negotiation will be debounced after a page change.
       pageChangeDebounceTime: 1000
       # video page sizes for DESKTOP endpoints. It stands for the number of SUBSCRIBER streams.
@@ -530,14 +609,17 @@ public:
       mobilePageSizes:
         moderator: 2
         viewer: 2
+      # gridEnabled: whether the camera-less avatar grid is shown when presentation
+      # is minimized. Can also be disabled per meeting with disabledFeatures=webcamGrid.
+      gridEnabled: true
       # grid size for DESKTOP endpoints
       desktopGridSizes:
         moderator: 48
         viewer: 48
       # grid size for MOBILE endpoints
       mobileGridSizes:
-        moderator: 14
-        viewer: 14
+        moderator: 6
+        viewer: 6
     paginationThresholds:
       enabled: false
       thresholds:
@@ -573,9 +655,6 @@ public:
           desktopPageSizes:
             moderator: 6
             viewer: 4
-  syncUsersWithConnectionManager:
-    enabled: false
-    syncInterval: 60000
   poll:
     enabled: true
     allowCustomResponseInput: true
@@ -587,10 +666,12 @@ public:
       enabled: true
       quickPollCorrectAnswerSuffix: "__"
   captions:
-    enabled: true
-    id: captions
-    dictation: false
     background: '#000000'
+    # maximum number of characters accepted in a single caption submission.
+    # Enforced by akka-apps, which is authoritative. bbb-graphql-actions applies
+    # a separate transport ceiling first (CAPTION_TEXT_CEILING in its config.ts,
+    # default 65536), so raising this above that ceiling has no effect.
+    maxTextLength: 8192
     font:
       color: '#ffffff'
       family: Calibri
@@ -603,9 +684,6 @@ public:
     lines: 2
     # time the captions will hang on screen after last updated
     time: 5000
-    # Default pad which will store automatically generated captions
-    defaultPad: en
-    showButton: false
     locales:
       - locale: "af"
         name: "Afrikaans"
@@ -731,28 +809,24 @@ public:
         name: "中文（台灣"
   timer:
     enabled: true
-    alarm: true
+    time: 5
     music:
       enabled: false
       volume: 0.4
       track1: "RelaxingMusic"
       track2: "CalmMusic"
       track3: "aristocratDrums"
-    interval:
-      clock: 100
-      offset: 60000
-    time: 5
-    tabIndicator: false
+    maxHours: 23
+    presets: [60, 300, 600, 900, 1200, 1800, 3600]
+    quickAddButtons: [30, 60, 300]
+    serverSyncTimeInterval: 300000
   chat:
     enabled: true
     itemsPerPage: 100
-    timeBetweenFetchs: 1000
     enableSaveAndCopyPublicChat: true
-    bufferChatInsertsMs: 0
     startClosed: false
     min_message_length: 1
     max_message_length: 5000
-    grouping_messages_window: 10000
     type_system: SYSTEM_MESSAGE
     type_public: PUBLIC_ACCESS
     type_private: PRIVATE_ACCESS
@@ -780,11 +854,14 @@ public:
     # e.g.: disableEmojis: ['grin','laughing']
     # use the id of the emojis from https://raw.githubusercontent.com/missive/emoji-mart/16978d04a766eec6455e2e8bb21cd8dc0b3c7436/packages/emoji-mart-data/sets/1/all.json
     disableEmojis: []
-    allowedElements: ['a', 'code', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ol', 'ul', 'p', 'strong']
-    # available options for toolbar: reply, edit, delete, reactions
+    markdownImageAllowed: false
+    # available options for toolbar: reply, edit, delete, reactions, pin
     # example: ['reply', 'delete']
-    toolbar: ['reply', 'delete', 'edit', 'reactions']
+    toolbar: ['reply', 'delete', 'edit', 'reactions', 'pin']
     announcePresenterChangeInChat: true
+    announceUserAwayStatusInChat: true
+  multiFunctionalMode:
+    enabled: false # Enables an auxiliary sidebar content panel in the UI.
   userReaction:
     enabled: true
     expire: 30
@@ -807,18 +884,56 @@ public:
     pinnable: true
   layout:
     hidePresentationOnJoin: false
-    showParticipantsOnLogin: true
-    showPushLayoutButton: true
-    showPushLayoutToggle: true
-    showSessionDetailsOnJoin: true
+    showParticipantsOnLogin: false
+    showSessionDetailsOnJoin: false
     showScreenshareQuickSwapButton: false
-  pads:
-    url: ETHERPAD_HOST
+    showLeaveSessionLabel: false
+    usersPerUserListPage: 50
+    syncCameraDockSizeAndPosition: true
+  sidebarNavigation:
+    # Controls which built-in sidebar navigation buttons are rendered, in
+    # which section (top/center/bottom) and in what order. Omitting an id
+    # hides that button. This is a full replacement list, not an allow/deny
+    # list over a hidden default - if you customize it, remember to add any
+    # new ids introduced by future upstream versions.
+    buttons:
+      top:
+        - profile
+        - user-list
+        - chat
+        - notes
+      center:
+        - apps-gallery
+        - pinned-apps
+      bottom:
+        - audio-captions
+        - learning-dashboard
+        - settings
+    # Controls which apps should have the "new" label in the apps gallery.
+    # Possible values: 'poll', 'breakoutroom', 'timer', 'audio-captions'.
+    # For plugins, refer to the isNew flag in the plugin's own settings.
+    appsToLabelAsNew: []
+  sharedNotes:
+    # Hocuspocus server hostname for BlockNote (it will use the client's hostname when empty)
+    # e.g: `bbb-host` (only the domain without protocol and path)
+    serverHostname:
+    maxDocumentChars: 99999
+    maxLengthForContentUpdate: 1500
+    # When enabled, the formatting toolbar is rendered statically above the
+    # editor and always visible. When disabled, BlockNote's default floating
+    # toolbar appears only when text is selected.
+    staticFormattingToolbar: true
+    # When enabled, the "Import from Markdown" option is shown in the shared
+    # notes options menu, letting presenters import Markdown content.
+    importMarkdownEnabled: true
+    # When enabled, the "Export notes as Markdown" option is shown in the
+    # shared notes options menu.
+    exportMarkdownEnabled: true
   media:
     audio:
       # defaultFullAudioBridge: bridge to be used by full audio mechanism.
       # Deprecated, superseded by `audioBridge` (bigbluebutton.properties, /create)
-      defaultFullAudioBridge: fullaudio
+      defaultFullAudioBridge: livekit
       # fullAudioMediaServer: which bbb-webrtc-sfu media server adapter should
       # be used for microphone audio.
       # Default is undefined, which means the default setting in bbb-webrtc-sfu
@@ -827,7 +942,7 @@ public:
       #
       # defaultListenOnlyBridge: bridge to be used by listen only mechanism.
       # Deprecated, no alternative as this audio mode will be removed.
-      defaultListenOnlyBridge: fullaudio
+      defaultListenOnlyBridge: livekit
       # retryThroughRelay: forces a retry with iceTransportPolicy = 'relay'
       # if the first attempt fails with selected errors codes (eg 1007, 1010)
       retryThroughRelay: false
@@ -835,6 +950,50 @@ public:
       # by closing the audio modal while audio is being negotiated.
       # If false, the audio modal will be locked until the process finishes.
       allowAudioJoinCancel: true
+      # audioWasmProcessing: audio input processing through WASM
+      #   enabled: whether advanced/WASM processing should be exposed to users.
+      #            If false, browser's built-in audio processing will be used instead.
+      #   provider: which WASM backend runs the processing - 'bbba' or
+      #             'workadventureDtln'. Defaults to 'bbba' if unset/unrecognized.
+      #   constraints: browser-level audio constraints applied ON TOP of WASM processing.
+      #                Providers can force their own value for a given constraint,
+      #                overriding whatever is configured below.
+      #   intensity: how aggressively the provider filters, 0-100. Only the
+      #              'bbba' provider has such a knob; it is ignored by any
+      #              provider that does not. Applied to every processor as it
+      #              is created, so it also covers the audio settings echo
+      #              test. Applies to Advanced Filtering only: Voice Isolation
+      #              always runs at 100. Unset falls back to the provider's
+      #              own default.
+      audioWasmProcessing:
+        enabled: false
+        provider: bbba
+        intensity: 95
+        constraints:
+          echoCancellation: true
+          autoGainControl: true
+          noiseSuppression: true
+      # microphoneConstraints: browser-level audio constraints (AGC/echo
+      # cancellation/noise suppression) applied when the user selects the
+      # 'standard' audio processing mode in Settings > Audio.
+      # They apply in 'standard' only, including when the user hasn't picked a
+      # mode: if app.defaultSettings.audio.processingMode is 'original' every
+      # browser filter is off, and if it is 'advanced' the browser filters come
+      # from audioWasmProcessing.constraints instead.
+      # For more details, see:
+      # https://developer.mozilla.org/en-US/docs/Web/API/MediaTrackConstraints
+      # Currently, google chrome sets {ideal: true} for autoGainControl,
+      # echoCancellation and noiseSuppression, if not set.
+      # The accepted value for each constraint is an object of type
+      # https://developer.mozilla.org/en-US/docs/Web/API/ConstrainBoolean
+      # If not set (commented out), the browser's own default is used.
+      #microphoneConstraints:
+      #  autoGainControl:
+      #    ideal: true
+      #  echoCancellation:
+      #    ideal: true
+      #  noiseSuppression:
+      #    ideal: true
     stunTurnServersFetchAddress: '/bigbluebutton/api/stuns'
     cacheStunTurnServers: true
     fallbackStunServer: ''
@@ -845,16 +1004,13 @@ public:
     # connection problems unless all traffic is relayed through a turn server.
     forceRelayOnFirefox: true
     mediaTag: '#remote-media'
-    callTransferTimeout: 5000
-    callHangupTimeout: 2000
-    callHangupMaximumRetries: 10
     echoTestNumber: 'echo'
     listenOnlyCallTimeout: 15000
     # skipInitialCamEnumeration: whether to skip the initial camera enumeration
     # See https://github.com/bigbluebutton/bigbluebutton/issues/21746
     skipInitialCamEnumeration: false
-    # transparentListenOnly: whether the client should use the transparent 
-    # listen only mechanism. 
+    # transparentListenOnly: whether the client should use the transparent
+    # listen only mechanism.
     # It does not remove the "Listen Only" option from the audio modal
     # by itself, but it allows users to switch modes on the fly and
     # improves server CPU efficiency for microphone users.
@@ -866,41 +1022,8 @@ public:
     fullAudioOffering: true
     # Dev flag. Controls the WebRTC negotiation role for listen only.
     listenOnlyOffering: false
-    #Timeout (ms) for gathering ICE candidates. When this timeout expires
-    #the SDP is sent to the server with the candidates the browser gathered
-    #so far. Increasing this value might help avoiding 1004 error when
-    #user activates microphone.
-    iceGatheringTimeout: 5000
-    # Timeout (ms) for connecting to the audio's signaling websocket.
-    audioConnectionTimeout: 5000
-    # Delay (ms) between each reconnection attempt of the audio's signaling
-    # websocket.
-    audioReconnectionDelay: 5000
-    # Number of reconnection attempts of the signaling websocket, before
-    # showing to the user there's an audio error.
-    audioReconnectionAttempts: 3
-    sipjsHackViaWs: false
-    # sipjsAllowMdns: whether mDNS candidates should be allowed in local SDPs.
-    # Default is false since FreeSWITCH doesn't resolve mDNS by default.
-    sipjsAllowMdns: false
-    # the fqdn of this host.
-    # If you run a traditional setup of multiple nodes behind scalelite and the users see the hostnames of the
-    # individual nodes, you can leave this at the default setting
-    sip_ws_host: ''
     # Mute/umute toggle throttle time
     toggleMuteThrottleTime: 300
-    #Websocket keepAlive interval (seconds). You may set this to prevent
-    #websocket disconnection in some environments. When set, BBB will send
-    #'\r\n\r\n' string through SIP.js's websocket. If not set, default value
-    #is 0.
-    websocketKeepAliveInterval: 30
-    #Debounce time (seconds) for sending SIP.js's websocket keep alive message.
-    #If not set, default value is 10.
-    websocketKeepAliveDebounce: 10
-    #Trace sip/audio messages in browser. If not set, default value is false.
-    traceSip: false
-    # SDP semantics: plan-b|unified-plan
-    sdpSemantics: 'unified-plan'
     # localEchoTest:
     #   enabled: Boolean => enables an experimental, simplified echo test mode
     #   initialHearingState: Boolean => whether users should hear themselves firsthand
@@ -935,6 +1058,10 @@ public:
     #  0: 'https://link.bigbluebutton.org/unk'
     # muteAudioOutputWhenAway: mute output audio if user is in away mode
     muteAudioOutputWhenAway: false
+    screenshare:
+      # Experimental. Allow screen sharing on mobile browsers that expose the
+      # getDisplayMedia API.
+      enableOnMobile: false
     # Index is the error code:
     #   - 1136: permission denied
     screenshareTroubleshootingLinks:
@@ -942,18 +1069,61 @@ public:
     livekit:
       # livekit.url is the URL of the LiveKit server. Default value is 'wss://{window.location.hostname}/livekit'
       #url: wss://LIVEKIT_HOST/livekit
-      # livekit.selectiveSubscription: whether to use selective subscription all
-      # applicable track sources. Default value is false. This overrides autoSubscribe
-      # when set to true and in effect (conditional to client behavior).
-      selectiveSubscription: true
+      # livekit.selectiveSubscription: whether to use selective subscription for all
+      # applicable track sources. This overrides autoSubscribe.
+      selectiveSubscription:
+        enabled: true
+        # audioSubscriptionPoolSize: maximum number of simultaneously subscribed
+        # audio tracks. 0 means unlimited. Exemptions that may exceed the pool:
+        # screen audio, unmuted users.
+        audioSubscriptionPoolSize: 0
+        # muteDebounceMs: debounce time in milliseconds for mute state
+        # transitions that would trigger unsubscribe operations.
+        muteDebounceMs: 2500
+        # lastN: play only the most relevant microphones (speaking now, presenter,
+        # pinned, recent speech, moderator). When enabled, it replaces
+        # audioSubscriptionPoolSize and has no unmuted-user exemption.
+        #   audibleSize: microphones played at once.
+        #   standbySize: microphones kept subscribed (audible included). Standby
+        #     tracks are paused with setEnabled, so promoting one to audible
+        #     needs no renegotiation. Lifted for viewers while the user list is
+        #     locked, as other users' voice activity is hidden from them.
+        #   speechHoldMs: silence after which an audible speaker can be replaced.
+        #   minAudibleMs: minimum time a microphone stays audible, unless it is
+        #     silent and an unmuted speaker needs its slot.
+        #   standbyGraceMs: delay before an unranked standby track is unsubscribed.
+        lastN:
+          enabled: false
+          audibleSize: 3
+          standbySize: 12
+          speechHoldMs: 1500
+          minAudibleMs: 2000
+          standbyGraceMs: 5000
       logLevel: 3
+      # livekit.sdkLogBridge: forward livekit-client's own logs to the client logger.
+      sdkLogBridge: true
+      # reconnectOnFatalFailures: whether to trigger LK room reconnections when
+      # fatal errors occur (e.g.: unrecoverable publish timeouts).
+      reconnectOnFatalFailures: true
+      # livekit.negotiationProbe: tracks the time, via logs, that it takes
+      # for a subscriber offer to be answered, from receive to socket dispatch.
+      # Debug instrumentation, off by default
+      negotiationProbe: false
+      # livekit.forceRelay: forces TURN/relay usage on all UAs when using LK.
+      forceRelay: false
+      # livekit.forceRelayOnFirefox: forces TURN/relay usage on Firefox when using LK.
+      forceRelayOnFirefox: false
       roomOptions:
         adaptiveStream: true
         dynacast: true
         stopLocalTrackOnUnpublish: false
+        singlePeerConnection: false
       audio:
         # unpublishOnMute: whether to unpublish audio tracks when muted. Default is true.
         unpublishOnMute: true
+        # useLiveKitAudioState: whether to use LiveKit's client-side audio state
+        # instead of BBB's audio state. Default is false.
+        useLiveKitAudioState: false
         # publishOptions: see https://docs.livekit.io/client-sdk-js/interfaces/TrackPublishOptions.html
         publishOptions:
           audioPreset:
@@ -966,14 +1136,65 @@ public:
       camera:
         publishOptions:
           videoCodec: 'vp8'
+        # presets: optional explicit simulcast presets. When specified,
+        # overrides automatic profile-to-layer mapping from cameraProfiles.
+        # Ordered lowest to highest quality.
+        # Array of VideoPreset objects (see https://docs.livekit.io/reference/client-sdk-js/variables/VideoPresets.html).
+        #presets: []
       screenshare:
         publishOptions:
           videoCodec: 'vp8'
+        # constraints: independent from kurento.screenshare.constraints
+        constraints:
+          video:
+            frameRate:
+              ideal: 15
+              max: 15
+            width:
+              max: 2560
+            height:
+              max: 1600
+          audio: true
+        # livekit.screenshare.presets: ordered lowest to highest quality.
+        # Entries are VideoPreset objects (see https://docs.livekit.io/reference/client-sdk-js/variables/VideoPresets.html).
+        # Presets may be partially specified - missing bitrate/FPS entries will
+        # be interpolated by the client. Resolution defaults to capture resolution.
+        presets:
+          - maxBitrate: 500000
+            maxFramerate: 5
+            priority: medium
+          - maxBitrate: 1500000
+            maxFramerate: 15
+            priority: medium
   stats:
+    # Shows the connection status button, its modal and the connection notifications.
+    # The connection-alive heartbeat behind user_connectionStatus is sent regardless of this value.
     enabled: true
     interval: 10000
     timeout: 10000
-    log: true
+    probes: 5
+    # Rows kept per session in user_connectionStatusHistory. Read by bbb_schema.sql, not by the client.
+    lastEntriesCap: 20
+    # Client-side WebRTC stats logging. If enabled, the client will log periodic
+    # WebRTC stats information to the configured logging transports.
+    # Disabled by default. This log is verbose and may incur in additional network
+    # usage if external logging targets are configured.
+    # The effective stats logging frequency is determined by the ratio of
+    # stats.interval to stats.probes (interval / probes).
+    logMediaStats:
+      enabled: false
+      # additionalStatsTypes: Defines additional WebRTC stats to extract from getStats(),
+      # beyond the default ones.
+      # Applied only when logMediaStats.enabled is true.
+      #   - Values must be provided as arrays.
+      #   - 'common' stats apply to all media types: audio, video, and screenshare.
+      #   - Stats under 'audio', 'video', or 'screenshare' apply only to their respective media type.
+      # Valid values: any type from https://developer.mozilla.org/en-US/docs/Web/API/RTCStatsReport#the_statistic_types
+      additionalStatsTypes:
+        common: []
+        audio: []
+        video: []
+        screenshare: []
     notification:
       warning: false
       error: true
@@ -985,17 +1206,16 @@ public:
       warning: 500
       danger: 1000
       critical: 2000
-    help: STATS_HELP_URL
-    lastEntriesCap: 20
   presentation:
     allowDownloadOriginal: true
     allowDownloadWithAnnotations: true
     allowSnapshotOfCurrentSlide: true
-    panZoomThrottle: 32
     restoreOnUpdate: true
     uploadEndpoint: '/bigbluebutton/presentation/upload'
     fileUploadConstraintsHint: false
-    # mirroredFromBBBCore are values controlled in bbb-web properties file. We include a copy here for notification purposes
+    # mirroredFromBBBCore are copies of values controlled in bbb-web properties file (maxFileSizeUpload and maxNumPages)
+    # The client refuses a file over uploadSizeMax before sending it, so raise it together with maxFileSizeUpload
+    # uploadPagesMax is only displayed, by fileUploadConstraintsHint: the page count is known after the upload
     mirroredFromBBBCore:
       uploadSizeMax: 30000000
       uploadPagesMax: 200
@@ -1037,27 +1257,44 @@ public:
         mime: image/png
       - extension: .webp
         mime: image/webp
-      - extension: .svg
-        mime: image/svg+xml
   user:
     role_moderator: MODERATOR
     role_viewer: VIEWER
     label:
-      moderator: false
+      presenter: true
+      moderator: true
       mobile: true
       guest: true
       sharingWebcam: true
+      bot: true
+  userList:
+    searchBar:
+      enabled: true
   whiteboard:
     annotationsQueueProcessInterval: 60
-    cursorInterval: 150
+    cursorInterval: 100
     allowInfiniteWhiteboard: false
     allowInfiniteWhiteboardInBreakouts: false
+    allowInfiniteWhiteboardPanForViewers: false
     pointerDiameter: 5
     maxStickyNoteLength: 1000
     # limit number of annotations per slide
     maxNumberOfAnnotations: 300
     # Limit the number of users who can interact with the whiteboard
     maxNumberOfActiveUsers: 25
+    # This is the number of times we can press undo (plus 100 providing a safe margin for some shapes with extra entries)
+    # default value is 400, adjusted for maxNumberOfAnnotations being 300
+    maxHistoryStackSize: 400
+    # Upper bound (ms) for waiting on a new slide's background image to decode before
+    # swapping the visible page (issue 25397). Kept short: a warm/near cache resolves in
+    # sub-frame time and gates the swap, while a cold/slow asset falls through fast to the
+    # old (un-gated) behavior instead of leaving the un-gated toolbar/zoom UI on a stale
+    # slide. Latency above this bound still shows the original white flash.
+    slideSwapDecodeTimeoutMs: 250
+    # Presenter mouse wheel behavior over the presentation:
+    # true  - the wheel scrolls (pans) the slide; hold Ctrl/Cmd while scrolling to zoom
+    # false - the wheel zooms directly (behavior of BBB 3.0 and earlier)
+    wheelZoomRequiresCtrl: true
     lockToolbarTools: false
     annotations:
       status:
@@ -1165,32 +1402,15 @@ public:
     showThumbnails: true
     imagesPath: /resources/images/virtual-backgrounds/
     thumbnailsPath: /resources/images/virtual-backgrounds/thumbnails/
+    # willReadFrequently: Defines the optimization hint for the virtual background canvas.
+    # If commented out (default), the browser decides the best strategy.
+    #willReadFrequently: true
     fileNames:
       - home.jpg
       - coffeeshop.jpg
       - board.jpg
-  minBrowserVersions:
-    safari: ">=14"
-    chrome: ">=87"
-    firefox: ">=80"
-    edge: ">=85"
-    miui: "<0"
-    mobile:
-      safari: ">=14"
-      chrome: ">=87"
 private:
-  analytics:
-    includeChat: true
+  analytics: {}
   app:
     host: 127.0.0.1
     localesUrl: /locale-list
-    pencilChunkLength: 100
-    loadSlidesFromHttpAlways: false
-  # Direct Prometheus instrumentation.
-  # EXPERIMENTAL, so disabled by default.
-  prometheus:
-    enabled: false
-    # Metrics endpoint path
-    path: '/metrics'
-    # Whether default metrics for Node.js processes should be exported
-    collectDefaultMetrics: false

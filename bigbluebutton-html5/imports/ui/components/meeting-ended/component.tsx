@@ -152,9 +152,13 @@ interface MeetingEndedContainerProps {
   endedBy: string;
   meetingEndedCode: string;
   joinErrorCode: string;
+  isBot: boolean;
 }
 
-interface MeetingEndedProps extends MeetingEndedContainerProps {
+interface MeetingEndedProps {
+  endedBy: string;
+  meetingEndedCode: string;
+  joinErrorCode: string;
   skipMeetingEnded: boolean;
   learningDashboardAccessToken: string;
   isModerator: boolean;
@@ -182,23 +186,26 @@ const MeetingEnded: React.FC<MeetingEndedProps> = ({
     authToken,
     meetingId,
   }] = useAuthData();
+  const endMessageCode = meetingEndedCode || joinErrorCode || '410';
 
-  const generateEndMessage = useCallback((joinErrorCode: string, meetingEndedCode: string, endedBy: string) => {
+  const generateEndMessage = useCallback((endMessageCode: string, endedBy: string) => {
     if (!isEmpty(endedBy)) {
       return intl.formatMessage(intlMessage.messageEndedByUser, { userName: endedBy });
     }
-    // OR opetaror always returns the first truthy value
 
-    const code = meetingEndedCode || joinErrorCode || '410';
-    return intl.formatMessage(intlMessage[code]);
+    if (intlMessage[endMessageCode]) {
+      return intl.formatMessage(intlMessage[endMessageCode]);
+    }
+    logger.error(`No meeting end message found for code: ${endMessageCode}`);
+    return intl.formatMessage(intlMessage.messageEnded);
   }, []);
 
   const confirmRedirect = (isBreakout: boolean, allowRedirect: boolean) => {
     if (isBreakout) window.close();
     if (allowRedirect) {
-      const reason = generateEndMessage(joinErrorCode, meetingEndedCode, endedBy);
+      const reason = generateEndMessage(endMessageCode, endedBy);
       const finalUrl = reason
-        ? `${logoutUrl}${logoutUrl.includes('?') ? '&' : '?'}reason=${encodeURIComponent(reason)}`
+        ? `${logoutUrl}${logoutUrl.includes('?') ? '&' : '?'}reason=${encodeURIComponent(reason)}&reasonCode=${encodeURIComponent(endMessageCode)}`
         : logoutUrl;
       window.location.href = finalUrl;
     }
@@ -222,12 +229,13 @@ const MeetingEnded: React.FC<MeetingEndedProps> = ({
 
                   <Styled.MeetingEndedButton
                     color="default"
+                    data-test="learningDashboardButton"
                     onClick={() => openLearningDashboardUrl(learningDashboardAccessToken,
                       meetingId,
                       authToken,
                       learningDashboardBase,
                       locale)}
-                    aria-details={intl.formatMessage(intlMessage.open_activity_report_btn)}
+                    aria-label={intl.formatMessage(intlMessage.open_activity_report_btn)}
                   >
                     <Icon
                       iconName="multi_whiteboard"
@@ -246,15 +254,19 @@ const MeetingEnded: React.FC<MeetingEndedProps> = ({
               // @ts-ignore
               allow_numeric_tld: true,
             }) ? (
-              <Styled.MeetingEndedButton
-                color="primary"
-                onClick={() => confirmRedirect(isBreakout, allowRedirect)}
-                /* @eslint-disable-next-line */
-                aria-details={intl.formatMessage(intlMessage.confirmDesc)}
-                data-test="redirectButton"
-              >
-                {intl.formatMessage(intlMessage.buttonOkay)}
-              </Styled.MeetingEndedButton>
+              <>
+                <Styled.MeetingEndedButton
+                  color="primary"
+                  onClick={() => confirmRedirect(isBreakout, allowRedirect)}
+                  aria-describedby="meeting-ended-confirm-desc"
+                  data-test="redirectButton"
+                >
+                  {intl.formatMessage(intlMessage.buttonOkay)}
+                </Styled.MeetingEndedButton>
+                <span className="sr-only" id="meeting-ended-confirm-desc">
+                  {intl.formatMessage(intlMessage.confirmDesc)}
+                </span>
+              </>
               ) : null
           }
 
@@ -318,7 +330,7 @@ const MeetingEnded: React.FC<MeetingEndedProps> = ({
       <Styled.Modal data-test="meetingEndedModal">
         <Styled.Content>
           <Styled.Title>
-            {generateEndMessage(joinErrorCode, meetingEndedCode, endedBy)}
+            {generateEndMessage(endMessageCode, endedBy)}
           </Styled.Title>
           {allowRedirect ? logoutButton : null}
         </Styled.Content>
@@ -331,6 +343,7 @@ const MeetingEndedContainer: React.FC<MeetingEndedContainerProps> = ({
   endedBy,
   meetingEndedCode,
   joinErrorCode,
+  isBot,
 }) => {
   const {
     loading: meetingEndLoading,
@@ -392,7 +405,7 @@ const MeetingEndedContainer: React.FC<MeetingEndedContainerProps> = ({
     learningDashboardBase,
   } = window.meetingClientSettings.public.app;
 
-  const allowRedirect = allowRedirectToLogoutURL(logoutUrl ?? '');
+  const allowRedirect = allowRedirectToLogoutURL(logoutUrl ?? '') && !isBot;
 
   return (
     <MeetingEnded

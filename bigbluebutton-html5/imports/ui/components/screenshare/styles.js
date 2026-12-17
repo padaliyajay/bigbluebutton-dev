@@ -4,6 +4,7 @@ import {
   colorContentBackground,
 } from '/imports/ui/stylesheets/styled-components/palette';
 import SpinnerStyles from '/imports/ui/components/common/loading-screen/styles';
+import { lgBorderRadius } from '/imports/ui/stylesheets/styled-components/general';
 
 const ScreenshareContainerInside = styled.div`
   display: flex;
@@ -30,12 +31,18 @@ const ScreenshareContainer = styled.div`
   background-color: ${colorContentBackground};
   width: 100%;
   height: 100%;
+  border-radius: ${lgBorderRadius};
+  overflow: hidden;
 
   ${({ switched }) => !switched && `
     display: flex;
     align-items: center;
     justify-content: center;
     flex-direction: column;
+  `}
+
+  ${({ fullscreen }) => fullscreen && `
+    border-radius: 0;
   `}
 `;
 

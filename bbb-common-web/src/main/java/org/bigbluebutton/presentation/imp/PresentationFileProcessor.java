@@ -17,10 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.*;
 
 // Presentation files are processed using two separate thread pools.
 // One thread pool handles the preparation of PDF and image documents
@@ -43,8 +40,6 @@ public class PresentationFileProcessor {
     private long bigPdfSize;
     private long maxBigPdfPageSize;
 
-    private long MAX_CONVERSION_TIME = 5 * 60 * 1000L;
-
     private TextFileCreator textFileCreator;
     private SvgImageCreator svgImageCreator;
     private ThumbnailCreator thumbnailCreator;
@@ -55,14 +50,17 @@ public class PresentationFileProcessor {
     private ImageSlidesGenerationService imageSlidesGenerationService;
     private PdfSlidesGenerationService pdfSlidesGenerationService;
     private S3FileManager s3FileManager;
+    private RejectedPresentationRegistry rejectedPresentations;
 
-    private ExecutorService executor;
+    private final ExecutorService executor;
+    private final ExecutorService supervisor;
     private volatile boolean processPresentation = false;
 
     private BlockingQueue<UploadedPresentation> presentations = new LinkedBlockingQueue<UploadedPresentation>();
 
     public PresentationFileProcessor(int numConversionThreads) {
         executor = Executors.newFixedThreadPool(numConversionThreads);
+        supervisor = Executors.newFixedThreadPool(2 * numConversionThreads);
     }
 
     public synchronized void process(UploadedPresentation pres) {
@@ -71,12 +69,26 @@ public class PresentationFileProcessor {
         }
 
         String meetingId = pres.getMeetingId();
+        Meeting meeting = ServiceUtils.findMeetingFromMeetingID(meetingId);
+        if (meeting == null) {
+            Map<String, Object> logData = new HashMap<String, Object>();
+            logData.put("podId", pres.getPodId());
+            logData.put("meetingId", meetingId);
+            logData.put("presId", pres.getId());
+            logData.put("filename", pres.getName());
+            logData.put("logCode", "presentation_conversion_meeting_gone");
+            logData.put("message", "Meeting ended before the presentation was processed. Skipping conversion.");
+            Gson gson = new Gson();
+            String logStr = gson.toJson(logData);
+            log.warn(" --analytics-- data={}", logStr);
+            return;
+        }
+
         //Download presentation outputs from cache (if enabled)
         try {
             pres.setUploadedFileHash(s3FileManager.generateHash(pres.getUploadedFile()));
             String remoteFileName = pres.getUploadedFileHash() + ".tar.gz";
-            Meeting meeting = ServiceUtils.findMeetingFromMeetingID(meetingId);
-            if(meeting != null && meeting.isPresentationConversionCacheEnabled() && s3FileManager.exists(remoteFileName)) {
+            if(meeting.isPresentationConversionCacheEnabled() && s3FileManager.exists(remoteFileName)) {
                 S3Object s3Object = s3FileManager.download(remoteFileName);
                 File parentDir = new File(pres.getUploadedFile().getParent());
                 TarGzManager.decompress(s3Object, parentDir.getAbsolutePath());
@@ -86,12 +98,34 @@ public class PresentationFileProcessor {
             log.error("Error while downloading presentations outputs from cache: {}", e.getMessage());
         }
 
-        Runnable messageProcessor = new Runnable() {
-            public void run() {
-                processUploadedPresentation(pres);
+        if (SupportedFileTypes.isPdfFile(pres.getFileType())) {
+            boolean isNumberOfPagesOk = determineNumberOfPages(pres, meeting);
+            if (!isNumberOfPagesOk) {
+                return;
             }
-        };
-        executor.submit(messageProcessor);
+            discardSpeakerNotesIfPageCountDiffers(pres);
+        } else if (SupportedFileTypes.isImageFile(pres.getFileType())) {
+            pres.setNumberOfPages(1);
+        }
+
+        long maxConversionTime = pres.getMaxTotalConversionTime();
+        processUploadedPresentation(pres);
+
+        DocConversionStarted started = new DocConversionStarted(pres.getPodId(), pres.getId(), pres.getName(),
+                pres.getTemporaryPresentationId(), maxConversionTime, pres.getMeetingId(), pres.getAuthzToken());
+        notifier.sendDocConversionProgress(started);
+
+    }
+
+    // Notes are matched to PDF pages by position, so a partial set would be shown on the wrong slides.
+    private void discardSpeakerNotesIfPageCountDiffers(UploadedPresentation pres) {
+        File speakerNotesDir = new File(pres.getUploadedFile().getParentFile(), OfficeToPdfConversionService.SPEAKER_NOTES_DIRECTORY);
+        File[] noteFiles = speakerNotesDir.listFiles((dir, name) -> name.matches("slide-\\d+\\.txt"));
+        if (noteFiles != null && noteFiles.length != pres.getNumberOfPages()) {
+            log.warn("Discarding speaker notes for meetingId={} presId={}: {} note files do not match PDF page count {}",
+                    pres.getMeetingId(), pres.getId(), noteFiles.length, pres.getNumberOfPages());
+            org.bigbluebutton.presentation.Util.deleteDirectory(speakerNotesDir);
+        }
     }
 
     private void processMakePresentationDownloadableMsg(UploadedPresentation pres) {
@@ -114,18 +148,70 @@ public class PresentationFileProcessor {
     private void processUploadedPresentation(UploadedPresentation pres) {
         if (SupportedFileTypes.isPdfFile(pres.getFileType())) {
             pres.generateFilenameConverted("pdf");
-            boolean isNumberOfPagesOk = determineNumberOfPages(pres);
-            if (isNumberOfPagesOk) {
-                sendDocPageConversionStartedProgress(pres);
-                PresentationConvertMessage msg = new PresentationConvertMessage(pres);
-                presentationConversionCompletionService.handle(msg);
-                extractIntoPages(pres);
-            }
-        } else if (SupportedFileTypes.isImageFile(pres.getFileType())) {
-            pres.setNumberOfPages(1); // There should be only one image to convert.
             sendDocPageConversionStartedProgress(pres);
-            imageSlidesGenerationService.generateSlides(pres);
+            PresentationConvertMessage msg = new PresentationConvertMessage(pres);
+            presentationConversionCompletionService.handle(msg);
+            executor.submit(() -> extractIntoPages(pres));
+        } else if (SupportedFileTypes.isImageFile(pres.getFileType())) {
+            sendDocPageConversionStartedProgress(pres);
+            Future<?> future = executor.submit(() -> imageSlidesGenerationService.generateSlides(pres));
+
+            supervisor.submit(monitorPresentationConversion(
+                    future,
+                    pres,
+                    null,
+                    pres.getMaxPageConversionTime()
+            ));
         }
+    }
+
+    private Runnable monitorPresentationConversion(
+            Future<?> future,
+            UploadedPresentation pres,
+            PageToConvert page,
+            long timeout
+    ) {
+        return () -> {
+            boolean createBlanks = false;
+
+            try {
+                future.get(timeout, TimeUnit.SECONDS);
+            } catch (ExecutionException e) {
+                log.error("Presentation conversion failed to execute: {}", e.getMessage());
+                createBlanks = true;
+            } catch (InterruptedException e) {
+                log.error("Supervising thread interrupted: {}", e.getMessage());
+            } catch (TimeoutException e) {
+                log.error("Presentation conversion failed to convert in {} seconds", timeout);
+
+                boolean success = future.cancel(true);
+                if (!success) {
+                    log.warn("Failed to cancel conversion task");
+                }
+
+                createBlanks = true;
+            } catch (CancellationException e) {
+                log.warn("Presentation conversion cancelled: {}", e.getMessage());
+                createBlanks = true;
+            }
+
+            if (SupportedFileTypes.isPdfFile(pres.getFileType()) && page != null) {
+                if (createBlanks) page.createBlanks();
+
+                PageConvertProgressMessage msg = new PageConvertProgressMessage(
+                        page.getPageNumber(),
+                        page.getPresId(),
+                        page.getMeetingId(),
+                        new ArrayList<>()
+                );
+
+                pdfSlidesGenerationService.sendMessage(msg);
+            } else if (SupportedFileTypes.isImageFile(pres.getFileType())) {
+                if (createBlanks) imageSlidesGenerationService.createBlanks(pres);
+                notifier.sendConversionUpdateMessage(1, pres, 1);
+                notifier.sendConversionCompletedMessage(pres);
+            }
+        };
     }
 
     private void extractIntoPages(UploadedPresentation pres) {
@@ -133,14 +219,29 @@ public class PresentationFileProcessor {
 
         List<PageToConvert> listOfPagesConverted = new ArrayList<>();
         for (int page = 1; page <= pres.getNumberOfPages(); page++) {
+            // bbb-apps-akka refused this presentation; schedule no more pages for it.
+            if (rejectedPresentations != null && rejectedPresentations.isRejected(pres.getMeetingId(), pres.getId())) {
+                log.info("Stopping page extraction of rejected presentation [{}] in meeting [{}] at page {}",
+                        pres.getId(), pres.getMeetingId(), page);
+                presentationConversionCompletionService.handle(
+                        new PresentationConversionDiscardMessage(pres.getId(), pres.getMeetingId()));
+                break;
+            }
+
             File pageFile = new File(presDir + "/page" + "-" + page + ".pdf");
 
+            boolean useBlanks = false;
             if(!pageFile.exists()) {
                 File extractedPageFile = extractPage(pres, page);
                 if (extractedPageFile.length() > maxBigPdfPageSize) {
                     File downscaledPageFile = downscalePage(pres, extractedPageFile, page);
-                    downscaledPageFile.renameTo(pageFile);
-                    extractedPageFile.delete();
+                    if (downscaledPageFile == null) {
+                        useBlanks = true;
+                        extractedPageFile.renameTo(pageFile);
+                    } else {
+                        downscaledPageFile.renameTo(pageFile);
+                        extractedPageFile.delete();
+                    }
                 } else {
                     extractedPageFile.renameTo(pageFile);
                 }
@@ -152,6 +253,7 @@ public class PresentationFileProcessor {
                     pageFile,
                     svgImagesRequired,
                     generatePngs,
+                    useBlanks,
                     textFileCreator,
                     svgImageCreator,
                     thumbnailCreator,
@@ -159,12 +261,18 @@ public class PresentationFileProcessor {
                     notifier
             );
 
-            pdfSlidesGenerationService.process(pageToConvert);
+            Future<?> future = pdfSlidesGenerationService.process(pageToConvert);
+
+            supervisor.submit(monitorPresentationConversion(
+                    future,
+                    pres,
+                    pageToConvert,
+                    pres.getMaxPageConversionTime()
+            ));
+
             listOfPagesConverted.add(pageToConvert);
             PageToConvert timeoutErrorMessage =
-            listOfPagesConverted.stream().filter(item -> {
-                return item.getMessageErrorInConversion() != null;
-            }).findAny().orElse(null);
+            listOfPagesConverted.stream().filter(item -> item.getMessageErrorInConversion() != null).findAny().orElse(null);
 
             if (timeoutErrorMessage != null) {
                 log.error(timeoutErrorMessage.getMessageErrorInConversion());
@@ -178,12 +286,13 @@ public class PresentationFileProcessor {
         String presDir = pres.getUploadedFile().getParent();
         File tempPage = new File(presDir + "/downscaled" + "-" + pageNum + ".pdf");
         PdfPageDownscaler downscaler = new PdfPageDownscaler();
-        downscaler.downscale(filePage, tempPage);
-        if (tempPage.exists()) {
+        boolean success = downscaler.downscale(filePage, tempPage);
+        if (tempPage.exists() && success) {
             return tempPage;
         }
 
-        return filePage;
+        log.warn("Failed to downscale [{}]", filePage);
+        return null;
     }
 
     private File extractPage(UploadedPresentation pres, int page) {
@@ -195,9 +304,8 @@ public class PresentationFileProcessor {
         return tempPage;
     }
 
-    private boolean determineNumberOfPages(UploadedPresentation pres) {
+    private boolean determineNumberOfPages(UploadedPresentation pres, Meeting meeting) {
         try {
-            Meeting meeting = ServiceUtils.findMeetingFromMeetingID(pres.getMeetingId());
             counterService.determineNumberOfPages(pres, meeting.getMaxNumPages());
             return true;
         } catch (CountingPageException e) {
@@ -233,7 +341,8 @@ public class PresentationFileProcessor {
                 pres.isRemovable(),
                 pres.isCurrent(),
                 pres.isDefaultPresentation(),
-                pres.getNumberOfPages());
+                pres.getNumberOfPages(),
+                pres.isSystemUpload());
         notifier.sendDocConversionProgress(progress);
     }
 
@@ -310,7 +419,7 @@ public class PresentationFileProcessor {
             };
             executor.submit(messageProcessor);
         } catch (Exception e) {
-            log.error("Error processing presentation file: {}", e);
+            log.error("Error processing presentation file:", e);
         }
     }
 
@@ -362,10 +471,6 @@ public class PresentationFileProcessor {
         this.svgImageCreator = svgImageCreator;
     }
 
-    public void setMaxConversionTime(int minutes) {
-        MAX_CONVERSION_TIME = minutes * 60 * 1000L * 1000L * 1000L;
-    }
-
     public void setImageSlidesGenerationService(ImageSlidesGenerationService s) {
         imageSlidesGenerationService = s;
     }
@@ -376,6 +481,10 @@ public class PresentationFileProcessor {
 
     public void setPdfSlidesGenerationService(PdfSlidesGenerationService s) {
         this.pdfSlidesGenerationService = s;
+    }
+
+    public void setRejectedPresentationRegistry(RejectedPresentationRegistry rejectedPresentations) {
+        this.rejectedPresentations = rejectedPresentations;
     }
 
     public void setS3FileManager(S3FileManager s3FileManager) {

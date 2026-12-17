@@ -1,9 +1,11 @@
 import React, { useEffect, useReducer, useRef } from 'react';
 import { createContext, useContextSelector } from 'use-context-selector';
 import PropTypes from 'prop-types';
-import { clone, equals } from 'ramda';
+import { clone } from 'ramda';
+import { getDeviceType, presentationContentHasChanges, LAYOUTS_SYNC } from './utils';
 import {
-  ACTIONS, PRESENTATION_AREA, PANELS, LAYOUT_TYPE,
+  ACTIONS, PRESENTATION_AREA, PANELS,
+  CAMERADOCK_POSITION, LAYOUT_ELEMENTS, SYNC,
 } from '/imports/ui/components/layout/enums';
 import DEFAULT_VALUES from '/imports/ui/components/layout/defaultValues';
 import { INITIAL_INPUT_STATE, INITIAL_OUTPUT_STATE } from './initState';
@@ -11,7 +13,17 @@ import useUpdatePresentationAreaContentForPlugin from '/imports/ui/components/pl
 import { useIsPresentationEnabled } from '/imports/ui/services/features';
 import { usePrevious } from '../whiteboard/utils';
 import Session from '/imports/ui/services/storage/in-memory';
-import useMeeting from '../../core/hooks/useMeeting';
+import Local from '/imports/ui/services/storage/local';
+import logger from '/imports/startup/client/logger';
+import {
+  getPluginUnpinnedApps,
+  addPluginUnpinnedApp,
+  removePluginUnpinnedApp,
+} from '/imports/ui/components/apps-gallery/service';
+import useMeeting from '/imports/ui/core/hooks/useMeeting';
+import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
+import useSettings from '/imports/ui/services/settings/hooks/useSettings';
+import { SETTINGS } from '/imports/ui/services/settings/enums';
 
 // variable to debug in console log
 const debug = false;
@@ -45,7 +57,7 @@ const initPresentationAreaContentActions = [{
 
 const initState = {
   presentationAreaContentActions: initPresentationAreaContentActions,
-  deviceType: null,
+  deviceType: getDeviceType(),
   isRTL: DEFAULT_VALUES.isRTL,
   layoutType: DEFAULT_VALUES.layoutType,
   layoutLoading: true,
@@ -59,14 +71,31 @@ const initState = {
   output: INITIAL_OUTPUT_STATE,
 };
 
+let _cachedPinnedApps;
+let _initialPersistedPinnedApps;
+const PINNED_APPS_STORAGE_KEY = 'pinnedApps';
+
+const getPersistedPinnedApps = () => {
+  if (_cachedPinnedApps !== undefined) return _cachedPinnedApps;
+  _cachedPinnedApps = Local.getItem(PINNED_APPS_STORAGE_KEY);
+  _initialPersistedPinnedApps = _cachedPinnedApps;
+  return _cachedPinnedApps;
+};
+
+const setPersistedPinnedApps = (apps) => {
+  _cachedPinnedApps = apps;
+  Local.setItem(PINNED_APPS_STORAGE_KEY, apps);
+};
+
 const reducer = (state, action) => {
   debugActions(action.type, action.value);
   switch (action.type) {
     case ACTIONS.SET_FOCUSED_CAMERA_ID: {
       const { cameraDock } = state.input;
       const { focusedId } = cameraDock;
+      const { value, isLocalChange = true } = action;
 
-      if (focusedId === action.value) return state;
+      if (focusedId === value) return state;
 
       return {
         ...state,
@@ -74,7 +103,8 @@ const reducer = (state, action) => {
           ...state.input,
           cameraDock: {
             ...cameraDock,
-            focusedId: action.value,
+            focusedId: value,
+            isLocalChange,
           },
         },
       };
@@ -375,22 +405,6 @@ const reducer = (state, action) => {
         },
       };
     }
-    case ACTIONS.SET_SIDEBAR_NAVIGATION_PANEL: {
-      const { sidebarNavigation } = state.input;
-      if (sidebarNavigation.sidebarNavPanel === action.value) {
-        return state;
-      }
-      return {
-        ...state,
-        input: {
-          ...state.input,
-          sidebarNavigation: {
-            ...sidebarNavigation,
-            sidebarNavPanel: action.value,
-          },
-        },
-      };
-    }
     case ACTIONS.SET_SIDEBAR_NAVIGATION_SIZE: {
       const { width, browserWidth } = action.value;
       const { sidebarNavigation } = state.input;
@@ -410,7 +424,330 @@ const reducer = (state, action) => {
         },
       };
     }
+    case ACTIONS.REGISTER_SIDEBAR_APP: {
+      const {
+        id,
+        name,
+        icon,
+        hasNotification = false,
+        contentFunction = undefined,
+        dataTest = undefined,
+        onClick = undefined,
+        uuid,
+        pluginName,
+      } = action.value;
+      const { sidebarNavigation } = state.input;
+      const { registeredApps = {}, pinnedApps = [] } = sidebarNavigation;
+
+      const newRegisteredApps = {
+        ...registeredApps,
+        [id]: {
+          name,
+          icon,
+          uuid,
+          pluginName,
+          hasNotification,
+          ...(contentFunction && { contentFunction }),
+          ...(onClick && { onClick }),
+          ...(dataTest && { dataTest }),
+        },
+      };
+
+      const sortedRegisteredApps = Object.fromEntries(Object.entries(newRegisteredApps)
+        .sort(([, a], [, b]) => a.name.localeCompare(b.name)));
+
+      const orderedPinnedApps = pinnedApps.slice();
+
+      let restoredPinnedApps = orderedPinnedApps;
+      const savedPinnedApps = getPersistedPinnedApps();
+
+      if (
+        Array.isArray(savedPinnedApps)
+        && savedPinnedApps.includes(id)
+        && !orderedPinnedApps.includes(id)
+      ) {
+        const MAX_PINNED = window.meetingClientSettings.public.app.appsGallery.maxPinnedApps;
+        if (orderedPinnedApps.length < MAX_PINNED) {
+          restoredPinnedApps = [...orderedPinnedApps, id];
+        }
+      }
+
+      return {
+        ...state,
+        input: {
+          ...state.input,
+          sidebarNavigation: {
+            ...sidebarNavigation,
+            registeredApps: sortedRegisteredApps,
+            pinnedApps: restoredPinnedApps,
+          },
+        },
+      };
+    }
+    case ACTIONS.UNREGISTER_SIDEBAR_APP: {
+      const { id } = action;
+      const { sidebarNavigation } = state.input;
+      const { registeredApps = {}, pinnedApps = [] } = sidebarNavigation;
+
+      if (!(id in registeredApps)) {
+        logger.warn({
+          logCode: 'unregister_not_found_app',
+          extraInfo: { id },
+        }, `Layout Context: Attempting to unregister an app "${id}" that is not registered.`);
+        return state;
+      }
+
+      const updatedRegisteredApps = { ...registeredApps };
+      delete updatedRegisteredApps[id];
+
+      // Also remove it from pinned apps
+      const updatedPinnedApps = pinnedApps.filter((pinnedApp) => pinnedApp !== id);
+
+      return {
+        ...state,
+        input: {
+          ...state.input,
+          sidebarNavigation: {
+            ...sidebarNavigation,
+            registeredApps: updatedRegisteredApps,
+            pinnedApps: updatedPinnedApps,
+          },
+        },
+      };
+    }
+    case ACTIONS.SET_SIDEBAR_NAVIGATION_PIN_APP: {
+      const APP_CONFIG = window.meetingClientSettings.public.app;
+      const MAX_PINNED_APPS_GALLERY = APP_CONFIG.appsGallery.maxPinnedApps;
+      const {
+        id: appId,
+        pin,
+        // Native apps that should be initially pinned (e.g. timer, poll, breakouts)
+        isDefault = false,
+        // Plugin injected items in the apps gallery that should be initially pinned.
+        isPluginDefault = false,
+      } = action.value;
+      const { sidebarNavigation } = state.input;
+      const { pinnedApps, registeredApps = [] } = sidebarNavigation;
+
+      const isAppRegistered = appId in registeredApps;
+      const isAppPinned = pinnedApps.includes(appId);
+
+      if (!isAppRegistered) return state;
+      if ((pin && isAppPinned) || (!pin && !isAppPinned)) return state;
+
+      if (isDefault && pin && pinnedApps.length >= MAX_PINNED_APPS_GALLERY) return state;
+
+      if (isDefault && pin) {
+        if (_initialPersistedPinnedApps === undefined) getPersistedPinnedApps();
+        const savedPinnedApps = _initialPersistedPinnedApps;
+        if (savedPinnedApps !== null
+          && Array.isArray(savedPinnedApps) && !savedPinnedApps.includes(appId)) {
+          return state;
+        }
+      }
+
+      // Stable key across sessions: appId includes a per-session UUID generated by the plugin.
+      // Using pluginName:name is stable even when the same plugin injects multiple panels,
+      // since each panel has a distinct display name.
+      const pluginAppKey = registeredApps[appId]?.pluginName && registeredApps[appId]?.name
+        ? `${registeredApps[appId].pluginName}:${registeredApps[appId].name}`
+        : null;
+
+      // Plugin default: skip if user already explicitly unpinned this app.
+      // On first load or after user re-pins, behaves like a regular user pin (allows replacement).
+      if (
+        isPluginDefault
+        && pin
+        && pluginAppKey
+        && getPluginUnpinnedApps().includes(pluginAppKey)
+      ) return state;
+
+      // Track user-initiated unpins of plugin apps to prevent re-pinning on reload.
+      if (!pin && pluginAppKey) {
+        addPluginUnpinnedApp(pluginAppKey);
+      }
+
+      // If user manually re-pins a plugin app, clear the unpin memory.
+      if (pin && !isDefault && !isPluginDefault && pluginAppKey) {
+        removePluginUnpinnedApp(pluginAppKey);
+      }
+
+      const baseApps = (pin && !isDefault && pinnedApps.length >= MAX_PINNED_APPS_GALLERY)
+        ? pinnedApps.slice(1)
+        : pinnedApps;
+
+      const updatedPinnedApps = pin
+        ? [...baseApps, appId]
+        : pinnedApps.filter((pinnedApp) => pinnedApp !== appId);
+
+      setPersistedPinnedApps(updatedPinnedApps);
+
+      return {
+        ...state,
+        input: {
+          ...state.input,
+          sidebarNavigation: {
+            ...sidebarNavigation,
+            pinnedApps: updatedPinnedApps,
+          },
+        },
+      };
+    }
+    case ACTIONS.SET_SIDEBAR_NAVIGATION_NOTIFICATION_APP: {
+      const { id: appId, hasNotification } = action.value;
+      const { sidebarNavigation } = state.input;
+      const { registeredApps = [] } = sidebarNavigation;
+
+      const isAppRegistered = appId in registeredApps;
+
+      if (!isAppRegistered) return state;
+      if (registeredApps[appId].hasNotification === hasNotification) return state;
+
+      registeredApps[appId].hasNotification = hasNotification;
+
+      return {
+        ...state,
+        input: {
+          ...state.input,
+          sidebarNavigation: {
+            ...sidebarNavigation,
+            registeredApps,
+          },
+        },
+      };
+    }
     case ACTIONS.SET_SIDEBAR_NAVIGATION_OUTPUT: {
+      const {
+        display,
+        width,
+        height,
+        top,
+        left,
+        right,
+        tabOrder,
+        zIndex,
+      } = action.value;
+      const { sidebarNavigation } = state.output;
+      if (sidebarNavigation.display === display
+        && sidebarNavigation.width === width
+        && sidebarNavigation.height === height
+        && sidebarNavigation.left === left
+        && sidebarNavigation.right === right
+        && sidebarNavigation.tabOrder === tabOrder
+        && sidebarNavigation.zIndex === zIndex) {
+        return state;
+      }
+      return {
+        ...state,
+        output: {
+          ...state.output,
+          sidebarNavigation: {
+            ...sidebarNavigation,
+            display,
+            width,
+            height,
+            top,
+            left,
+            right,
+            tabOrder,
+            zIndex,
+          },
+        },
+      };
+    }
+
+    // SIDEBAR CONTENT AUXILIARY
+    case ACTIONS.SET_SIDEBAR_CONTENT_AUXILIARY_IS_OPEN: {
+      const CHAT_CONFIG = window.meetingClientSettings.public.chat;
+      const PUBLIC_GROUP_CHAT_ID = CHAT_CONFIG.public_group_id;
+      const {
+        sidebarNavigation,
+        sidebarContent,
+        sidebarContentAuxiliary,
+        cameraDock,
+      } = state.input;
+
+      if (sidebarContentAuxiliary.isOpen === action.value) {
+        return state;
+      }
+
+      if (action.value === true) {
+        // Ensure the sidebar content is open as well
+        sidebarContent.isOpen = true;
+        // Reset camera position if it is under the sidebar content
+        if (cameraDock.position === CAMERADOCK_POSITION.SIDEBAR_CONTENT_BOTTOM) {
+          cameraDock.position = CAMERADOCK_POSITION.CONTENT_TOP;
+        }
+        // Reset auxiliary sidebar content panel to none to avoid showing
+        // the same content in both sidebars
+        if (sidebarContent.sidebarContentPanel === sidebarContentAuxiliary.sidebarContentPanel) {
+          sidebarContentAuxiliary.sidebarContentPanel = PANELS.NONE;
+        }
+      }
+      return {
+        ...state,
+        // Reset chat to public if there is no chat open.
+        idChatOpen: state.idChatOpen || PUBLIC_GROUP_CHAT_ID,
+        input: {
+          ...state.input,
+          cameraDock,
+          sidebarNavigation,
+          sidebarContent,
+          sidebarContentAuxiliary: {
+            ...sidebarContentAuxiliary,
+            isOpen: action.value,
+          },
+        },
+      };
+    }
+
+    case ACTIONS.SET_SIDEBAR_CONTENT_AUXILIARY_PANEL: {
+      const { sidebarContentAuxiliary } = state.input;
+      if (sidebarContentAuxiliary.sidebarContentPanel === action.value) {
+        return state;
+      }
+      return {
+        ...state,
+        input: {
+          ...state.input,
+          sidebarContentAuxiliary: {
+            ...sidebarContentAuxiliary,
+            sidebarContentPanel: action.value,
+          },
+        },
+      };
+    }
+
+    case ACTIONS.SET_SIDEBAR_CONTENT_AUXILIARY_SIZE: {
+      const {
+        width,
+        browserWidth,
+        height,
+        browserHeight,
+      } = action.value;
+      const { sidebarContentAuxiliary } = state.input;
+      if (sidebarContentAuxiliary.width === width
+        && sidebarContentAuxiliary.browserWidth === browserWidth
+        && sidebarContentAuxiliary.height === height
+        && sidebarContentAuxiliary.browserHeight === browserHeight) {
+        return state;
+      }
+      return {
+        ...state,
+        input: {
+          ...state.input,
+          sidebarContentAuxiliary: {
+            ...sidebarContentAuxiliary,
+            width,
+            browserWidth,
+            height,
+            browserHeight,
+          },
+        },
+      };
+    }
+
+    case ACTIONS.SET_SIDEBAR_CONTENT_AUXILIARY_OUTPUT: {
       const {
         display,
         minWidth,
@@ -422,32 +759,33 @@ const reducer = (state, action) => {
         top,
         left,
         right,
+        currentPanelType,
         tabOrder,
         isResizable,
         zIndex,
       } = action.value;
-      const { sidebarNavigation } = state.output;
-      if (sidebarNavigation.display === display
-        && sidebarNavigation.minWidth === minWidth
-        && sidebarNavigation.maxWidth === maxWidth
-        && sidebarNavigation.width === width
-        && sidebarNavigation.minHeight === minHeight
-        && sidebarNavigation.height === height
-        && sidebarNavigation.maxHeight === maxHeight
-        && sidebarNavigation.top === top
-        && sidebarNavigation.left === left
-        && sidebarNavigation.right === right
-        && sidebarNavigation.tabOrder === tabOrder
-        && sidebarNavigation.zIndex === zIndex
-        && sidebarNavigation.isResizable === isResizable) {
+      const { sidebarContentAuxiliary } = state.output;
+      if (sidebarContentAuxiliary.display === display
+        && sidebarContentAuxiliary.minWidth === minWidth
+        && sidebarContentAuxiliary.width === width
+        && sidebarContentAuxiliary.maxWidth === maxWidth
+        && sidebarContentAuxiliary.minHeight === minHeight
+        && sidebarContentAuxiliary.height === height
+        && sidebarContentAuxiliary.maxHeight === maxHeight
+        && sidebarContentAuxiliary.top === top
+        && sidebarContentAuxiliary.left === left
+        && sidebarContentAuxiliary.right === right
+        && sidebarContentAuxiliary.tabOrder === tabOrder
+        && sidebarContentAuxiliary.zIndex === zIndex
+        && sidebarContentAuxiliary.isResizable === isResizable) {
         return state;
       }
       return {
         ...state,
         output: {
           ...state.output,
-          sidebarNavigation: {
-            ...sidebarNavigation,
+          sidebarContentAuxiliary: {
+            ...sidebarContentAuxiliary,
             display,
             minWidth,
             width,
@@ -458,6 +796,7 @@ const reducer = (state, action) => {
             top,
             left,
             right,
+            currentPanelType,
             tabOrder,
             isResizable,
             zIndex,
@@ -465,23 +804,24 @@ const reducer = (state, action) => {
         },
       };
     }
-    case ACTIONS.SET_SIDEBAR_NAVIGATION_RESIZABLE_EDGE: {
+
+    case ACTIONS.SET_SIDEBAR_CONTENT_AUXILIARY_RESIZABLE_EDGE: {
       const {
         top, right, bottom, left,
       } = action.value;
-      const { sidebarNavigation } = state.output;
-      if (sidebarNavigation.resizableEdge.top === top
-        && sidebarNavigation.resizableEdge.right === right
-        && sidebarNavigation.resizableEdge.bottom === bottom
-        && sidebarNavigation.resizableEdge.left === left) {
+      const { sidebarContentAuxiliary } = state.output;
+      if (sidebarContentAuxiliary.resizableEdge.top === top
+        && sidebarContentAuxiliary.resizableEdge.right === right
+        && sidebarContentAuxiliary.resizableEdge.bottom === bottom
+        && sidebarContentAuxiliary.resizableEdge.left === left) {
         return state;
       }
       return {
         ...state,
         output: {
           ...state.output,
-          sidebarNavigation: {
-            ...sidebarNavigation,
+          sidebarContentAuxiliary: {
+            ...sidebarContentAuxiliary,
             resizableEdge: {
               top,
               right,
@@ -495,17 +835,26 @@ const reducer = (state, action) => {
 
     // SIDEBAR CONTENT
     case ACTIONS.SET_SIDEBAR_CONTENT_IS_OPEN: {
-      const { sidebarContent, sidebarNavigation } = state.input;
+      const {
+        sidebarContent,
+        sidebarContentAuxiliary,
+        sidebarNavigation,
+      } = state.input;
       if (sidebarContent.isOpen === action.value) {
         return state;
       }
-      // When opening content sidebar, the navigation sidebar should be opened as well
-      if (action.value === true) sidebarNavigation.isOpen = true;
+
+      // Enforce auxiliary sidebar close when the default one is closed
+      if (action.value === false) {
+        sidebarContentAuxiliary.isOpen = false;
+      }
+
       return {
         ...state,
         input: {
           ...state.input,
           sidebarNavigation,
+          sidebarContentAuxiliary,
           sidebarContent: {
             ...sidebarContent,
             isOpen: action.value,
@@ -514,10 +863,24 @@ const reducer = (state, action) => {
       };
     }
     case ACTIONS.SET_SIDEBAR_CONTENT_PANEL: {
-      const { sidebarContent } = state.input;
-      if (sidebarContent.sidebarContentPanel === action.value) {
-        return state;
+      const { sidebarContent, sidebarContentAuxiliary } = state.input;
+      const isMultiFunctionalModeActive = sidebarContentAuxiliary.isOpen;
+
+      if (isMultiFunctionalModeActive) {
+        if (sidebarContentAuxiliary.sidebarContentPanel === action.value) return state;
+        return {
+          ...state,
+          input: {
+            ...state.input,
+            sidebarContentAuxiliary: {
+              ...sidebarContentAuxiliary,
+              sidebarContentPanel: action.value,
+            },
+          },
+        };
       }
+
+      if (sidebarContent.sidebarContentPanel === action.value) return state;
       return {
         ...state,
         input: {
@@ -698,7 +1061,8 @@ const reducer = (state, action) => {
     }
     case ACTIONS.SET_CAMERA_DOCK_IS_RESIZING: {
       const { cameraDock } = state.input;
-      if (cameraDock.isResizing === action.value) {
+      const { value, isLocalChange = true } = action;
+      if (cameraDock.isResizing === value) {
         return state;
       }
       return {
@@ -707,14 +1071,16 @@ const reducer = (state, action) => {
           ...state.input,
           cameraDock: {
             ...cameraDock,
-            isResizing: action.value,
+            isResizing: value,
+            isLocalChange,
           },
         },
       };
     }
     case ACTIONS.SET_CAMERA_DOCK_POSITION: {
       const { cameraDock } = state.input;
-      if (cameraDock.position === action.value) {
+      const { value, isLocalChange = true } = action;
+      if (cameraDock.position === value) {
         return state;
       }
       return {
@@ -723,15 +1089,17 @@ const reducer = (state, action) => {
           ...state.input,
           cameraDock: {
             ...cameraDock,
-            position: action.value,
+            position: value,
+            isLocalChange,
           },
         },
       };
     }
     case ACTIONS.SET_CAMERA_DOCK_SIZE: {
+      const { value, isLocalChange = true } = action;
       const {
         width, height, browserWidth, browserHeight,
-      } = action.value;
+      } = value;
       const { cameraDock } = state.input;
       if (cameraDock.width === width
         && cameraDock.height === height
@@ -749,6 +1117,7 @@ const reducer = (state, action) => {
             height,
             browserWidth,
             browserHeight,
+            isLocalChange,
           },
         },
       };
@@ -794,6 +1163,7 @@ const reducer = (state, action) => {
         resizableEdge,
         zIndex,
         focusedId,
+        isLocalOnly = false,
       } = action.value;
       const { cameraDock } = state.output;
       if (cameraDock.display === display
@@ -810,7 +1180,8 @@ const reducer = (state, action) => {
         && cameraDock.isDraggable === isDraggable
         && cameraDock.zIndex === zIndex
         && cameraDock.resizableEdge === resizableEdge
-        && cameraDock.focusedId === focusedId) {
+        && cameraDock.focusedId === focusedId
+        && cameraDock.isLocalOnly === isLocalOnly) {
         return state;
       }
       return {
@@ -836,6 +1207,7 @@ const reducer = (state, action) => {
             resizableEdge,
             zIndex,
             focusedId,
+            isLocalOnly,
           },
         },
       };
@@ -873,6 +1245,19 @@ const reducer = (state, action) => {
     }
 
     // PRESENTATION
+    case ACTIONS.SET_PRESENTATION_CONTENT_UPDATED: {
+      const { presentation } = state.input;
+      return {
+        ...state,
+        input: {
+          ...state.input,
+          presentation: {
+            ...presentation,
+            contentUpdatedAt: Date.now(),
+          },
+        },
+      };
+    }
     case ACTIONS.SET_PRESENTATION_IS_OPEN: {
       const { presentation } = state.input;
       if (presentation.isOpen === action.value) {
@@ -1345,13 +1730,53 @@ const reducer = (state, action) => {
     case ACTIONS.SET_PILE_CONTENT_FOR_PRESENTATION_AREA: {
       const { presentationAreaContentActions } = state;
       if (action.value.open) {
-        presentationAreaContentActions.push(action);
+        const { replacesGenericContentId, ...value } = action.value;
+        const replacedIndex = replacesGenericContentId
+          ? presentationAreaContentActions.findIndex((p) => (
+            p.value.content === PRESENTATION_AREA.GENERIC_CONTENT
+            && p.value.genericContentId === replacesGenericContentId
+          ))
+          : -1;
+        if (replacedIndex !== -1) {
+          presentationAreaContentActions.splice(replacedIndex, 1, { ...action, value });
+          // The pile keeps its shape, so nothing re-derives the area: point it at the new item
+          const { genericMainContent } = state.input;
+          if (genericMainContent.genericContentId === replacesGenericContentId) {
+            return {
+              ...state,
+              presentationAreaContentActions,
+              input: {
+                ...state.input,
+                genericMainContent: {
+                  ...genericMainContent,
+                  genericContentId: value.genericContentId,
+                },
+              },
+            };
+          }
+        } else if (value.content === PRESENTATION_AREA.GENERIC_CONTENT) {
+          // Plugin content goes under the core content on top (screenshare, external video,
+          // pinned notes) and shows once that content stops. For a new share, the presenter's
+          // client stops it. Content restored after a reload, or seen by a late joiner, must
+          // not cover what everyone else sees.
+          let index = presentationAreaContentActions.length;
+          while (index > 0 && ![
+            PRESENTATION_AREA.GENERIC_CONTENT,
+            PRESENTATION_AREA.WHITEBOARD_OPEN,
+          ].includes(presentationAreaContentActions[index - 1].value.content)) {
+            index -= 1;
+          }
+          presentationAreaContentActions.splice(index, 0, { ...action, value });
+        } else {
+          presentationAreaContentActions.push({ ...action, value });
+        }
       } else {
         let indexesOfOpenedContent = presentationAreaContentActions.reduce((indexes, p, index) => {
           if (action.value.content === PRESENTATION_AREA.GENERIC_CONTENT) {
+            // Not filtered by open: minimizing the presentation area marks its top
+            // item as closed, and that item must still go away when the plugin removes it
             if (
               p.value.content === action.value.content
-              && p.value.open
               && p.value.genericContentId === action.value.genericContentId
             ) {
               indexes.push(index);
@@ -1387,19 +1812,20 @@ const updatePresentationAreaContent = (
   previousPresentationAreaContentActions,
   layoutContextDispatch,
   isPresentationEnabled,
+  followerPresentationOpen,
 ) => {
   const { layoutType } = layoutContextState;
-  const { sidebarContent, sharedNotes } = layoutContextState.input;
+  const { sidebarContent, sidebarContentAuxiliary, sharedNotes } = layoutContextState.input;
   const {
     presentationAreaContentActions: currentPresentationAreaContentActions,
   } = layoutContextState;
-  if (!equals(
-    currentPresentationAreaContentActions.map((action) => action.value.content),
-    previousPresentationAreaContentActions.current.map((action) => action.value.content),
-  ) || layoutType !== previousLayoutType) {
-    const CHAT_CONFIG = window.meetingClientSettings.public.chat;
-    const PUBLIC_CHAT_ID = CHAT_CONFIG.public_id;
-
+  const hasPresentationContentChanged = presentationContentHasChanges(
+    currentPresentationAreaContentActions,
+    previousPresentationAreaContentActions.current,
+    layoutType,
+    previousLayoutType,
+  );
+  if (hasPresentationContentChanged) {
     // eslint-disable-next-line no-param-reassign
     previousPresentationAreaContentActions.current = clone(currentPresentationAreaContentActions);
     const lastIndex = currentPresentationAreaContentActions.length - 1;
@@ -1420,28 +1846,33 @@ const updatePresentationAreaContent = (
       case PRESENTATION_AREA.PINNED_NOTES: {
         if (
           (sidebarContent.isOpen || !isPresentationEnabled)
-          && (sidebarContent.sidebarContentPanel === PANELS.SHARED_NOTES
+          && ((
+            sidebarContent.sidebarContentPanel === PANELS.SHARED_NOTES
+          )
             || !isPresentationEnabled)
         ) {
-          if (layoutType === LAYOUT_TYPE.VIDEO_FOCUS) {
-            layoutContextDispatch({
-              type: ACTIONS.SET_SIDEBAR_CONTENT_PANEL,
-              value: PANELS.CHAT,
-            });
-            layoutContextDispatch({
-              type: ACTIONS.SET_ID_CHAT_OPEN,
-              value: PUBLIC_CHAT_ID,
-            });
-          } else {
-            layoutContextDispatch({
-              type: ACTIONS.SET_SIDEBAR_CONTENT_IS_OPEN,
-              value: false,
-            });
-            layoutContextDispatch({
-              type: ACTIONS.SET_SIDEBAR_CONTENT_PANEL,
-              value: PANELS.NONE,
-            });
-          }
+          layoutContextDispatch({
+            type: ACTIONS.SET_SIDEBAR_CONTENT_IS_OPEN,
+            value: false,
+          });
+          layoutContextDispatch({
+            type: ACTIONS.SET_SIDEBAR_CONTENT_PANEL,
+            value: PANELS.NONE,
+          });
+        }
+        if (
+          (sidebarContentAuxiliary.isOpen || !isPresentationEnabled)
+          && (sidebarContentAuxiliary.sidebarContentPanel === PANELS.SHARED_NOTES
+            || !isPresentationEnabled)
+        ) {
+          layoutContextDispatch({
+            type: ACTIONS.SET_SIDEBAR_CONTENT_AUXILIARY_IS_OPEN,
+            value: false,
+          });
+          layoutContextDispatch({
+            type: ACTIONS.SET_SIDEBAR_CONTENT_AUXILIARY_PANEL,
+            value: PANELS.NONE,
+          });
         }
 
         layoutContextDispatch({
@@ -1498,18 +1929,32 @@ const updatePresentationAreaContent = (
           value: undefined,
         });
         layoutContextDispatch({
-          type: ACTIONS.PINNED_NOTES,
+          type: ACTIONS.SET_NOTES_IS_PINNED,
           value: !lastPresentationContentInPile.value.open,
         });
-        shouldOpenPresentation = Session.getItem('presentationLastState');
+        // The pop back to the whiteboard is a shared transition, driven by
+        // meeting state on every client at once. Followers of a synchronized
+        // layout restore to the meeting presentation state (mirroring
+        // replicatePresentationState) so they land on the same view as the
+        // presenter, instead of on their own local memory.
+        if (typeof followerPresentationOpen === 'boolean') {
+          shouldOpenPresentation = followerPresentationOpen;
+          Session.setItem('presentationLastState', followerPresentationOpen);
+        } else {
+          shouldOpenPresentation = Session.getItem('presentationLastState');
+        }
         break;
       }
       default:
         break;
     }
+    if (typeof shouldOpenPresentation !== 'boolean') return;
     layoutContextDispatch({
       type: ACTIONS.SET_PRESENTATION_IS_OPEN,
       value: shouldOpenPresentation,
+    });
+    layoutContextDispatch({
+      type: ACTIONS.SET_PRESENTATION_CONTENT_UPDATED,
     });
   }
 };
@@ -1527,9 +1972,24 @@ const LayoutContextProvider = (props) => {
 
   const { data: currentMeeting } = useMeeting((m) => ({
     componentsFlags: m.componentsFlags,
+    layout: m.layout,
   }));
 
   const isSharedNotesPinned = currentMeeting?.componentsFlags?.isSharedNotesPinned;
+
+  const { data: currentUser } = useCurrentUser((user) => ({
+    presenter: user.presenter,
+  }));
+  const { selectedLayout } = useSettings(SETTINGS.LAYOUT);
+
+  const meetingLayout = currentMeeting?.layout;
+  const notInitialLayoutValues = !!meetingLayout?.setByUserId
+    && meetingLayout.setByUserId !== 'system';
+  const layoutReplicatesPresentationState = !!LAYOUTS_SYNC[selectedLayout]
+    ?.[SYNC.REPLICATE_ELEMENTS]?.includes(LAYOUT_ELEMENTS.PRESENTATION_STATE);
+  const followerPresentationOpen = (
+    !currentUser?.presenter && notInitialLayoutValues && layoutReplicatesPresentationState
+  ) ? !meetingLayout.presentationMinimized : undefined;
 
   const [layoutContextState, layoutContextDispatch] = useReducer(reducer, initState);
   const isPresentationEnabled = useIsPresentationEnabled();
@@ -1538,13 +1998,25 @@ const LayoutContextProvider = (props) => {
   const previousLayoutType = usePrevious(layoutType);
 
   useEffect(() => {
-    updatePresentationAreaContent(
-      layoutContextState,
-      previousLayoutType,
-      previousPresentationAreaContentActions,
-      layoutContextDispatch,
-      isPresentationEnabled,
-    );
+    const currentPile = layoutContextState.presentationAreaContentActions;
+    const previousPile = previousPresentationAreaContentActions.current;
+    const top = (pile) => pile[pile.length - 1]?.value;
+    if (
+      currentPile.length !== previousPile.length
+      // A plugin replacing its generic content in a single render keeps the pile size
+      || top(currentPile)?.genericContentId !== top(previousPile)?.genericContentId
+      // So does one content replacing another (e.g. an external video unpinning the notes)
+      || top(currentPile)?.content !== top(previousPile)?.content
+    ) {
+      updatePresentationAreaContent(
+        layoutContextState,
+        previousLayoutType,
+        previousPresentationAreaContentActions,
+        layoutContextDispatch,
+        isPresentationEnabled,
+        followerPresentationOpen,
+      );
+    }
   }, [layoutContextState, isPresentationEnabled]);
   useEffect(() => {
     if (typeof isSharedNotesPinned === 'boolean') {

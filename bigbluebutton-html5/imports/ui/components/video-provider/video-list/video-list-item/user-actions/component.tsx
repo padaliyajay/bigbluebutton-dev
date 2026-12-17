@@ -78,13 +78,17 @@ const intlMessages = defineMessages({
   disableWarning: {
     id: 'app.videoDock.webcamDisableWarning',
   },
+  you: {
+    id: 'app.userList.you',
+    description: 'Text for identifying your user',
+  },
 });
 
 interface UserActionProps {
   name: string;
   stream: VideoItem;
-  cameraId: string;
-  numOfStreams: number;
+  cameraId: string | null;
+  canFocus: boolean;
   onHandleVideoFocus: ((id: string) => void) | null;
   focused: boolean;
   onHandleMirror: () => void;
@@ -102,7 +106,7 @@ interface UserActionProps {
 
 const UserActions: React.FC<UserActionProps> = (props) => {
   const {
-    name, cameraId, numOfStreams, onHandleVideoFocus, stream, focused, onHandleMirror,
+    name, cameraId = '', canFocus, onHandleVideoFocus, stream, focused, onHandleMirror,
     isVideoSqueezed = false, videoContainer, isRTL, isStream, isSelfViewDisabled, isMirrored,
     amIModerator, isFullscreenContext, layoutContextDispatch,
   } = props;
@@ -124,6 +128,11 @@ const UserActions: React.FC<UserActionProps> = (props) => {
   const [setCameraPinned] = useMutation(SET_CAMERA_PINNED);
   const pinEnabledForCurrentUser = useIsVideoPinEnabledForCurrentUser(amIModerator);
 
+  const isLocalStream = stream.userId === Auth.userID;
+  const displayName = isLocalStream
+    ? `${name} (${intl.formatMessage(intlMessages.you)})`
+    : name;
+
   useEffect(() => () => {
     if (isFullscreenContext) {
       layoutContextDispatch({
@@ -137,7 +146,8 @@ const UserActions: React.FC<UserActionProps> = (props) => {
   }, []);
 
   const getAvailableActions = () => {
-    const pinned = stream.type === VIDEO_TYPES.STREAM && stream.user.pinned;
+    if (!cameraId) return [];
+    const pinned = stream.type === VIDEO_TYPES.STREAM && stream.user?.pinned;
     const { userId } = stream;
     const isPinnedIntlKey = !pinned ? 'pin' : 'unpin';
     const isFocusedIntlKey = !focused ? 'focus' : 'unfocus';
@@ -149,6 +159,16 @@ const UserActions: React.FC<UserActionProps> = (props) => {
 
     const menuItems = [];
 
+    if (isVideoSqueezed) {
+      menuItems.push({
+        key: `${cameraId}-name`,
+        label: displayName,
+        description: displayName,
+        onClick: () => { },
+        disabled: true,
+      });
+    }
+
     const toggleDisableCam = () => {
       if (!isCameraDisabled) {
         Session.setItem('disabledCams', [...disabledCams, cameraId]);
@@ -157,16 +177,6 @@ const UserActions: React.FC<UserActionProps> = (props) => {
         Session.setItem('disabledCams', disabledCams.filter((cId: string) => cId !== cameraId));
       }
     };
-
-    if (isVideoSqueezed) {
-      menuItems.push({
-        key: `${cameraId}-name`,
-        label: name,
-        description: name,
-        onClick: () => { },
-        disabled: true,
-      });
-    }
 
     if (userId === Auth.userID && isStream && !isSelfViewDisabled) {
       menuItems.push({
@@ -188,7 +198,7 @@ const UserActions: React.FC<UserActionProps> = (props) => {
       });
     }
 
-    if (numOfStreams > 2 && isStream) {
+    if (canFocus && isStream) {
       menuItems.push({
         key: `${cameraId}-focus`,
         label: intl.formatMessage(intlMessages[`${isFocusedIntlKey}Label`]),
@@ -259,6 +269,7 @@ const UserActions: React.FC<UserActionProps> = (props) => {
               browserClickEvent: event,
             }),
             icon: optionItem.icon,
+            dataTest: optionItem.dataTest,
           });
           break;
         }
@@ -266,6 +277,7 @@ const UserActions: React.FC<UserActionProps> = (props) => {
           menuItems.push({
             key: pluginItem.id,
             isSeparator: true,
+            dataTest: pluginItem.dataTest,
           });
           break;
         default:
@@ -275,6 +287,47 @@ const UserActions: React.FC<UserActionProps> = (props) => {
 
     return menuItems;
   };
+
+  const renderDefaultButton = (actions: ReturnType<typeof getAvailableActions>) => (
+    <Styled.MenuWrapper>
+      {actions.length >= 1
+        ? (
+          <BBBMenu
+            trigger={(
+              <Styled.DropdownTrigger
+                className="bbb-webcam__name"
+                tabIndex={0}
+                data-test="dropdownWebcamButton"
+                $isRTL={isRTL}
+                role="button"
+              >
+                {displayName}
+              </Styled.DropdownTrigger>
+            )}
+            actions={actions}
+            opts={{
+              id: `webcam-${stream.userId}-dropdown-menu`,
+              // Every tile has this menu and re-renders it often, so its closed tree is not kept mounted.
+              keepMounted: false,
+              transitionDuration: 0,
+              elevation: 3,
+              getcontentanchorel: null,
+              fullwidth: 'true',
+              anchorOrigin: { vertical: 'bottom', horizontal: isRTL ? 'right' : 'left' },
+              transformOrigin: { vertical: 'top', horizontal: isRTL ? 'right' : 'left' },
+              container: isFullscreenContext ? videoContainer?.current : document.body,
+            }}
+          />
+        )
+        : (
+          <Styled.Dropdown className="bbb-webcam__name-wrapper" $isFirefox={isFirefox}>
+            <Styled.UserName className="bbb-webcam__name" $noMenu={!canFocus}>
+              {displayName}
+            </Styled.UserName>
+          </Styled.Dropdown>
+        )}
+    </Styled.MenuWrapper>
+  );
 
   const renderSqueezedButton = () => (
     <Styled.MenuWrapperSqueezed>
@@ -300,49 +353,10 @@ const UserActions: React.FC<UserActionProps> = (props) => {
     </Styled.MenuWrapperSqueezed>
   );
 
-  const renderDefaultButton = () => (
-    <Styled.MenuWrapper>
-      {enableVideoMenu && getAvailableActions().length >= 1
-        ? (
-          <BBBMenu
-            trigger={(
-              <Styled.DropdownTrigger
-                tabIndex={0}
-                data-test="dropdownWebcamButton"
-                $isRTL={isRTL}
-                role="button"
-              >
-                {name}
-              </Styled.DropdownTrigger>
-            )}
-            actions={getAvailableActions()}
-            opts={{
-              id: `webcam-${stream.userId}-dropdown-menu`,
-              keepMounted: true,
-              transitionDuration: 0,
-              elevation: 3,
-              getcontentanchorel: null,
-              fullwidth: 'true',
-              anchorOrigin: { vertical: 'bottom', horizontal: isRTL ? 'right' : 'left' },
-              transformOrigin: { vertical: 'top', horizontal: isRTL ? 'right' : 'left' },
-              container: isFullscreenContext ? videoContainer?.current : document.body,
-            }}
-          />
-        )
-        : (
-          <Styled.Dropdown $isFirefox={isFirefox}>
-            <Styled.UserName $noMenu={numOfStreams < 3}>
-              {name}
-            </Styled.UserName>
-          </Styled.Dropdown>
-        )}
-    </Styled.MenuWrapper>
-  );
-
   return (
     isVideoSqueezed
       ? renderSqueezedButton()
-      : renderDefaultButton()
+      : renderDefaultButton(enableVideoMenu ? getAvailableActions() : [])
   );
 };
 

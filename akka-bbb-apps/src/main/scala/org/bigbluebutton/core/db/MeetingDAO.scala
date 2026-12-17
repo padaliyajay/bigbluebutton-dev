@@ -14,6 +14,12 @@ case class MeetingSystemColumnsDbModel(
       bannerColor:                           Option[String],
 )
 
+case class MeetingBridgesDbModel(
+  cameraBridge: String,
+  screenShareBridge: String,
+  audioBridge: String
+)
+
 case class MeetingDbModel(
     meetingId:                             String,
     extId:                                 String,
@@ -21,11 +27,10 @@ case class MeetingDbModel(
     isBreakout:                            Boolean,
     disabledFeatures:                      List[String],
     meetingCameraCap:                      Int,
-    maxPinnedCameras:                      Int,
-    cameraBridge:                          String,
-    screenShareBridge:                     String,
-    audioBridge:                           String,
+    maxPinnedCameras:                     Int,
+    bridges:                               MeetingBridgesDbModel,
     notifyRecordingIsOn:                   Boolean,
+    notifyRecordingAppend:                 String,
     presentationUploadExternalDescription: String,
     presentationUploadExternalUrl:         String,
     learningDashboardAccessToken:          String,
@@ -48,10 +53,9 @@ class MeetingDbTableDef(tag: Tag) extends Table[MeetingDbModel](tag, None, "meet
     disabledFeatures,
     meetingCameraCap,
     maxPinnedCameras,
-    cameraBridge,
-    screenShareBridge,
-    audioBridge,
+    bridges,
     notifyRecordingIsOn,
+    notifyRecordingAppend,
     presentationUploadExternalDescription,
     presentationUploadExternalUrl,
     learningDashboardAccessToken,
@@ -74,7 +78,11 @@ class MeetingDbTableDef(tag: Tag) extends Table[MeetingDbModel](tag, None, "meet
   val cameraBridge = column[String]("cameraBridge")
   val screenShareBridge = column[String]("screenShareBridge")
   val audioBridge = column[String]("audioBridge")
+
+  val bridges = (cameraBridge, screenShareBridge, audioBridge) <> (MeetingBridgesDbModel.tupled, MeetingBridgesDbModel.unapply)
+
   val notifyRecordingIsOn = column[Boolean]("notifyRecordingIsOn")
+  val notifyRecordingAppend = column[String]("notifyRecordingAppend")
   val presentationUploadExternalDescription = column[String]("presentationUploadExternalDescription")
   val presentationUploadExternalUrl = column[String]("presentationUploadExternalUrl")
   val learningDashboardAccessToken = column[String]("learningDashboardAccessToken")
@@ -106,10 +114,13 @@ object MeetingDAO {
           disabledFeatures = meetingProps.meetingProp.disabledFeatures.toList,
           meetingCameraCap = meetingProps.meetingProp.meetingCameraCap,
           maxPinnedCameras = meetingProps.meetingProp.maxPinnedCameras,
-          cameraBridge = meetingProps.meetingProp.cameraBridge,
-          screenShareBridge = meetingProps.meetingProp.screenShareBridge,
-          audioBridge = meetingProps.meetingProp.audioBridge,
+          bridges = MeetingBridgesDbModel(
+            cameraBridge = meetingProps.meetingProp.cameraBridge,
+            screenShareBridge = meetingProps.meetingProp.screenShareBridge,
+            audioBridge = meetingProps.meetingProp.audioBridge
+          ),
           notifyRecordingIsOn = meetingProps.meetingProp.notifyRecordingIsOn,
+          notifyRecordingAppend = meetingProps.meetingProp.notifyRecordingAppend,
           presentationUploadExternalDescription = meetingProps.meetingProp.presentationUploadExternalDescription,
           presentationUploadExternalUrl = meetingProps.meetingProp.presentationUploadExternalUrl,
           learningDashboardAccessToken = meetingProps.password.learningDashboardAccessToken,
@@ -157,7 +168,7 @@ object MeetingDAO {
     MeetingVoiceDAO.insert(meetingProps.meetingProp.intId, meetingProps.voiceProp)
     MeetingWelcomeDAO.insert(meetingProps.meetingProp.intId, meetingProps.welcomeProp)
     MeetingGroupDAO.insert(meetingProps.meetingProp.intId, meetingProps.groups)
-    MeetingBreakoutDAO.insert(meetingProps.meetingProp.intId, meetingProps.breakoutProps)
+    MeetingBreakoutRoomPropsDAO.insert(meetingProps.meetingProp.intId, meetingProps.breakoutProps)
     LayoutDAO.insert(meetingProps.meetingProp.intId, meetingProps.usersProp.meetingLayout)
     PluginModel.persistPluginsForClient(meetingProps.meetingProp.intId, pluginProps)
     MeetingClientSettingsDAO.insert(meetingProps.meetingProp.intId, JsonUtils.mapToJson(clientSettings))
@@ -165,13 +176,13 @@ object MeetingDAO {
 
   def updateMeetingDurationByParentMeeting(parentMeetingId: String, newDurationInSeconds: Int) = {
     val subqueryBreakoutRooms = TableQuery[BreakoutRoomDbTableDef]
-      .filter(_.parentMeetingId === parentMeetingId)
+      .filter(_.meetingId === parentMeetingId)
       .filter(_.endedAt.isEmpty)
-      .map(_.externalId)
+      .map(_.breakoutRoomMeetingId)
 
     DatabaseConnection.enqueue(
       TableQuery[MeetingDbTableDef]
-        .filter(_.extId in subqueryBreakoutRooms)
+        .filter(_.meetingId in subqueryBreakoutRooms)
         .map(u => u.durationInSeconds)
         .update(newDurationInSeconds)
     )

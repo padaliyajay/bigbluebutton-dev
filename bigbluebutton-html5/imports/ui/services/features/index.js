@@ -36,6 +36,10 @@ export function useIsChatEnabled() {
   return useDisabledFeatures().indexOf('chat') === -1 && window.meetingClientSettings.public.chat.enabled;
 }
 
+export function useIsMultiFunctionalModeEnabled() {
+  return useDisabledFeatures().indexOf('multiFunctionalMode') === -1 && window.meetingClientSettings.public.multiFunctionalMode.enabled;
+}
+
 export function useIsSharedNotesEnabled() {
   return useDisabledFeatures().indexOf('sharedNotes') === -1 && window.meetingClientSettings.public.notes.enabled;
 }
@@ -48,8 +52,8 @@ export function useIsBreakoutRoomsEnabled() {
   return useDisabledFeatures().indexOf('breakoutRooms') === -1;
 }
 
-export function useIsLayoutsEnabled() {
-  return useDisabledFeatures().indexOf('layouts') === -1;
+export function useIsLockSettingsEnabled() {
+  return useDisabledFeatures().indexOf('lockSettings') === -1;
 }
 
 export function useIsVirtualBackgroundsEnabled() {
@@ -108,6 +112,13 @@ export function useIsInfiniteWhiteboardEnabled() {
   );
 }
 
+export function useIsInfiniteWhiteboardInBreakoutsEnabled() {
+  return (
+    useDisabledFeatures().indexOf('infiniteWhiteboard') === -1
+    && window.meetingClientSettings.public.whiteboard.allowInfiniteWhiteboardInBreakouts
+  );
+}
+
 export function useIsReplyChatMessageEnabled() {
   return (
     useDisabledFeatures().indexOf('replyChatMessage') === -1
@@ -136,6 +147,10 @@ export function useIsChatMessageReactionsEnabled() {
   );
 }
 
+export function useIsPinChatMessageEnabled() {
+  return useDisabledFeatures().indexOf('pinChatMessage') === -1;
+}
+
 export function useIsPrivateChatEnabled() {
   return useDisabledFeatures().indexOf('privateChat') === -1;
 }
@@ -160,4 +175,9 @@ export function useIsEmojiPickerEnabled() {
   const EMOJI_PICKER_ENABLED = window.meetingClientSettings.public.chat.emojiPicker.enable;
   return useDisabledFeatures().indexOf('chatEmojiPicker') === -1
     && EMOJI_PICKER_ENABLED;
+}
+
+export function useIsWebcamGridEnabled() {
+  const GRID_ENABLED = window.meetingClientSettings.public.kurento.pagination.gridEnabled ?? true;
+  return useDisabledFeatures().indexOf('webcamGrid') === -1 && GRID_ENABLED;
 }

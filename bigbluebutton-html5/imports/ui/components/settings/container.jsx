@@ -4,6 +4,7 @@ import { layoutDispatch } from '../layout/context';
 import { useIsChatEnabled, useIsScreenSharingEnabled } from '/imports/ui/services/features';
 import UserReactionService from '/imports/ui/components/user-reaction/service';
 import AudioCaptionsService from '/imports/ui/components/audio/audio-graphql/audio-captions/service';
+import { settingsModalHeight, settingsModalWidth } from '/imports/ui/stylesheets/styled-components/general';
 
 import {
   updateSettings,
@@ -11,7 +12,7 @@ import {
   FALLBACK_LOCALES,
 } from './service';
 import useUserChangedLocalSettings from '../../services/settings/hooks/useUserChangedLocalSettings';
-import { useShouldRenderPaginationToggle } from '/imports/ui/components/video-provider/hooks';
+import { useIsPaginationToggleAllowed } from '/imports/ui/components/video-provider/hooks';
 import useSettings from '/imports/ui/services/settings/hooks/useSettings';
 import { SETTINGS } from '/imports/ui/services/settings/enums';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
@@ -20,9 +21,16 @@ import useMeeting from '/imports/ui/core/hooks/useMeeting';
 const ASK_MODERATOR = 'ASK_MODERATOR';
 
 const SettingsContainer = (props) => {
+  const APP_CONFIG = window.meetingClientSettings.public.app;
+  const SHOW_AUDIO_FILTERS = (APP_CONFIG.showAudioFilters === undefined)
+    ? true
+    : APP_CONFIG.showAudioFilters;
   const layoutContextDispatch = layoutDispatch();
   const setLocalSettings = useUserChangedLocalSettings();
-  const paginationToggleEnabled = useShouldRenderPaginationToggle();
+  const {
+    paginationToggleEnabled,
+  } = window.meetingClientSettings.public.kurento.pagination;
+  const isPaginationToggleAllowed = useIsPaginationToggleAllowed();
   const { data: currentUser } = useCurrentUser((u) => ({
     presenter: u.presenter,
     isModerator: u.isModerator,
@@ -44,6 +52,8 @@ const SettingsContainer = (props) => {
   const isReactionsEnabled = UserReactionService.useIsEnabled();
   const isGladiaEnabled = AudioCaptionsService.isGladia();
   const isChatEnabled = useIsChatEnabled();
+  const modalHeight = settingsModalHeight;
+  const modalWidth = settingsModalWidth;
 
   return (
     <Settings
@@ -64,11 +74,15 @@ const SettingsContainer = (props) => {
         isVideoEnabled: window.meetingClientSettings.public.kurento.enableVideo,
         isGladiaEnabled,
         isChatEnabled,
+        modalHeight,
+        modalWidth,
       }}
       layoutContextDispatch={layoutContextDispatch}
       setLocalSettings={setLocalSettings}
       paginationToggleEnabled={paginationToggleEnabled}
+      paginationToggleLocked={!isPaginationToggleAllowed}
       fallbackLocales={FALLBACK_LOCALES}
+      isShowAudioFiltersEnabled={SHOW_AUDIO_FILTERS}
     />
   );
 };

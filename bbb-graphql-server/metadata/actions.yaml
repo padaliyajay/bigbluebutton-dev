@@ -11,41 +11,27 @@ actions:
       handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
     permissions:
       - role: bbb_client
-  - name: audioGroupCreate
+  - name: mediaGroupCreate
     definition:
       kind: synchronous
       handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
     permissions:
       - role: bbb_client
-    comment: Creates a new AudioGroup (or do nothing if there's one with the specified ID)
-  - name: audioGroupDestroy
+    comment: Creates a new MediaGroup (or do nothing if there's one with the specified ID)
+  - name: mediaGroupDestroy
     definition:
       kind: synchronous
       handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
     permissions:
       - role: bbb_client
-    comment: Destroys an AudioGroup
-  - name: audioGroupJoin
+    comment: Destroys a MediaGroup
+  - name: mediaGroupSetUserState
     definition:
       kind: synchronous
       handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
     permissions:
       - role: bbb_client
-    comment: Joins an user to an AudioGroup
-  - name: audioGroupLeave
-    definition:
-      kind: synchronous
-      handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
-    permissions:
-      - role: bbb_client
-    comment: Removes an user from an AudioGroup
-  - name: audioGroupUpdateParticipant
-    definition:
-      kind: synchronous
-      handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
-    permissions:
-      - role: bbb_client
-    comment: Updates an AudioGroup's participant state
+    comment: Sets a user's media group state
   - name: breakoutRoomCreate
     definition:
       kind: synchronous
@@ -64,6 +50,12 @@ actions:
       handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
     permissions:
       - role: bbb_client
+  - name: breakoutRoomUnassignUser
+    definition:
+      kind: synchronous
+      handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
+    permissions:
+      - role: bbb_client
   - name: breakoutRoomRequestJoinUrl
     definition:
       kind: synchronous
@@ -71,6 +63,12 @@ actions:
     permissions:
       - role: bbb_client
   - name: breakoutRoomSendMessageToAll
+    definition:
+      kind: synchronous
+      handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
+    permissions:
+      - role: bbb_client
+  - name: breakoutRoomCallModerator
     definition:
       kind: synchronous
       handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
@@ -125,6 +123,12 @@ actions:
     permissions:
       - role: bbb_client
   - name: chatCreateWithUser
+    definition:
+      kind: synchronous
+      handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
+    permissions:
+      - role: bbb_client
+  - name: chatSetPinned
     definition:
       kind: synchronous
       handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
@@ -310,7 +314,19 @@ actions:
       handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
     permissions:
       - role: bbb_client
-  - name: pluginLearningAnalyticsDashboardSendGenericData
+  - name: pluginLearningAnalyticsDashboardUpsertUserData
+    definition:
+      kind: synchronous
+      handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
+    permissions:
+      - role: bbb_client
+  - name: pluginLearningAnalyticsDashboardDeleteUserData
+    definition:
+      kind: synchronous
+      handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
+    permissions:
+      - role: bbb_client
+  - name: pluginLearningAnalyticsDashboardClearAllUsersData
     definition:
       kind: synchronous
       handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
@@ -425,19 +441,13 @@ actions:
       handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
     permissions:
       - role: bbb_client
-  - name: presentationSetWriters
+  - name: userSetWhiteboardWriteAccess
     definition:
       kind: synchronous
       handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
     permissions:
       - role: bbb_client
   - name: presentationSetZoom
-    definition:
-      kind: synchronous
-      handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
-    permissions:
-      - role: bbb_client
-  - name: sharedNotesCreateSession
     definition:
       kind: synchronous
       handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
@@ -600,6 +610,12 @@ actions:
       handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
     permissions:
       - role: bbb_client
+  - name: userUnmuteRequestAnswer
+    definition:
+      kind: synchronous
+      handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
+    permissions:
+      - role: bbb_client
   - name: userSetPresenter
     definition:
       kind: synchronous
@@ -660,11 +676,18 @@ actions:
       handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
     permissions:
       - role: bbb_client
+  - name: userSetPresenterRequest
+    definition:
+      kind: synchronous
+      handler: '{{HASURA_BBB_GRAPHQL_ACTIONS_ADAPTER_URL}}'
+    permissions:
+      - role: bbb_client
+    comment: Set presenter request flag or answer a presenter request
 custom_types:
   enums: []
   input_objects:
     - name: BreakoutRoom
     - name: GuestUserApprovalStatus
-    - name: AudioGroupParticipant
+    - name: MediaGroupParticipant
   objects: []
   scalars: []

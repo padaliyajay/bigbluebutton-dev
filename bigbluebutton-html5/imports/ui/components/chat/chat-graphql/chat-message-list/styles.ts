@@ -1,7 +1,7 @@
 import styled from 'styled-components';
-import { smPaddingX } from '/imports/ui/stylesheets/styled-components/general';
 import { ScrollboxVertical } from '/imports/ui/stylesheets/styled-components/scrollable';
 import { ButtonElipsis } from '/imports/ui/stylesheets/styled-components/placeholders';
+import { mdPadding, smPaddingX } from '/imports/ui/stylesheets/styled-components/general';
 
 interface MessageListProps {
   isRTL: boolean;
@@ -22,15 +22,7 @@ export const MessageList = styled(ScrollboxVertical)<MessageListProps>`
   overflow-y: auto;
   position: absolute;
   display: flex;
-  padding-bottom: ${smPaddingX};
-
-  ${({ isRTL }) => isRTL && `
-    padding-left: ${smPaddingX};
-  `}
-
-  ${({ isRTL }) => !isRTL && `
-    padding-right: ${smPaddingX};
-  `}
+  padding: 0 ${mdPadding} ${smPaddingX};
 `;
 
 export const UnreadButton = styled(ButtonElipsis)<UnreadButtonProps>`
@@ -54,15 +46,23 @@ export const UnreadButton = styled(ButtonElipsis)<UnreadButtonProps>`
 
 export const PageWrapper = styled.div``;
 
-export const Content = styled.div`
-  height: 100%;
+export const MessageListWrapper = styled.div`
   position: relative;
-  flex-shrink: 1;
+  flex: 1;
   overflow: hidden;
+`;
+
+export const Content = styled.div`
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: 1;
 `;
 
 export default {
   MessageList,
+  MessageListWrapper,
   UnreadButton,
   PageWrapper,
   Content,

@@ -1,9 +1,11 @@
 import Auth from '/imports/ui/services/auth';
 import PollService from '/imports/ui/components/poll/service';
 import { defineMessages } from 'react-intl';
+import { DefaultColorThemePalette } from '@bigbluebutton/tldraw';
 import { notify } from '/imports/ui/services/notification';
 import caseInsensitiveReducer from '/imports/utils/caseInsensitiveReducer';
 import { debounce } from '/imports/utils/debounce';
+import { isValidShapeType } from './utils';
 
 const intlMessages = defineMessages({
   notifyNotAllowedChange: {
@@ -384,16 +386,49 @@ const sanitizeShape = (shape) => {
 };
 
 const debouncedUpdateShapes = debounce((
-  shapes, tlEditorRef, presentationIdRef, pageChanged, assets, bgShape,
+  shapes, tlEditorRef, presentationIdRef, pageChanged, assets, bgShape, currentUserId,
 ) => {
   if (shapes && Object.keys(shapes).length > 0) {
     tlEditorRef.current?.store.mergeRemoteChanges(() => {
+      const editingShape = tlEditorRef.current?.getEditingShape();
       const remoteShapesArray = Object.values(shapes).reduce((acc, shape) => {
+        const remoteVersion = Number(shape.meta?.version ?? 0);
+        const localVersion = Number(editingShape?.meta?.version ?? 0);
+        const echoAuthor = shape.meta?.updatedBy ?? shape.meta?.createdBy;
+        const isOwnActiveFrame = Boolean(currentUserId)
+          && editingShape?.id === shape.id
+          && editingShape.type === 'frame'
+          && shape.type === 'frame'
+          && shape.props?.name !== undefined
+          && echoAuthor === currentUserId;
+
+        // store.put replaces the whole local record. Ignore older self echoes so
+        // they cannot roll back keystrokes or any other newer local frame fields.
+        if (isOwnActiveFrame && remoteVersion < localVersion) {
+          return acc;
+        }
+
+        const shouldPreserveActiveFrameName = isOwnActiveFrame
+          && editingShape.props.name !== shape.props.name;
+
+        // Preserve the locally controlled name for current or newer self echoes
+        // while still reconciling the rest of the server record.
+        const shapeToMerge = shouldPreserveActiveFrameName
+          ? {
+            ...shape,
+            props: {
+              ...shape.props,
+              name: editingShape.props.name,
+            },
+          }
+          : shape;
+
         if (
-          shape.meta?.presentationId === presentationIdRef.current
-          || shape?.whiteboardId?.includes(presentationIdRef.current)
+          (shape.meta?.presentationId === presentationIdRef.current
+          || shape?.whiteboardId?.includes(presentationIdRef.current))
+          && isValidShapeType(shape)
         ) {
-          acc.push(sanitizeShape(shape));
+          acc.push(sanitizeShape(shapeToMerge));
         }
         return acc;
       }, []);
@@ -408,6 +443,29 @@ const debouncedUpdateShapes = debounce((
   }
 }, 175);
 
+const setupColorThemePaletteOverrides = () => {
+  // Override the default color theme to use our custom palette with more vibrant yellow highlights
+  DefaultColorThemePalette.lightMode.black.highlight = {
+    srgb: '#FFFF00',
+    p3: 'color(display-p3 1 1 0)',
+  };
+  DefaultColorThemePalette.darkMode.black.highlight = {
+    srgb: '#FFFF00',
+    p3: 'color(display-p3 1 1 0)',
+  };
+  // Override the default yellow color to be a more vibrant yellow
+  DefaultColorThemePalette.lightMode.yellow.solid = '#FFFF00';
+  DefaultColorThemePalette.lightMode.yellow.highlight = {
+    srgb: '#FFFF00',
+    p3: 'color(display-p3 1 1 0)',
+  };
+  DefaultColorThemePalette.darkMode.yellow.solid = '#FFFF00';
+  DefaultColorThemePalette.darkMode.yellow.highlight = {
+    srgb: '#FFFF00',
+    p3: 'color(display-p3 1 1 0)',
+  };
+};
+
 export {
   initDefaultPages,
   sendAnnotation,
@@ -420,4 +478,5 @@ export {
   getCustomAssetUrls,
   debouncedUpdateShapes,
   sanitizeShape,
+  setupColorThemePaletteOverrides,
 };

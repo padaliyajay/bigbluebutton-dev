@@ -1,15 +1,33 @@
 import React from 'react';
+import { FormattedMessage, defineMessages } from 'react-intl';
 import Auth from '/imports/ui/services/auth';
+import {
+  makeUserSearchWhere,
+  USER_SEARCH_MAX_LENGTH,
+} from '/imports/ui/components/user-list/user-search/service';
 import Storage from '/imports/ui/services/storage/session';
 import AudioService from '/imports/ui/components/audio/service';
-import KEY_CODES from '/imports/utils/keyCodes';
-import logger from '/imports/startup/client/logger';
+import KEYS from '/imports/utils/keys';
 import Session from '/imports/ui/services/storage/in-memory';
 import { getSettingsSingletonInstance } from '/imports/ui/services/settings';
 import { notify } from '/imports/ui/services/notification';
-import { FormattedMessage } from 'react-intl';
 import { getDateString } from '/imports/utils/string-utils';
 import { isEmpty } from 'radash';
+
+const intlMessages = defineMessages({
+  savedNamesListTitle: {
+    id: 'app.userList.userOptions.savedNames.title',
+    description: '',
+  },
+  sortedFirstNameHeading: {
+    id: 'app.userList.userOptions.sortedFirstName.heading',
+    description: '',
+  },
+  sortedLastNameHeading: {
+    id: 'app.userList.userOptions.sortedLastName.heading',
+    description: '',
+  },
+});
 
 const DIAL_IN_CLIENT_TYPE = 'dial-in-user';
 
@@ -21,6 +39,8 @@ const STARTED_CHAT_LIST_KEY = 'startedChatList';
 const CUSTOM_LOGO_URL_KEY = 'CustomLogoUrl';
 
 const CUSTOM_DARK_LOGO_URL_KEY = 'CustomDarkLogoUrl';
+
+const DEFAULT_USERS_PER_USER_LIST_PAGE = 50;
 
 export const setCustomLogoUrl = (path) => Storage.setItem(CUSTOM_LOGO_URL_KEY, path);
 
@@ -260,18 +280,6 @@ const isMeetingLocked = (lockSettings, usersPolicies) => {
   return isLocked;
 };
 
-const toggleVoice = (userId, voiceToggle) => {
-  if (userId === Auth.userID) {
-    AudioService.toggleMuteMicrophone(voiceToggle);
-  } else {
-    voiceToggle(userId);
-    logger.info({
-      logCode: 'usermenu_option_mute_toggle_audio',
-      extraInfo: { logType: 'moderator_action', userId },
-    }, 'moderator muted user microphone');
-  }
-};
-
 const focusFirstDropDownItem = () => {
   const dropdownContent = document.querySelector('div[data-test="dropdownContent"][style="visibility: visible;"]');
   if (!dropdownContent) return;
@@ -294,16 +302,16 @@ const roving = (...args) => {
   if (menuOpen) {
     const menuChildren = document.activeElement.getElementsByTagName('li');
 
-    if ([KEY_CODES.ESCAPE, KEY_CODES.ARROW_LEFT].includes(event.keyCode)) {
+    if ([KEYS.ESCAPE, KEYS.ARROW_LEFT].includes(event.key)) {
       Session.setItem('dropdownOpen', false);
       document.activeElement.click();
     }
 
-    if ([KEY_CODES.ARROW_UP].includes(event.keyCode)) {
+    if ([KEYS.ARROW_UP].includes(event.key)) {
       menuChildren[menuChildren.length - 1].focus();
     }
 
-    if ([KEY_CODES.ARROW_DOWN].includes(event.keyCode)) {
+    if ([KEYS.ARROW_DOWN].includes(event.key)) {
       for (let i = 0; i < menuChildren.length; i += 1) {
         if (menuChildren[i].hasAttribute('tabIndex')) {
           menuChildren[i].focus();
@@ -315,12 +323,12 @@ const roving = (...args) => {
     return;
   }
 
-  if ([KEY_CODES.ESCAPE, KEY_CODES.TAB].includes(event.keyCode)) {
+  if ([KEYS.ESCAPE, KEYS.TAB].includes(event.key)) {
     Session.setItem('dropdownOpen', false);
     changeState(null);
   }
 
-  if (event.keyCode === KEY_CODES.ARROW_DOWN) {
+  if (event.key === KEYS.ARROW_DOWN) {
     const firstElement = elementsList.firstChild;
     let elRef = element && numberOfChilds > 1 ? element.nextSibling : firstElement;
 
@@ -328,14 +336,14 @@ const roving = (...args) => {
     changeState(elRef);
   }
 
-  if (event.keyCode === KEY_CODES.ARROW_UP) {
+  if (event.key === KEYS.ARROW_UP) {
     const lastElement = elementsList.lastChild;
     let elRef = element ? element.previousSibling : lastElement;
     elRef = elRef || lastElement;
     changeState(elRef);
   }
 
-  if ([KEY_CODES.ARROW_RIGHT, KEY_CODES.SPACE, KEY_CODES.ENTER].includes(event.keyCode)) {
+  if ([KEYS.ARROW_RIGHT, KEYS.SPACE, KEYS.ENTER].includes(event.key)) {
     const tether = document.activeElement.firstChild;
     const dropdownTrigger = tether.firstChild;
     dropdownTrigger?.click();
@@ -379,14 +387,14 @@ export const getUserNamesLink = (docTitle, fnSortedLabel, lnSortedLabel, users, 
   const namesByLastName = userNamesObj.sort(sortUsersByLastName)
     .map((u) => getUsernameString(u)).join('\r\n');
 
-  const namesListsString = `${docTitle}\r\n\r\n${fnSortedLabel}\r\n${namesByFirstName}
-    \r\n\r\n${lnSortedLabel}\r\n${namesByLastName}`.replace(/ {2}/g, ' ');
+  const namesListsString = `${docTitle}\r\n\r\n${fnSortedLabel}\r\n${namesByFirstName}`
+    + `\r\n\r\n${lnSortedLabel}\r\n${namesByLastName}`;
 
   const link = document.createElement('a');
   link.setAttribute('download', `bbb-${meetingName}[users-list]_${getDateString()}.txt`);
   link.setAttribute(
     'href',
-    `data: ${mimeType};charset=utf-16,${encodeURIComponent(namesListsString)}`,
+    `data: ${mimeType};charset=utf-8,${encodeURIComponent(namesListsString)}`,
   );
   return link;
 };
@@ -448,10 +456,36 @@ const UserLeftMeetingAlert = (obj) => {
   }
 };
 
+export const onSaveUserNames = (intl, meetingName, users) => {
+  const Settings = getSettingsSingletonInstance();
+  // @ts-ignore - temporary while settings are still in .js
+  const lang = Settings.application.locale;
+  const date = new Date();
+
+  const dateString = lang ? date.toLocaleDateString(lang) : date.toLocaleDateString();
+  const timeString = lang ? date.toLocaleTimeString(lang) : date.toLocaleTimeString();
+
+  getUserNamesLink(
+    intl.formatMessage(intlMessages.savedNamesListTitle, {
+      meetingName,
+      dateAndTime: `${dateString}:${timeString}`,
+    }),
+    intl.formatMessage(intlMessages.sortedFirstNameHeading),
+    intl.formatMessage(intlMessages.sortedLastNameHeading),
+    users,
+    meetingName,
+  ).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+};
+
+export const getUsersPerUserListPage = () => window.meetingClientSettings?.public?.layout
+  ?.usersPerUserListPage
+  || DEFAULT_USERS_PER_USER_LIST_PAGE;
+
+export { makeUserSearchWhere, USER_SEARCH_MAX_LENGTH };
+
 export default {
   sortUsersByName,
   sortUsers,
-  toggleVoice,
   getActiveChats,
   isMeetingLocked,
   isPublicChat,
@@ -462,4 +496,5 @@ export default {
   sortUsersByCurrent,
   UserJoinedMeetingAlert,
   UserLeftMeetingAlert,
+  makeUserSearchWhere,
 };

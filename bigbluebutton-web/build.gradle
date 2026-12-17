@@ -1,142 +1,187 @@
 buildscript {
-  repositories {
-    mavenCentral()
-    mavenLocal()
-    maven { url "https://repo1.maven.org/maven2" }
-    maven { url "https://repo.grails.org/artifactory/core" }
-    maven { url "https://repo.grails.org/grails/core" }
+  // Central can return HTTP 429 in CI. Try its Google mirror first and
+  // keep Central last so Grails can serve artifacts missing from the mirror
+  // (such as the WebDriver plugin). Only a miss advances to the next repository.
+  project.ext.configureBbbRepositories = { repositories ->
+    repositories.maven { url = "https://maven-central.storage-download.googleapis.com/maven2/" }
+    repositories.mavenLocal()
+    repositories.maven { url = "https://repo.grails.org/grails/core" }
+    repositories.mavenCentral()
   }
+  project.ext.configureBbbRepositories(repositories)
   dependencies {
-    classpath "org.grails:grails-gradle-plugin:${grailsGradlePluginVersion}"
-    classpath "org.grails.plugins:hibernate5:${gormVersion}"
-    classpath "com.bertramlabs.plugins:asset-pipeline-gradle:4.3.0"
-    classpath "gradle.plugin.com.github.erdi.webdriver-binaries:webdriver-binaries-gradle-plugin:2.6"
-    classpath "org.grails.plugins:views-gradle:2.1.1"
-    classpath "org.grails.plugins:views-json:2.1.1"
+    classpath platform("org.apache.grails:grails-gradle-bom:${grailsVersion}")
+    classpath "org.apache.grails:grails-gradle-plugins"
+    classpath "com.github.erdi:webdriver-binaries-gradle-plugin:3.2"
+    // Asset Pipeline moved from com.bertramlabs.plugins to cloud.wondrify for Grails 8
+    classpath "cloud.wondrify:asset-pipeline-gradle:5.2.0"
+  }
+  configurations.classpath {
+    resolutionStrategy {
+      force 'com.google.protobuf:protobuf-java:3.25.5'
+      // asset-pipeline-gradle -> ant 1.10.15 (build classpath only); 1.10.18 fixes a path-traversal advisory
+      force 'org.apache.ant:ant:1.10.18'
+    }
   }
 }
 
-version "0.10.0"
-group "org.bigbluebutton.web"
+version = "0.10.0"
+group = "org.bigbluebutton.web"
+
+// TODO: remove, with the tomcat-embed lines below, once springVersion manages Tomcat >= 11.0.29 (4.1.1 manages 11.0.24).
+ext['tomcat.version'] = '11.0.29'
+// TODO: remove once grailsVersion manages logback >= 1.6.5 (8.0.0 manages 1.6.3).
+ext['logback.version'] = '1.6.5'
+// TODO: remove once grailsVersion manages commons-codec >= 1.23.0 (8.0.0 manages 1.22.1).
+ext['commons-codec.version'] = '1.23.0'
+// TODO: remove once springVersion manages Spring Framework >= 7.0.11 (4.1.1 manages 7.0.9).
+ext['spring-framework.version'] = '7.0.11'
+// TODO: remove once grailsVersion manages asm >= 9.11.1 (8.0.0 manages 9.10.1).
+ext['asm.version'] = '9.11.1'
+// TODO: remove once springVersion manages netty >= 4.2.19.Final (4.1.1 manages 4.2.17.Final).
+ext['netty.version'] = '4.2.19.Final'
 
 apply plugin: "eclipse"
 apply plugin: "idea"
 apply plugin: "war"
-apply plugin: "org.grails.grails-web"
-apply plugin: "com.bertramlabs.asset-pipeline"
-apply plugin: "org.grails.grails-gsp"
+apply plugin: "org.apache.grails.gradle.grails-web"
+apply plugin: "cloud.wondrify.asset-pipeline"
 apply plugin: "com.github.erdi.webdriver-binaries"
-apply plugin: "org.grails.plugins.views-json"
+apply plugin: "org.apache.grails.gradle.grails-gson"
 
 task resolveDeps(type: Copy) {
-  into('lib')
-  from configurations.default
-  from configurations.default.allArtifacts.file
-  doLast { println '[bbb:task] Resolved dependencies for bigbluebutton-web application' }
+  into("lib")
+  from configurations.runtimeClasspath
+  doLast {
+    println '[bbb:task] Resolved dependencies for bigbluebutton-web application'
+  }
 }
 
-// Task that creates the index file which lists all extra libs
 task copyWebInf(type: Copy) {
-  into("${project.buildDir}/resources/main/")
+  into(layout.buildDirectory.dir("resources/main"))
   from("src/main/webapp")
 }
-
-// make  processResources depends on copyWebInf task
 processResources.dependsOn copyWebInf
 
-repositories {
-  mavenCentral()
-  mavenLocal()
-  maven { url "https://repo1.maven.org/maven2" }
-  maven { url "https://repo.grails.org/artifactory/core" }
-  maven { url "https://repo.grails.org/grails/core" }
-}
+project.ext.configureBbbRepositories(repositories)
 
 dependencies {
-  runtimeOnly "com.bertramlabs.plugins:asset-pipeline-grails:4.3.0"
+  constraints {
+    // Grails CLI profile artifacts (build-time only, not packaged in the WAR)
+    profile("org.codehaus.plexus:plexus-utils") {
+      version { strictly "3.6.1" }
+    }
+    // asset-pipeline -> closure-compiler, on the asset/dev and test classpaths only
+    assetDevelopmentRuntime "com.google.protobuf:protobuf-java:3.25.5"
+    testRuntimeOnly "com.google.protobuf:protobuf-java:3.25.5"
+    // junrar is reached only via tika-parser-pkg-module (bbb-common-web); 7.6.0 has a directory-traversal advisory
+    implementation("com.github.junrar:junrar") {
+      version { strictly "7.6.1" }
+    }
+    // bouncycastle is reached only via tika (bbb-common-web); tika-parent 3.3.2 manages it at 1.85
+    implementation("org.bouncycastle:bcprov-jdk18on") {
+      version { strictly "1.86" }
+    }
+    implementation("org.bouncycastle:bcpkix-jdk18on") {
+      version { strictly "1.86" }
+    }
+    implementation("org.bouncycastle:bcutil-jdk18on") {
+      version { strictly "1.86" }
+    }
+    implementation("org.bouncycastle:bcjmail-jdk18on") {
+      version { strictly "1.86" }
+    }
+  }
 
-  implementation "org.springframework:spring-core:5.3.31"
-  implementation "org.springframework:spring-context:5.3.31"
+  // Spring Boot managed libs – version comes from `springVersion` property
   implementation "org.springframework.boot:spring-boot:${springVersion}"
-  implementation "org.springframework.boot:spring-boot-starter-logging:${springVersion}"
   implementation "org.springframework.boot:spring-boot-autoconfigure:${springVersion}"
-  implementation "org.grails:grails-core:${grailsVersion}"
-  implementation "org.springframework.boot:spring-boot-starter-actuator:${springVersion}"
+  implementation "org.springframework.boot:spring-boot-starter-logging:${springVersion}"
+//  implementation "org.springframework.boot:spring-boot-starter-actuator:${springVersion}"
   implementation "org.springframework.boot:spring-boot-starter-tomcat:${springVersion}"
 
-  implementation "org.grails:grails-web-boot:5.2.5"
-  implementation "org.springframework:spring-webmvc:5.3.31"
+  // Same version as ext['tomcat.version'], declared directly for scanners that skip the Grails BOM (Snyk Git import)
+  implementation("org.apache.tomcat.embed:tomcat-embed-core:11.0.29") {
+    exclude group: "org.apache.tomcat", module: "tomcat-annotations-api"
+  }
+  implementation("org.apache.tomcat.embed:tomcat-embed-websocket:11.0.29") {
+    exclude group: "org.apache.tomcat", module: "tomcat-annotations-api"
+  }
+  implementation "org.apache.tomcat.embed:tomcat-embed-el:11.0.29"
+
+  implementation "org.apache.grails:grails-core"
+  implementation "org.apache.grails:grails-logging"
+  implementation "org.apache.grails:grails-rest-transforms"
+  implementation "org.apache.grails:grails-databinding"
+  implementation "org.apache.grails:grails-services"
+  implementation "org.apache.grails:grails-url-mappings"
+  implementation "org.apache.grails:grails-interceptors"
+
+  implementation "org.apache.grails:grails-views-gson"
+  implementation "org.apache.grails:grails-cache"
+
+//  implementation "org.grails.plugins:external-config:1.2.2"
+//  implementation "org.yaml:snakeyaml:1.33"
+
+  // Jakarta EE 11 levels (Spring Boot 4.1 manages HV 9.x; EL impl comes from tomcat-embed-el)
+  implementation "jakarta.validation:jakarta.validation-api:3.1.1"
+  implementation "org.hibernate.validator:hibernate-validator:9.1.5.Final"
+
+  implementation "org.apache.xmlbeans:xmlbeans:5.0.3"
+  implementation "org.apache.groovy:groovy-xml"
   implementation 'org.apache.commons:commons-compress:1.27.0'
 
-  implementation "org.grails:grails-logging"
-  implementation "org.grails:grails-plugin-rest:5.2.5"
-  implementation "org.grails:grails-plugin-databinding:5.3.4"
-  implementation "org.grails:grails-plugin-i18n"
-  implementation "org.grails:grails-plugin-services"
-  implementation "org.grails:grails-plugin-url-mappings"
-  implementation "org.grails:grails-plugin-interceptors"
-  implementation 'org.grails.plugins:external-config:1.2.2'
-  implementation "org.yaml:snakeyaml:1.31"
-  implementation "org.grails.plugins:views-json:2.1.1"
-  implementation "org.grails.plugins:cache"
-  implementation "org.apache.xmlbeans:xmlbeans:5.0.3"
-  implementation "org.grails:grails-gradle-plugin:${grailsGradlePluginVersion}"
-  implementation "org.grails.plugins:async"
-  implementation "org.grails.plugins:scaffolding"
-  implementation "org.grails.plugins:events"
-  implementation "org.grails.plugins:gsp"
-  implementation "org.apache.tomcat.embed:tomcat-embed-core:${tomcatEmbedVersion}"
-  implementation "org.apache.tomcat.embed:tomcat-embed-el:${tomcatEmbedVersion}"
-  implementation "org.apache.tomcat.embed:tomcat-embed-websocket:${tomcatEmbedVersion}"
-  implementation "org.apache.tomcat:tomcat-annotations-api:${tomcatEmbedVersion}"
-  //--- BigBlueButton Dependencies Start - Transitive dependencies have to be re-defined below
   implementation "org.bigbluebutton:bbb-common-message_2.13:0.0.22-SNAPSHOT"
-  implementation "org.bigbluebutton:bbb-common-web:0.0.4-SNAPSHOT"
-  implementation "io.lettuce:lettuce-core:6.1.9.RELEASE"
-  implementation "org.reactivestreams:reactive-streams:1.0.3"
-  implementation "io.projectreactor:reactor-core:3.4.12"
-  implementation "org.freemarker:freemarker:2.3.31"
-  implementation "com.google.code.gson:gson:2.8.9"
-  implementation "org.json:json:20231013"
+  implementation "org.bigbluebutton:bbb-common-web:0.0.5-SNAPSHOT"
+
+  implementation "io.lettuce:lettuce-core"
+  implementation "io.projectreactor:reactor-core"
+  implementation "org.reactivestreams:reactive-streams:1.0.4"
+
+  implementation "org.freemarker:freemarker:2.3.35"
+  implementation "com.google.code.gson:gson:2.11.0"
+  implementation "org.json:json:20260814"
   implementation "com.zaxxer:nuprocess:2.0.6"
-  implementation "net.java.dev.jna:jna:5.10.0"
-  implementation "org.springframework.data:spring-data-commons:2.7.6"
+  implementation "net.java.dev.jna:jna:5.14.0"
 
-  implementation 'javax.validation:validation-api:2.0.1.Final'
-  implementation "org.springframework.boot:spring-boot-starter-validation:${springVersion}"
-  implementation 'org.postgresql:postgresql:42.7.2'
-  implementation 'org.hibernate:hibernate-core:5.6.1.Final'
+  console "org.apache.grails:grails-console:${grailsVersion}"
+  profile "org.apache.grails.profiles:web"
 
-  //--- BigBlueButton Dependencies End
-  console "org.grails:grails-console:5.2.0"
-  profile "org.grails.profiles:web"
-  runtimeOnly "com.bertramlabs.plugins:asset-pipeline-grails:4.3.0"
-  testImplementation "org.grails:grails-gorm-testing-support"
-  testImplementation "org.grails.plugins:geb"
-  testImplementation "org.grails:grails-web-testing-support"
-  testRuntimeOnly "org.seleniumhq.selenium:selenium-chrome-driver:4.0.0"
-  testRuntimeOnly "org.seleniumhq.selenium:selenium-htmlunit-driver:2.47.1"
-  testRuntimeOnly "net.sourceforge.htmlunit:htmlunit:2.63.0"
-  testImplementation "com.github.javafaker:javafaker:0.12"
+  testImplementation "org.apache.grails:grails-testing-support-datamapping"
+  testImplementation "org.apache.grails:grails-geb"
+  testImplementation "org.apache.grails:grails-testing-support-web"
+  testRuntimeOnly "org.seleniumhq.selenium:selenium-chrome-driver:4.45.0"
+  //testRuntimeOnly "net.sourceforge.htmlunit:htmlunit:3.10.0"
+  testImplementation ("com.github.javafaker:javafaker:1.0.2") {
+    exclude group: "org.yaml"
+  }
 }
 
 configurations.all {
   resolutionStrategy {
+    // grails-console (console config, dev-only) -> ivy 2.5.3; 2.6.0 fixes a directory-traversal advisory
+    force 'org.apache.ivy:ivy:2.6.0'
     dependencySubstitution {
-      substitute module('org.apache.commons:commons-lang3') using module('org.apache.commons:commons-lang3:3.17.0') because 'commons-compress requires this version'
+      substitute module('org.apache.commons:commons-lang3') using module('org.apache.commons:commons-lang3:3.20.0')
     }
   }
 }
-tasks.named('bootWarMainClassName') {
-    it.mustRunAfter(tasks.named('compileGsonViews'))
+
+tasks.named('bootWar') {
+  dependsOn tasks.named('compileGsonViews')
+}
+
+tasks.named('compileTestGroovy') {
+  dependsOn tasks.named('compileGsonViews')
 }
 
 configurations.implementation {
-    exclude group: 'io.micronaut', module: 'micronaut-aop'
-    exclude group: 'com.h2database', module: 'h2'
-    exclude group: 'org.graalvm.sdk', module: 'graal-sdk'
-    exclude group: 'io.github.gradle-nexus', module: 'publish-plugin'
-    exclude group: 'org.grails', module: 'grails-shell'
+  exclude group: 'io.micronaut', module: 'micronaut-aop'
+  exclude group: 'com.h2database', module: 'h2'
+  exclude group: 'org.graalvm.sdk', module: 'graal-sdk'
+  exclude group: 'io.github.gradle-nexus', module: 'publish-plugin'
+  exclude group: 'org.grails', module: 'grails-shell'
+  exclude group: "javax.validation", module: "validation-api"
 }
 
 configurations {
@@ -147,8 +192,7 @@ configurations {
 }
 
 bootRun {
-  jvmArgs('-Dspring.output.ansi.enabled=always')
-  jvmArgs('-Dspring.main.allow-circular-references=true')
+  jvmArgs '-Dspring.output.ansi.enabled=always'
   sourceResources sourceSets.main
   String springProfilesActive = 'spring.profiles.active'
   systemProperty springProfilesActive, System.getProperty(springProfilesActive)
@@ -160,12 +204,49 @@ assets {
 }
 
 test {
-  testLogging {
-    events = ["passed", "failed", "skipped"]
+  // Spock 2.x runs on the JUnit Platform only. Without this the JUnit 4 runner
+  // discovers zero specs and the task passes vacuously.
+  useJUnitPlatform()
 
-    // Make sure output from
-    // standard out or error is shown
-    // in Gradle output.
+  // Guard against that regressing. Before useJUnitPlatform() was added, this
+  // task reported success while executing zero tests, which hid every failure in
+  // ApiControllerSpec for as long as it existed. A green build that ran nothing
+  // must be a failure, not a pass.
+  //
+  // Bump MIN_EXPECTED_TESTS when adding specs; it is a floor, not an exact count,
+  // so it does not need to track every new test case.
+  ext.MIN_EXPECTED_TESTS = 134
+  ext.executedTestCount = 0
+
+  addTestListener(new TestListener() {
+    void beforeSuite(TestDescriptor suite) {}
+
+    void afterSuite(TestDescriptor suite, TestResult result) {
+      if (suite.parent == null) {
+        // Root suite: `result` aggregates the whole run.
+        test.ext.executedTestCount = result.testCount
+      }
+    }
+
+    void beforeTest(TestDescriptor testDescriptor) {}
+
+    void afterTest(TestDescriptor testDescriptor, TestResult result) {}
+  })
+
+  doLast {
+    int executed = test.ext.executedTestCount
+    if (executed < test.ext.MIN_EXPECTED_TESTS) {
+      throw new GradleException(
+          "Test discovery looks broken: executed ${executed} tests, expected at least " +
+          "${test.ext.MIN_EXPECTED_TESTS}. Either specs stopped being discovered (check " +
+          "useJUnitPlatform() above) or specs were removed — if the removal was intended, " +
+          "lower MIN_EXPECTED_TESTS in bigbluebutton-web/build.gradle.")
+    }
+    logger.lifecycle("Test discovery check: executed ${executed} tests (floor ${test.ext.MIN_EXPECTED_TESTS}).")
+  }
+
+  testLogging {
+    events "passed", "failed", "skipped"
     showStandardStreams = true
     showExceptions = true
     showCauses = true

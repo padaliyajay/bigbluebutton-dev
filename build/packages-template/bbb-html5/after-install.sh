@@ -4,8 +4,6 @@ BIGBLUEBUTTON_USER=bigbluebutton
 BBB_HTML5_SETTINGS_FILE=/usr/share/bigbluebutton/html5-client/private/config/settings.yml
 BBB_RELEASE_FILE=/etc/bigbluebutton/bigbluebutton-release
 
-HOST=$(grep -v '#' /etc/bigbluebutton/bbb-web.properties | sed -n '/^bigbluebutton.web.serverURL/{s/.*\///;p}')
-
 chown -R $BIGBLUEBUTTON_USER:$BIGBLUEBUTTON_USER /usr/share/bigbluebutton/html5-client/
 
 if [ ! -L /etc/nginx/sites-enabled/bigbluebutton ]; then
@@ -16,18 +14,15 @@ fi
 
 WSURL=$(grep -v '#' /etc/bigbluebutton/bbb-web.properties | sed -n '/^bigbluebutton.web.serverURL/{s/.*=//;p}' | sed 's/https/wss/g' | sed s'/http/ws/g')
 
-yq e -i ".public.kurento.wsUrl = \"$WSURL/bbb-webrtc-sfu\"" $BBB_HTML5_SETTINGS_FILE
+yq-go e -i ".public.kurento.wsUrl = \"$WSURL/bbb-webrtc-sfu\"" $BBB_HTML5_SETTINGS_FILE
 
-yq e -i  ".public.pads.url = \"$PROTOCOL://$HOST/pad\"" $BBB_HTML5_SETTINGS_FILE
-
-sed -i "s/proxy_pass .*/proxy_pass http:\/\/$IP:5066;/g" /usr/share/bigbluebutton/nginx/sip.nginx
 sed -i "s/server_name  .*/server_name  $IP;/g" /etc/nginx/sites-available/bigbluebutton
 
 # set full BBB version in settings.yml so it can be displayed in the client
 if [ -f $BBB_RELEASE_FILE ] && [ -f $BBB_HTML5_SETTINGS_FILE ]; then
   BBB_FULL_VERSION=$(cat $BBB_RELEASE_FILE | sed -n '/^BIGBLUEBUTTON_RELEASE/{s/.*=//;p}' | tail -n 1)
   echo "setting public.app.bbbServerVersion: $BBB_FULL_VERSION in $BBB_HTML5_SETTINGS_FILE "
-  yq e -i ".public.app.bbbServerVersion = \"$BBB_FULL_VERSION\"" $BBB_HTML5_SETTINGS_FILE
+  yq-go e -i ".public.app.bbbServerVersion = \"$BBB_FULL_VERSION\"" $BBB_HTML5_SETTINGS_FILE
 fi
 
 # Remove old overrides 
@@ -41,6 +36,13 @@ if [ -f /etc/systemd/system/mongod.service.d/override-mongo.conf ] \
 fi
 
 chown root:root /usr/lib/systemd/system
+
+# Etherpad was removed in 4.0: drop the public.pads override left by older installs
+BBB_HTML5_OVERRIDE_FILE=/etc/bigbluebutton/bbb-html5.yml
+if [ -f $BBB_HTML5_OVERRIDE_FILE ] && [ "$(yq-go e '.public.pads' $BBB_HTML5_OVERRIDE_FILE)" != "null" ]; then
+  echo "removing public.pads from $BBB_HTML5_OVERRIDE_FILE"
+  yq-go e -i 'del(.public.pads)' $BBB_HTML5_OVERRIDE_FILE
+fi
 
 chmod go+r $BBB_HTML5_SETTINGS_FILE
 #

@@ -5,7 +5,7 @@ import React, {
   useMemo,
   KeyboardEventHandler,
 } from 'react';
-import { makeVar, useMutation } from '@apollo/client';
+import { makeVar, useMutation, useReactiveVar } from '@apollo/client';
 import { defineMessages, useIntl } from 'react-intl';
 import useChat from '/imports/ui/core/hooks/useChat';
 import useIntersectionObserver from '/imports/ui/hooks/useIntersectionObserver';
@@ -17,6 +17,7 @@ import ChatListPage from './page/component';
 import LAST_SEEN_MUTATION from './queries';
 import {
   MessageList,
+  MessageListWrapper,
   UnreadButton,
   PageWrapper,
   Content,
@@ -25,7 +26,7 @@ import useReactiveRef from '/imports/ui/hooks/useReactiveRef';
 import useStickyScroll from '/imports/ui/hooks/useStickyScroll';
 import ChatReplyIntention from '../chat-reply-intention/component';
 import ChatEditingWarning from '../chat-editing-warning/component';
-import KEY_CODES from '/imports/utils/keyCodes';
+import KEYS from '/imports/utils/keys';
 import useMeeting from '/imports/ui/core/hooks/useMeeting';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
 import {
@@ -33,13 +34,13 @@ import {
   useIsChatMessageReactionsEnabled,
   useIsEditChatMessageEnabled,
   useIsDeleteChatMessageEnabled,
+  useIsPinChatMessageEnabled,
 } from '/imports/ui/services/features';
 import { CHAT_DELETE_REACTION_MUTATION, CHAT_SEND_REACTION_MUTATION } from './page/chat-message/mutations';
 import logger from '/imports/startup/client/logger';
 import { ChatLoading } from '../component';
 import Storage from '/imports/ui/services/storage/in-memory';
-import browserInfo from '/imports/utils/browserInfo';
-import deviceInfo from '/imports/utils/deviceInfo';
+import PinnedChatMessageContainer from './pinned-chat-message/container';
 
 const PAGE_SIZE = 50;
 const CLEANUP_TIMEOUT = 3000;
@@ -67,7 +68,7 @@ interface ChatListProps {
         lastSeenAt: string,
       },
     }
-  ) => void;
+  ) => Promise<unknown>;
 }
 
 const isElement = (el: unknown): el is HTMLElement => {
@@ -102,19 +103,24 @@ const setLastSender = (lastSenderPerPage: Map<number, string>) => {
 };
 
 const lastSeenQueue = makeVar<{ [key: string]: Set<number> }>({});
-const setter = makeVar<{ [key: string]:(lastSeenTime: string) => void }>({});
 const lastSeenAtVar = makeVar<{ [key: string]: number }>({});
+const pendingLastSeenAtVar = makeVar<{ [key: string]: number }>({});
 const chatIdVar = makeVar<string>('');
 
 const dispatchLastSeen = () => setTimeout(() => {
   const lastSeenQueueValue = lastSeenQueue();
-  if (lastSeenQueueValue[chatIdVar()]) {
-    const lastTimeQueue = Array.from(lastSeenQueueValue[chatIdVar()]);
+  const activeChatId = chatIdVar();
+  if (lastSeenQueueValue[activeChatId]) {
+    const lastTimeQueue = Array.from(lastSeenQueueValue[activeChatId]);
     const lastSeenTime = Math.max(...lastTimeQueue);
     const lastSeenAtVarValue = lastSeenAtVar();
-    if (lastSeenTime > (lastSeenAtVarValue[chatIdVar()] ?? 0)) {
-      lastSeenAtVar({ ...lastSeenAtVar(), [chatIdVar()]: lastSeenTime });
-      setter()[chatIdVar()](new Date(lastSeenTime).toISOString());
+    const pendingLastSeenAtVarValue = pendingLastSeenAtVar();
+    if (
+      lastSeenTime > (lastSeenAtVarValue[activeChatId] ?? 0)
+      && lastSeenTime > (pendingLastSeenAtVarValue[activeChatId] ?? 0)
+    ) {
+      pendingLastSeenAtVar({ ...pendingLastSeenAtVarValue, [activeChatId]: lastSeenTime });
+      lastSeenQueue({ ...lastSeenQueueValue, [activeChatId]: new Set([lastSeenTime]) });
     }
   }
 }, 500);
@@ -144,11 +150,11 @@ const roving = (
 
   if (!(isTargetAChild || isTargetElement)) return;
 
-  if (event.keyCode === KEY_CODES.ESCAPE && isTargetAChild) {
+  if (event.key === KEYS.ESCAPE && isTargetAChild) {
     elementsList.focus();
   }
 
-  if (event.keyCode === KEY_CODES.ARROW_DOWN) {
+  if (event.key === KEYS.ARROW_DOWN) {
     event.preventDefault();
     const firstElement = findFirstFocusableChild(elementsList);
     let elRef = element && numberOfChilds > 1 ? (element.nextSibling as HTMLElement) : firstElement;
@@ -162,7 +168,7 @@ const roving = (
     setFocused?.(elRef);
   }
 
-  if (event.keyCode === KEY_CODES.ARROW_UP) {
+  if (event.key === KEYS.ARROW_UP) {
     event.preventDefault();
     const lastElement = findLastFocusableChild(elementsList);
     let elRef = element ? (element.previousSibling as HTMLElement) : lastElement;
@@ -176,7 +182,7 @@ const roving = (
     setFocused?.(elRef);
   }
 
-  if ([KEY_CODES.SPACE, KEY_CODES.ENTER].includes(event.keyCode) && isTargetElement) {
+  if ([KEYS.SPACE, KEYS.ENTER].includes(event.key) && isTargetElement) {
     const elRef = document.activeElement?.firstChild as HTMLElement;
     elRef?.focus?.();
     setFocused?.(elRef);
@@ -204,12 +210,16 @@ const ChatMessageList: React.FC<ChatListProps> = ({
   const [userLoadedBackUntilPage, setUserLoadedBackUntilPage] = useState<number | null>(null);
   const [lastMessageCreatedAt, setLastMessageCreatedAt] = useState<string>('');
   const [followingTail, setFollowingTail] = React.useState(true);
+  // Guards against the IntersectionObserver firing false during initial DOM layout
+  // before the sentinel has ever been painted, which would incorrectly flip followingTail.
+  const hasEndSentinelBeenVisible = React.useRef(false);
   const [showStartSentinel, setShowStartSentinel] = React.useState(false);
   const [focusedMessageElement, setFocusedMessageElement] = React.useState<HTMLElement | null>();
   const [loadingPages, setLoadingPages] = useState(new Set<number>());
   const [lockLoadingNewPages, setLockLoadingNewPages] = useState(true);
   const [isScrollingDisabled, setIsScrollingDisabled] = useState(false);
   const allPagesLoaded = loadingPages.size === 0;
+  const pendingLastSeenAtByChat = useReactiveVar(pendingLastSeenAtVar);
   const {
     childRefProxy: endSentinelRefProxy,
     intersecting: isEndSentinelVisible,
@@ -238,11 +248,16 @@ const ChatMessageList: React.FC<ChatListProps> = ({
   const CHAT_REACTIONS_ENABLED = useIsChatMessageReactionsEnabled();
   const CHAT_EDIT_ENABLED = useIsEditChatMessageEnabled();
   const CHAT_DELETE_ENABLED = useIsDeleteChatMessageEnabled();
+  const CHAT_PIN_ENABLED = useIsPinChatMessageEnabled()
+    && window.meetingClientSettings.public.chat.toolbar.includes('pin')
+    && currentUser?.isModerator
+    && chatId === window.meetingClientSettings.public.chat.public_group_id;
   const messageToolbarIsEnabled = [
     CHAT_REPLY_ENABLED,
     CHAT_REACTIONS_ENABLED,
     CHAT_EDIT_ENABLED,
     CHAT_DELETE_ENABLED,
+    CHAT_PIN_ENABLED,
   ].some((config) => config);
 
   const [chatSendReaction] = useMutation(CHAT_SEND_REACTION_MUTATION);
@@ -294,11 +309,15 @@ const ChatMessageList: React.FC<ChatListProps> = ({
 
   useEffect(() => {
     if (isEndSentinelVisible) {
+      hasEndSentinelBeenVisible.current = true;
       startObservingStickyScroll();
+      toggleFollowingTail(true);
     } else {
       stopObservingStickyScroll();
+      if (hasEndSentinelBeenVisible.current) {
+        toggleFollowingTail(false);
+      }
     }
-    toggleFollowingTail(isEndSentinelVisible);
   }, [isEndSentinelVisible]);
 
   useEffect(() => {
@@ -318,24 +337,60 @@ const ChatMessageList: React.FC<ChatListProps> = ({
   }, [isStartSentinelVisible]);
 
   useEffect(() => {
-    setter({
-      ...setter(),
-      [chatId]: setLastMessageCreatedAt,
-    });
     chatIdVar(chatId);
     setLastMessageCreatedAt('');
   }, [chatId]);
 
   useEffect(() => {
-    if (lastMessageCreatedAt !== '') {
-      setMessageAsSeenMutation({
-        variables: {
+    const lastSeenTime = new Date(lastMessageCreatedAt).getTime();
+    if (!Number.isFinite(lastSeenTime) || lastMessageCreatedAt === '') return;
+
+    setMessageAsSeenMutation({
+      variables: {
+        chatId,
+        lastSeenAt: lastMessageCreatedAt,
+      },
+    }).then(() => {
+      // Use callback to confirm we have no connection issues before updating the last seen time
+      const lastSeenAtVarValue = lastSeenAtVar();
+      if (lastSeenTime > (lastSeenAtVarValue[chatId] ?? 0)) {
+        lastSeenAtVar({ ...lastSeenAtVarValue, [chatId]: lastSeenTime });
+      }
+
+      const pending = pendingLastSeenAtVar();
+      if ((pending[chatId] ?? 0) <= lastSeenTime) {
+        const pendingKeys = Object.keys(pending);
+        const pendingOtherKeys = pendingKeys.filter((key) => key !== chatId);
+        const rest = pendingOtherKeys.reduce((acc, key) => {
+          acc[key] = pending[key];
+          return acc;
+        }, {} as { [key: string]: number });
+        pendingLastSeenAtVar(rest);
+      }
+    }).catch((e) => {
+      logger.error({
+        logCode: 'chat_set_last_seen_error',
+        extraInfo: {
+          errorName: e?.name,
+          errorMessage: e?.message,
           chatId,
-          lastSeenAt: lastMessageCreatedAt,
         },
-      });
-    }
-  }, [lastMessageCreatedAt]);
+      }, `Setting chat last seen failed: ${e?.message}`);
+    });
+  }, [lastMessageCreatedAt, chatId, setMessageAsSeenMutation]);
+
+  useEffect(() => {
+    const pendingLastSeenAt = pendingLastSeenAtByChat[chatId];
+    if (!pendingLastSeenAt) return;
+    if (pendingLastSeenAt <= (lastSeenAtVar()[chatId] ?? 0)) return;
+    if (pendingLastSeenAt <= new Date(lastMessageCreatedAt || 0).getTime()) return;
+
+    setLastMessageCreatedAt(new Date(pendingLastSeenAt).toISOString());
+  }, [pendingLastSeenAtByChat, chatId, lastMessageCreatedAt]);
+
+  const firstPageToLoad = userLoadedBackUntilPage !== null
+    ? userLoadedBackUntilPage
+    : Math.max(totalPages - 2, 0);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -354,7 +409,7 @@ const ChatMessageList: React.FC<ChatListProps> = ({
     return () => {
       window.removeEventListener(ChatEvents.CHAT_FOCUS_MESSAGE_REQUEST, handler);
     };
-  }, []);
+  }, [firstPageToLoad]);
 
   const markMessageAsSeen = useCallback((message: Message) => {
     if (new Date(message.createdAt).getTime() > new Date((lastMessageCreatedAt || 0)).getTime()) {
@@ -476,9 +531,6 @@ const ChatMessageList: React.FC<ChatListProps> = ({
     }
   }, []);
 
-  const firstPageToLoad = userLoadedBackUntilPage !== null
-    ? userLoadedBackUntilPage
-    : Math.max(totalPages - 2, 0);
   const pagesToLoad = (totalPages - firstPageToLoad) || 1;
 
   const rove: KeyboardEventHandler<HTMLElement> = (e) => {
@@ -490,11 +542,6 @@ const ChatMessageList: React.FC<ChatListProps> = ({
       );
     }
   };
-
-  const hasMessageToolbar = CHAT_DELETE_ENABLED
-    || CHAT_EDIT_ENABLED
-    || CHAT_REPLY_ENABLED
-    || CHAT_REACTIONS_ENABLED;
 
   const updateRefs = useCallback((el: HTMLDivElement | null) => {
     messageListContainerRef.current = el;
@@ -520,158 +567,61 @@ const ChatMessageList: React.FC<ChatListProps> = ({
     setLockLoadingNewPages(loadingPages.size !== 0);
   }, [loadingPages]);
 
-  const scrollEndFrameRef = React.useRef<number>();
-  const userStartedScrollingAt = React.useRef<number | null>(null);
-  const scrollEventCount = React.useRef(0);
-  const scrollActivityCheckInterval = React.useRef<ReturnType<typeof setInterval>>();
-
-  const pollScrollEndEvent = useCallback((
-    setFrameId: (id: number) => void,
-    onScrollEnd: () => void,
-    {
-      stabilityFrames,
-      currentFrame,
-    } = {
-      stabilityFrames: 20,
-      currentFrame: 0,
-    },
-  ) => {
-    if (currentFrame < stabilityFrames) {
-      const frameId = requestAnimationFrame(() => {
-        pollScrollEndEvent(setFrameId, onScrollEnd, {
-          stabilityFrames,
-          currentFrame: currentFrame + 1,
-        });
-      });
-      setFrameId(frameId);
-      return;
-    }
-
-    onScrollEnd();
-  }, []);
-
-  const startScrollEndEventPolling = useCallback((onScrollEnd: () => void) => {
-    if (scrollEndFrameRef.current != null) {
-      cancelAnimationFrame(scrollEndFrameRef.current);
-      scrollEndFrameRef.current = undefined;
-    }
-    scrollEndFrameRef.current = requestAnimationFrame(() => {
-      pollScrollEndEvent((frameId) => {
-        scrollEndFrameRef.current = frameId;
-      }, onScrollEnd);
-    });
-  }, []);
-
-  const startScrollActivityCheck = useCallback(() => {
-    userStartedScrollingAt.current = Date.now();
-
-    scrollActivityCheckInterval.current = setInterval(() => {
-      if (userStartedScrollingAt.current === null) return;
-      const now = Date.now();
-      const timeEllapsedInSeconds = (now - userStartedScrollingAt.current) / 1000;
-      const scrollRatio = scrollEventCount.current / timeEllapsedInSeconds;
-      if (scrollRatio > 100) {
-        const messageElements = Array.from(document.querySelectorAll('#chat-list [data-message-type]')) as HTMLElement[];
-        const messageTypeCount = messageElements.reduce((acc, element) => {
-          const { messageType } = element.dataset;
-          if (messageType) {
-            if (acc[messageType]) {
-              acc[messageType] += 1;
-            } else {
-              acc[messageType] = 1;
-            }
-          }
-          return acc;
-        }, {} as Record<string, number | undefined>);
-
-        logger.warn({
-          logCode: 'high_scroll_activity_in_chat',
-          extraInfo: {
-            userLoadedMessagesByType: {
-              totalMessages: messageElements.length,
-              ...messageTypeCount,
-            },
-            userId: currentUser?.userId,
-            browserName: browserInfo.browserName,
-            browserVersion: browserInfo.browserVersion,
-            deviceName: deviceInfo.osName,
-            deviceVersion: deviceInfo.osVersion,
-            scrollRatio,
-          },
-        }, 'User performed high scroll activity in chat');
-      }
-    }, 1000);
-  }, [currentUser?.userId]);
-
-  useEffect(() => () => {
-    if (scrollActivityCheckInterval.current) {
-      clearInterval(scrollActivityCheckInterval.current);
-    }
-    if (scrollEndFrameRef.current) {
-      cancelAnimationFrame(scrollEndFrameRef.current);
-    }
-  }, []);
-
   return (
     <>
       {
         [
           <Content key="message-list-content">
-            <MessageList
-              id="chat-list"
-              key="message-list-wrapper"
-              onMouseUp={() => {
-                setScrollToTailEventHandler();
-              }}
-              onTouchEnd={() => {
-                setScrollToTailEventHandler();
-              }}
-              onScroll={(e) => {
-                if (isScrollingDisabled) {
-                  e.preventDefault();
-                  return;
-                }
-                const {
-                  scrollTop,
-                  clientHeight,
-                  scrollHeight,
-                } = e.currentTarget;
-                const userScrolledUp = Math.ceil(scrollTop + clientHeight) < scrollHeight;
-                if (userScrolledUp !== showStartSentinel) {
-                  setShowStartSentinel(userScrolledUp);
-                }
-                if (scrollActivityCheckInterval.current == null) {
-                  startScrollActivityCheck();
-                }
-                startScrollEndEventPolling(() => {
-                  userStartedScrollingAt.current = null;
-                  scrollEventCount.current = 0;
-                  clearInterval(scrollActivityCheckInterval.current);
-                  scrollActivityCheckInterval.current = undefined;
-                });
-                scrollEventCount.current += 1;
-              }}
-              onWheel={(e) => {
-                if (isScrollingDisabled) {
-                  e.preventDefault();
-                  return;
-                }
-                if (e.deltaY < 0 && isStartSentinelVisible && !lockLoadingNewPages) {
-                  setUserLoadedBackUntilPage((prev) => {
-                    if (typeof prev === 'number' && prev > 0) {
-                      setLockLoadingNewPages(true);
-                      return prev - 1;
-                    }
-                    return prev;
-                  });
-                }
-              }}
-              data-test="chatMessages"
-              isRTL={isRTL}
-              ref={updateRefs}
-              $hasMessageToolbar={hasMessageToolbar}
-            >
-              {showStartSentinel && (
+            <PinnedChatMessageContainer
+              openChatId={chatId}
+            />
+            <MessageListWrapper>
+              <MessageList
+                id="chat-list"
+                className="bbb-chat__list"
+                key="message-list-wrapper"
+                onMouseUp={() => {
+                  setScrollToTailEventHandler();
+                }}
+                onTouchEnd={() => {
+                  setScrollToTailEventHandler();
+                }}
+                onScroll={(e) => {
+                  if (isScrollingDisabled) {
+                    e.preventDefault();
+                    return;
+                  }
+                  const {
+                    scrollTop,
+                    clientHeight,
+                    scrollHeight,
+                  } = e.currentTarget;
+                  const userScrolledUp = Math.ceil(scrollTop + clientHeight) < scrollHeight;
+                  if (userScrolledUp !== showStartSentinel) {
+                    setShowStartSentinel(userScrolledUp);
+                  }
+                }}
+                onWheel={(e) => {
+                  if (isScrollingDisabled) {
+                    e.preventDefault();
+                    return;
+                  }
+                  if (e.deltaY < 0 && isStartSentinelVisible && !lockLoadingNewPages) {
+                    setUserLoadedBackUntilPage((prev) => {
+                      if (typeof prev === 'number' && prev > 0) {
+                        setLockLoadingNewPages(true);
+                        return prev - 1;
+                      }
+                      return prev;
+                    });
+                  }
+                }}
+                data-test="chatMessages"
+                isRTL={isRTL}
+                ref={updateRefs}
+                $hasMessageToolbar={messageToolbarIsEnabled}
+              >
+                {showStartSentinel && (
                 <div
                   ref={startSentinelRefProxy}
                   style={{
@@ -681,59 +631,59 @@ const ChatMessageList: React.FC<ChatListProps> = ({
                   tabIndex={-1}
                   aria-hidden
                 />
-              )}
-              <PageWrapper
-                role="list"
-                aria-live="polite"
-                ref={messageListRef}
-                tabIndex={hasMessageToolbar ? 0 : -1}
-                onKeyDown={rove}
-              >
-                {Array.from({ length: pagesToLoad }, (_v, k) => k + (firstPageToLoad)).map((page) => {
-                  return (
-                    <ChatListPage
-                      firstPageToLoad={firstPageToLoad}
-                      key={`page-${page}`}
-                      page={page}
-                      pageSize={PAGE_SIZE}
-                      setLastSender={() => setLastSender(lastSenderPerPage.current)}
-                      lastSenderPreviousPage={page ? lastSenderPerPage.current.get(page - 1) : undefined}
-                      chatId={chatId}
-                      markMessageAsSeen={markMessageAsSeen}
-                      scrollRef={messageListContainerRef}
-                      meetingDisablePublicChat={!!meeting?.lockSettings?.disablePublicChat}
-                      meetingDisablePrivateChat={!!meeting?.lockSettings?.disablePrivateChat}
-                      currentUserDisablePublicChat={!!currentUser?.userLockSettings?.disablePublicChat}
-                      currentUserId={currentUser?.userId ?? ''}
-                      currentUserIsLocked={!!currentUser?.locked}
-                      currentUserIsModerator={!!currentUser?.isModerator}
-                      isBreakoutRoom={!!meeting?.isBreakout}
-                      messageToolbarIsEnabled={messageToolbarIsEnabled}
-                      chatDeleteEnabled={CHAT_DELETE_ENABLED}
-                      chatEditEnabled={CHAT_EDIT_ENABLED}
-                      chatReactionsEnabled={CHAT_REACTIONS_ENABLED}
-                      chatReplyEnabled={CHAT_REPLY_ENABLED}
-                      deleteReaction={deleteReaction}
-                      sendReaction={sendReaction}
-                      focusedSequence={Number(focusedMessageElement?.dataset.sequence)}
-                      clearPageLoading={clearPageLoading}
-                      setPageLoading={setPageLoading}
-                      allPagesLoaded={allPagesLoaded}
-                    />
-                  );
-                })}
-              </PageWrapper>
-              <div
-                ref={endSentinelRefProxy}
-                style={{
-                  height: 1,
-                  background: 'none',
-                }}
-                tabIndex={-1}
-                aria-hidden
-              />
-            </MessageList>
-            {renderUnreadNotification}
+                )}
+                <PageWrapper
+                  role="list"
+                  aria-live="polite"
+                  ref={messageListRef}
+                  tabIndex={messageToolbarIsEnabled ? 0 : -1}
+                  onKeyDown={rove}
+                >
+                  {Array.from({ length: pagesToLoad }, (_v, k) => k + (firstPageToLoad)).map((page) => {
+                    return (
+                      <ChatListPage
+                        firstPageToLoad={firstPageToLoad}
+                        key={`page-${page}`}
+                        page={page}
+                        pageSize={PAGE_SIZE}
+                        setLastSender={() => setLastSender(lastSenderPerPage.current)}
+                        lastSenderPreviousPage={page ? lastSenderPerPage.current.get(page - 1) : undefined}
+                        chatId={chatId}
+                        markMessageAsSeen={markMessageAsSeen}
+                        scrollRef={messageListContainerRef}
+                        meetingDisablePublicChat={!!meeting?.lockSettings?.disablePublicChat}
+                        meetingDisablePrivateChat={!!meeting?.lockSettings?.disablePrivateChat}
+                        currentUserDisablePublicChat={!!currentUser?.userLockSettings?.disablePublicChat}
+                        currentUserId={currentUser?.userId ?? ''}
+                        currentUserIsLocked={!!currentUser?.locked}
+                        currentUserIsModerator={!!currentUser?.isModerator}
+                        messageToolbarIsEnabled={messageToolbarIsEnabled}
+                        chatDeleteEnabled={CHAT_DELETE_ENABLED}
+                        chatEditEnabled={CHAT_EDIT_ENABLED}
+                        chatReactionsEnabled={CHAT_REACTIONS_ENABLED}
+                        chatReplyEnabled={CHAT_REPLY_ENABLED}
+                        deleteReaction={deleteReaction}
+                        sendReaction={sendReaction}
+                        focusedSequence={Number(focusedMessageElement?.dataset.sequence)}
+                        clearPageLoading={clearPageLoading}
+                        setPageLoading={setPageLoading}
+                        allPagesLoaded={allPagesLoaded}
+                      />
+                    );
+                  })}
+                </PageWrapper>
+                <div
+                  ref={endSentinelRefProxy}
+                  style={{
+                    height: 1,
+                    background: 'none',
+                  }}
+                  tabIndex={-1}
+                  aria-hidden
+                />
+              </MessageList>
+              {renderUnreadNotification}
+            </MessageListWrapper>
           </Content>,
           <ChatReplyIntention key="chatReplyIntention" />,
           <ChatEditingWarning key="chatEditingWarning" />,
@@ -760,7 +710,7 @@ const ChatMessageListContainer: React.FC = () => {
       totalUnread: chat.totalUnread,
       lastSeenAt: chat.lastSeenAt,
     };
-  }, chatId);
+  }, { chatId });
   const currentChat = Array.isArray(chatData) ? chatData[0] : chatData;
 
   const [setMessageAsSeenMutation] = useMutation(LAST_SEEN_MUTATION);
@@ -780,4 +730,5 @@ const ChatMessageListContainer: React.FC = () => {
   );
 };
 
-export default ChatMessageListContainer;
+// Takes no props: the memo keeps re-renders of the chat panel from reaching it.
+export default React.memo(ChatMessageListContainer);

@@ -13,6 +13,8 @@ case class MeetingProp(
     extId:                                  String,
     intId:                                  String,
     meetingCameraCap:                       Int,
+    sharedNotesInitialContentJson:          Vector[AnyRef],
+    sharedNotesInitialContentMarkdown:      String = "",
     maxPinnedCameras:                       Int,
     cameraBridge:                           String,
     screenShareBridge:                      String,
@@ -20,6 +22,7 @@ case class MeetingProp(
     isBreakout:                             Boolean,
     disabledFeatures:                       Vector[String],
     notifyRecordingIsOn:                    Boolean,
+    notifyRecordingAppend:                  String,
     presentationUploadExternalDescription:  String,
     presentationUploadExternalUrl:          String,
 )
@@ -49,10 +52,12 @@ case class UsersProp(
     maxUsers:                     Int,
     maxUserConcurrentAccesses:    Int,
     webcamsOnlyForModerator:      Boolean,
+    multiUserWhiteboardEnabled:   Boolean,
     userCameraCap:                Int,
     guestPolicy:                  String,
     meetingLayout:                String,
     allowModsToUnmuteUsers:       Boolean,
+    requireUserConsentBeforeUnmuting:     Boolean,
     allowModsToEjectCameras:      Boolean,
     authenticatedGuest:           Boolean,
     allowPromoteGuestToModerator: Boolean,
@@ -62,16 +67,17 @@ case class UsersProp(
 case class MetadataProp(metadata: collection.immutable.Map[String, String])
 
 case class LockSettingsProps(
-    disableCam:             Boolean,
-    disableMic:             Boolean,
-    disablePrivateChat:     Boolean,
-    disablePublicChat:      Boolean,
-    disableNotes:           Boolean,
-    hideUserList:           Boolean,
-    lockOnJoin:             Boolean,
-    lockOnJoinConfigurable: Boolean,
-    hideViewersCursor:      Boolean,
-    hideViewersAnnotation:  Boolean
+    disableCam:              Boolean,
+    disableMic:              Boolean,
+    disablePrivateChat:      Boolean,
+    disablePublicChat:       Boolean,
+    disableNotes:            Boolean,
+    hideUserList:            Boolean,
+    lockOnJoin:              Boolean,
+    lockOnJoinConfigurable:  Boolean,
+    hideViewersCursor:       Boolean,
+    hideViewersAnnotation:   Boolean,
+    presenterPolicy:         String
 )
 
 case class SystemProps(

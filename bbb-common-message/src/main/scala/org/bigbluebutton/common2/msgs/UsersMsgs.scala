@@ -9,7 +9,7 @@ case class RegisterUserReqMsgBody(meetingId: String, intUserId: String, name: St
                                   role: String, extUserId: String, authToken: String, sessionToken: String, avatarURL: String,
                                   webcamBackgroundURL: String, bot: Boolean, guest: Boolean, authed: Boolean,
                                   guestStatus: String, excludeFromDashboard: Boolean, enforceLayout: String,
-                                  logoutUrl: String, userMetadata: Map[String, String])
+                                  logoutUrl: String, joinRequestMetadata: Map[String, String], userMetadata: Map[String, String])
 
 object UserRegisteredRespMsg { val NAME = "UserRegisteredRespMsg" }
 case class UserRegisteredRespMsg(
@@ -86,25 +86,26 @@ case class UserJoinedMeetingEvtMsg(
     body:   UserJoinedMeetingEvtMsgBody
 ) extends BbbCoreMsg
 case class UserJoinedMeetingEvtMsgBody(
-    intId:            String,
-    extId:            String,
-    name:             String,
-    role:             String,
-    bot:              Boolean,
-    guest:            Boolean,
-    authed:           Boolean,
-    guestStatus:      String,
-    reactionEmoji:    String,
-    raiseHand:        Boolean,
-    away:             Boolean,
-    pin:              Boolean,
-    presenter:        Boolean,
-    locked:           Boolean,
-    avatar:           String,
-    webcamBackground: String,
-    color:            String,
-    clientType:       String,
-    userMetadata:     Map[String, String]
+    intId:               String,
+    extId:               String,
+    name:                String,
+    role:                String,
+    bot:                 Boolean,
+    guest:               Boolean,
+    authed:              Boolean,
+    guestStatus:         String,
+    reactionEmoji:       String,
+    raiseHand:           Boolean,
+    away:                Boolean,
+    pin:                 Boolean,
+    presenter:           Boolean,
+    locked:              Boolean,
+    avatar:              String,
+    webcamBackground:    String,
+    color:               String,
+    clientType:          String,
+    joinRequestMetadata: Map[String, String],
+    userMetadata:        Map[String, String]
 )
 
 /**
@@ -253,7 +254,15 @@ case class ClearedAllUsersReactionEvtMsgBody()
  */
 object UserConnectionAliveReqMsg { val NAME = "UserConnectionAliveReqMsg" }
 case class UserConnectionAliveReqMsg(header: BbbClientMsgHeader, body: UserConnectionAliveReqMsgBody) extends StandardMsg
-case class UserConnectionAliveReqMsgBody(userId: String, networkRttInMs: Double)
+case class UserConnectionAliveReqMsgBody(
+    userId:             String,
+    sessionToken:       String,
+    serverRequestId:    String,
+    clientSessionUUID:  String,
+    networkRttInMs:     Double,
+    applicationRttInMs: Double,
+    traceLog:           String
+)
 
 /**
  * Sent from client to update clientSettings.
@@ -279,6 +288,17 @@ case class UserMobileFlagChangedEvtMsgBody(userId: String, mobile: Boolean)
 object AssignPresenterReqMsg { val NAME = "AssignPresenterReqMsg" }
 case class AssignPresenterReqMsg(header: BbbClientMsgHeader, body: AssignPresenterReqMsgBody) extends StandardMsg
 case class AssignPresenterReqMsgBody(assignedBy: String, newPresenterId: String)
+
+/**
+ * Sent from client to change the whiteboardWriteAccess of the user in the meeting.
+ */
+object SetUserWhiteboardWriteAccessReqMsg { val NAME = "SetUserWhiteboardWriteAccessReqMsg" }
+case class SetUserWhiteboardWriteAccessReqMsg(header: BbbClientMsgHeader, body: SetUserWhiteboardWriteAccessReqMsgBody) extends StandardMsg
+case class SetUserWhiteboardWriteAccessReqMsgBody(userIds: Vector[String], allUsers: Boolean, whiteboardWriteAccess: Boolean)
+
+object SetUserWhiteboardWriteAccessEvtMsg { val NAME = "SetUserWhiteboardWriteAccessEvtMsg" }
+case class SetUserWhiteboardWriteAccessEvtMsg(header: BbbClientMsgHeader, body: SetUserWhiteboardWriteAccessEvtMsgBody) extends BbbCoreMsg
+case class SetUserWhiteboardWriteAccessEvtMsgBody(userId: String, whiteboardWriteAccess: Boolean)
 
 /**
  * Sent from client to change the video pin of the user in the meeting.
@@ -356,7 +376,8 @@ case class ChangeLockSettingsInMeetingCmdMsg(
 ) extends StandardMsg
 case class ChangeLockSettingsInMeetingCmdMsgBody(disableCam: Boolean, disableMic: Boolean, disablePrivChat: Boolean,
                                                  disablePubChat: Boolean, disableNotes: Boolean, hideUserList: Boolean, lockOnJoin: Boolean,
-                                                 lockOnJoinConfigurable: Boolean, hideViewersCursor: Boolean, hideViewersAnnotation: Boolean, setBy: String)
+                                                 lockOnJoinConfigurable: Boolean, hideViewersCursor: Boolean, hideViewersAnnotation: Boolean,
+                                                 presenterPolicy: String, setBy: String)
 
 object LockSettingsInMeetingChangedEvtMsg { val NAME = "LockSettingsInMeetingChangedEvtMsg" }
 case class LockSettingsInMeetingChangedEvtMsg(
@@ -365,7 +386,8 @@ case class LockSettingsInMeetingChangedEvtMsg(
 ) extends BbbCoreMsg
 case class LockSettingsInMeetingChangedEvtMsgBody(disableCam: Boolean, disableMic: Boolean, disablePrivChat: Boolean,
                                                   disablePubChat: Boolean, disableNotes: Boolean, hideUserList: Boolean, lockOnJoin: Boolean,
-                                                  lockOnJoinConfigurable: Boolean, hideViewersCursor: Boolean, hideViewersAnnotation: Boolean, setBy: String)
+                                                  lockOnJoinConfigurable: Boolean, hideViewersCursor: Boolean, hideViewersAnnotation: Boolean,
+                                                  presenterPolicy: String, setBy: String)
 
 /**
  * Response to the query for lock settings.
@@ -374,7 +396,8 @@ object GetLockSettingsRespMsg { val NAME = "GetLockSettingsRespMsg" }
 case class GetLockSettingsRespMsg(header: BbbClientMsgHeader, body: GetLockSettingsRespMsgBody) extends BbbCoreMsg
 case class GetLockSettingsRespMsgBody(disableCam: Boolean, disableMic: Boolean, disablePrivChat: Boolean,
                                       disablePubChat: Boolean, disableNotes: Boolean, hideUserList: Boolean, lockOnJoin: Boolean,
-                                      lockOnJoinConfigurable: Boolean, hideViewersCursor: Boolean, hideViewersAnnotation: Boolean)
+                                      lockOnJoinConfigurable: Boolean, hideViewersCursor: Boolean, hideViewersAnnotation: Boolean,
+                                      presenterPolicy: String)
 
 object LockSettingsNotInitializedRespMsg { val NAME = "LockSettingsNotInitializedRespMsg" }
 case class LockSettingsNotInitializedRespMsg(header: BbbClientMsgHeader, body: LockSettingsNotInitializedRespMsgBody) extends BbbCoreMsg
@@ -447,6 +470,12 @@ case class UserInactivityInspectMsgBody(meetingId: String, responseDelay: Long)
 object UserActivitySignCmdMsg { val NAME = "UserActivitySignCmdMsg" }
 case class UserActivitySignCmdMsg(header: BbbClientMsgHeader, body: UserActivitySignCmdMsgBody) extends StandardMsg
 case class UserActivitySignCmdMsgBody(userId: String)
+/**
+ * Sent from the client to the server with user answer
+ */
+object UnmuteRequestAnswerEvtMsg { val NAME = "UnmuteRequestAnswerEvtMsg" }
+case class UnmuteRequestAnswerEvtMsg(header: BbbClientMsgHeader, body: UnmuteRequestAnswerEvtMsgBody) extends StandardMsg
+case class UnmuteRequestAnswerEvtMsgBody(userId: String)
 
 object SetUserSpeechLocaleReqMsg { val NAME = "SetUserSpeechLocaleReqMsg" }
 case class SetUserSpeechLocaleReqMsg(header: BbbClientMsgHeader, body: SetUserSpeechLocaleReqMsgBody) extends StandardMsg
@@ -471,3 +500,7 @@ case class SetUserSpeechOptionsReqMsgBody(partialUtterances: Boolean, minUtteran
 object UserSpeechOptionsChangedEvtMsg { val NAME = "UserSpeechOptionsChangedEvtMsg" }
 case class UserSpeechOptionsChangedEvtMsg(header: BbbClientMsgHeader, body: UserSpeechOptionsChangedEvtMsgBody) extends BbbCoreMsg
 case class UserSpeechOptionsChangedEvtMsgBody(partialUtterances: Boolean, minUtteranceLength: Int)
+
+object UserSetPresenterRequestReqMsg { val NAME = "UserSetPresenterRequestReqMsg" }
+case class UserSetPresenterRequestReqMsg(header: BbbClientMsgHeader, body: UserSetPresenterRequestReqMsgBody) extends StandardMsg
+case class UserSetPresenterRequestReqMsgBody(requesterId: String, requestedPresenter: Boolean, approved: Boolean)

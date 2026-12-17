@@ -1,62 +1,72 @@
-import React, { useEffect } from 'react';
+import React, {
+  useMemo,
+  useRef,
+  useState,
+  memo,
+} from 'react';
 import PropTypes from 'prop-types';
 import { notify } from '/imports/ui/services/notification';
 import Presentation from '/imports/ui/components/presentation/component';
-import Auth from '/imports/ui/services/auth';
 import getFromUserSettings from '/imports/ui/services/users-settings';
-import { useMutation, useLazyQuery } from '@apollo/client';
+import Auth from '/imports/ui/services/auth';
+import logger from '/imports/startup/client/logger';
+import {
+  useMutation, useSubscription, useQuery,
+} from '@apollo/client';
 import {
   layoutSelect,
   layoutSelectInput,
   layoutSelectOutput,
   layoutDispatch,
 } from '../layout/context';
-import { DEVICE_TYPE } from '../layout/enums';
+import { DEVICE_TYPE } from '/imports/ui/components/layout/enums';
 import MediaService from '../media/service';
 import {
   CURRENT_PRESENTATION_PAGE_SUBSCRIPTION,
   CURRENT_PAGE_WRITERS_SUBSCRIPTION,
-  CURRENT_PAGE_ANNOTATIONS_STREAM,
+  ANNOTATION_HISTORY_STREAM,
+  CURRENT_PAGE_ANNOTATIONS_QUERY,
 } from '/imports/ui/components/whiteboard/queries';
 import useMeeting from '/imports/ui/core/hooks/useMeeting';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
-import { PRESENTATION_SET_ZOOM, PRESENTATION_SET_WRITERS } from './mutations';
-import { GET_USER_IDS } from '/imports/ui/core/graphql/queries/users';
+import { USER_SET_WHITEBOARD_WRITE_ACCESS } from './mutations';
 import useDeduplicatedSubscription from '../../core/hooks/useDeduplicatedSubscription';
 import useSettings from '/imports/ui/services/settings/hooks/useSettings';
 import { SETTINGS } from '/imports/ui/services/settings/enums';
+import usePresentationFitToWidth from '/imports/ui/components/presentation/hooks/usePresentationFitToWidth';
+import usePreviousValue from '/imports/ui/hooks/usePreviousValue';
 
 const fetchedpresentation = {};
+const FORCE_RESTORE_PRESENTATION_ON_NEW_EVENTS = 'bbb_force_restore_presentation_on_new_events';
 
-const PresentationContainer = (props) => {
-  const presentationIsOpen = props?.presentationIsOpen ?? true;
+const PresentationContainer = ({
+  presentationIsOpen = true,
+  darkTheme,
+}) => {
+  const [annotationStreamData, setAnnotationStreamData] = useState([]);
   const layoutContextDispatch = layoutDispatch();
-  const { selectedLayout } = useSettings(SETTINGS.APPLICATION);
+  const { selectedLayout } = useSettings(SETTINGS.LAYOUT);
 
-  const { data: presentationPageData } = useDeduplicatedSubscription(
+  const {
+    data: presentationPageData,
+  } = useDeduplicatedSubscription(
     CURRENT_PRESENTATION_PAGE_SUBSCRIPTION,
   );
 
-  const { data: annotationStreamData } = useDeduplicatedSubscription(
-    CURRENT_PAGE_ANNOTATIONS_STREAM,
-    {
-      variables: { lastUpdatedAt: new Date(0).toISOString() },
-    },
-  );
-
-  useEffect(() => {
-    if (
-      (
-        annotationStreamData?.pres_annotation_curr_stream
-        && annotationStreamData.pres_annotation_curr_stream.length > 0)
-      && !presentationIsOpen) {
-      MediaService.setPresentationIsOpen(layoutContextDispatch, true);
-    }
-  }, [annotationStreamData]);
-
   const { pres_page_curr: presentationPageArray } = (presentationPageData || {});
-  const currentPresentationPage = presentationPageArray && presentationPageArray[0];
-  const slideSvgUrl = currentPresentationPage && currentPresentationPage.svgUrl;
+  const currentPresentationPage = presentationPageArray?.[0];
+  const slideSvgUrl = currentPresentationPage?.svgUrl
+    ? Auth.authenticateURL(currentPresentationPage.svgUrl) : undefined;
+  const currentPageId = currentPresentationPage?.pageId;
+  const currentPresentationId = currentPresentationPage?.presentationId;
+  const prevPresentationId = usePreviousValue(currentPresentationId);
+
+  const {
+    data: currentMeeting,
+  } = useMeeting((m) => ({
+    createdTime: m.createdTime,
+    usersPolicies: m.usersPolicies,
+  }));
 
   const { data: whiteboardWritersData } = useDeduplicatedSubscription(
     CURRENT_PAGE_WRITERS_SUBSCRIPTION,
@@ -65,59 +75,93 @@ const PresentationContainer = (props) => {
     },
   );
 
-  const whiteboardWriters = whiteboardWritersData?.pres_page_writers || [];
+  const restoreOnUpdate = getFromUserSettings(
+    FORCE_RESTORE_PRESENTATION_ON_NEW_EVENTS,
+    window.meetingClientSettings.public.presentation.restoreOnUpdate,
+  );
 
-  const [presentationSetZoom] = useMutation(PRESENTATION_SET_ZOOM);
-  const [presentationSetWriters] = useMutation(PRESENTATION_SET_WRITERS);
+  const { data: initialPageAnnotations, refetch: refetchInitialPageAnnotations } = useQuery(
+    CURRENT_PAGE_ANNOTATIONS_QUERY,
+    {
+      variables: { pageId: currentPageId },
+      skip: !currentPageId,
+      // Fetched on every mount: the container is unmounted while a screen share
+      // or external video is displayed, and the history stream below must start
+      // from the page state at remount, not from a cached snapshot taken at join.
+      fetchPolicy: 'network-only',
+    },
+  );
 
-  const [getUsers, { data: usersData }] = useLazyQuery(GET_USER_IDS, { fetchPolicy: 'no-cache' });
-  const users = usersData?.user || [];
+  // Erased annotations keep their row, with the time they were erased, so this
+  // is the time of the newest annotation event on the page, deletions included.
+  const lastUpdatedAt = useMemo(() => {
+    if (!initialPageAnnotations) return null;
+
+    if (!initialPageAnnotations?.pres_annotation_curr?.length) {
+      return currentMeeting?.createdTime
+        ? new Date(currentMeeting.createdTime).toISOString()
+        : null;
+    }
+    return initialPageAnnotations.pres_annotation_curr.reduce((latest, annotation) => {
+      const updatedAt = new Date(annotation.lastUpdatedAt);
+      return updatedAt > latest ? updatedAt : latest;
+    }, new Date(0)).toISOString();
+  }, [initialPageAnnotations, currentMeeting?.createdTime]);
+
+  const canStream = !!lastUpdatedAt;
+  const lastSeenEventAt = useRef(0);
+
+  useSubscription(ANNOTATION_HISTORY_STREAM, {
+    variables: { pageId: currentPageId, updatedAt: lastUpdatedAt },
+    skip: !currentPageId || !canStream,
+    onData: ({ data: subscriptionData }) => {
+      const annotationStream = subscriptionData.data?.pres_annotation_history_curr_stream || [];
+      // A batch with nothing newer than where the stream started, or than what
+      // it already delivered, is a replay and must not restore the presentation.
+      const newestInBatch = annotationStream.reduce(
+        (latest, row) => Math.max(latest, new Date(row.updatedAt).getTime()),
+        0,
+      );
+      const streamStartedAt = new Date(lastUpdatedAt).getTime();
+      const hasNewEvent = newestInBatch > Math.max(streamStartedAt, lastSeenEventAt.current);
+      lastSeenEventAt.current = Math.max(lastSeenEventAt.current, newestInBatch);
+      if (restoreOnUpdate && !presentationIsOpen && hasNewEvent) {
+        MediaService.reopenPresentation(layoutContextDispatch);
+      }
+      setAnnotationStreamData(annotationStream);
+    },
+  });
+
+  const [fitToWidth, setPresentationFitToWidth] = usePresentationFitToWidth();
+  const [userSetWhiteboardWriteAccess] = useMutation(USER_SET_WHITEBOARD_WRITE_ACCESS);
 
   const APP_CONFIG = window.meetingClientSettings.public.app;
   const PRELOAD_NEXT_SLIDE = APP_CONFIG.preloadNextSlides;
 
-  const addWhiteboardGlobalAccess = () => {
-    const usersIds = users.map((user) => user.userId);
-    const { pageId } = currentPresentationPage;
-
-    presentationSetWriters({
+  const setMultiUserWhiteboardEnabled = () => {
+    logger.info({
+      logCode: 'whiteboard_multi_user_toggle',
+      extraInfo: { logType: 'presenter_action', enabled: true },
+    }, 'presenter enabled multi-user whiteboard for the meeting');
+    userSetWhiteboardWriteAccess({
       variables: {
-        pageId,
-        usersIds,
+        userIds: [],
+        allUsers: true,
+        whiteboardWriteAccess: true,
       },
     });
   };
 
-  // users will only be fetched when getUsers is called
-  useEffect(() => {
-    if (users.length > 0) {
-      addWhiteboardGlobalAccess();
-    }
-  }, [users]);
-
-  const removeWhiteboardGlobalAccess = () => {
-    const { pageId } = currentPresentationPage;
-
-    presentationSetWriters({
+  const setMultiUserWhiteboardDisabled = () => {
+    logger.info({
+      logCode: 'whiteboard_multi_user_toggle',
+      extraInfo: { logType: 'presenter_action', enabled: false },
+    }, 'presenter disabled multi-user whiteboard for the meeting');
+    userSetWhiteboardWriteAccess({
       variables: {
-        pageId,
-        usersIds: [],
-      },
-    });
-  };
-
-  const zoomSlide = (widthRatio, heightRatio, xOffset, yOffset) => {
-    const { presentationId, pageId, num } = currentPresentationPage;
-
-    presentationSetZoom({
-      variables: {
-        presentationId,
-        pageId,
-        pageNum: num,
-        xOffset,
-        yOffset,
-        widthRatio,
-        heightRatio,
+        userIds: [],
+        allUsers: true,
+        whiteboardWriteAccess: false,
       },
     });
   };
@@ -129,9 +173,10 @@ const PresentationContainer = (props) => {
   const isViewersAnnotationsLocked = meeting ? meeting.lockSettings?.hideViewersAnnotation : true;
 
   const multiUserData = {
-    active: whiteboardWriters?.filter((u) => !u.user.presenter).length > 0,
-    size: whiteboardWriters?.length || 0,
-    hasAccess: whiteboardWriters?.some((writer) => writer.userId === Auth.userID),
+    active: whiteboardWritersData?.user_whiteboardWriteAccess?.filter(
+      (u) => !u.presenter,
+    ).length > 0,
+    size: whiteboardWritersData?.user_whiteboardWriteAccess?.length || 0,
   };
 
   const currentSlide = currentPresentationPage ? {
@@ -174,17 +219,14 @@ const PresentationContainer = (props) => {
       && !presentation.fetchedSlide[currentSlide.num + PRELOAD_NEXT_SLIDE]
       && presentation.canFetch) {
       const nextSlidesSvgUrl = (currentPresentationPage.nextPagesSvg || [])
-        .map((url) => ({ svgUrl: url }));
-      const slidesToFetch = [
-        currentPresentationPage,
-        ...nextSlidesSvgUrl,
-      ];
+        .map((url) => ({ svgUrl: Auth.authenticateURL(url) }));
+      const slidesToFetch = nextSlidesSvgUrl;
 
       const promiseImageGet = slidesToFetch
         .filter((s) => !fetchedpresentation[presentationId].fetchedSlide[s.svgUrl])
         .map(async (slide) => {
           if (presentation.canFetch) presentation.canFetch = false;
-          const image = await fetch(slide.svgUrl);
+          const image = await fetch(slide.svgUrl, { credentials: 'include' });
           if (image.ok) {
             presentation.fetchedSlide[slide.svgUrl] = true;
           }
@@ -196,6 +238,7 @@ const PresentationContainer = (props) => {
   }
 
   const cameraDock = layoutSelectInput((i) => i.cameraDock);
+  const isRTL = layoutSelect((i) => i.isRTL);
   const presentation = layoutSelectOutput((i) => i.presentation);
   const fullscreen = layoutSelect((i) => i.fullscreen);
   const deviceType = layoutSelect((i) => i.deviceType);
@@ -212,6 +255,7 @@ const PresentationContainer = (props) => {
     presenter: user.presenter,
     userId: user.userId,
     isModerator: user.isModerator,
+    whiteboardWriteAccess: user.whiteboardWriteAccess,
   }));
   const userIsPresenter = currentUser?.presenter;
 
@@ -220,7 +264,13 @@ const PresentationContainer = (props) => {
     presentationAreaHeight: presentation?.height,
   };
 
+  const shouldRestoreOnUpdate = userIsPresenter
+    && currentPresentationId === prevPresentationId ? false : restoreOnUpdate;
+
   if (layoutType === 'videoFocus' && presentation?.width === 0) return null;
+
+  const multiUserWhiteboardEnabled = currentMeeting?.usersPolicies?.multiUserWhiteboardEnabled
+    ?? false;
 
   return (
     <Presentation
@@ -228,46 +278,52 @@ const PresentationContainer = (props) => {
         ...{
           layoutContextDispatch,
           numCameras,
-          ...props,
+          presentationIsOpen,
+          setPresentationFitToWidth,
+          fitToWidth,
+          darkTheme,
           userIsPresenter,
+          isRTL,
           presentationBounds: presentation,
           fullscreenContext,
           fullscreenElementId,
-          isMobile: deviceType === DEVICE_TYPE.MOBILE,
+          isTabledLandscape: deviceType === DEVICE_TYPE.TABLET_LANDSCAPE,
           isIphone,
           currentSlide,
           slidePosition,
-          hasWBAccess: multiUserData.hasAccess,
-          downloadPresentationUri: `${APP_CONFIG.bbbWebBase}/${currentPresentationPage?.downloadFileUri}`,
-          multiUser: multiUserData.active && presentationIsOpen,
+          hasWBAccess: currentUser?.whiteboardWriteAccess,
+          downloadPresentationUri: currentPresentationPage?.downloadFileUri
+            ? Auth.authenticateURL(`${APP_CONFIG.bbbWebBase}/${currentPresentationPage.downloadFileUri}`)
+            : undefined,
+          multiUser: (multiUserWhiteboardEnabled || multiUserData.active) && presentationIsOpen,
           presentationIsDownloadable: currentPresentationPage?.downloadable,
           mountPresentation: !!currentSlide,
           currentPresentationId: currentPresentationPage?.presentationId,
           totalPages: currentPresentationPage?.totalPages || 0,
           notify,
-          zoomSlide,
-          restoreOnUpdate: getFromUserSettings(
-            'bbb_force_restore_presentation_on_new_events',
-            window.meetingClientSettings.public.presentation.restoreOnUpdate,
-          ),
-          addWhiteboardGlobalAccess: getUsers,
-          removeWhiteboardGlobalAccess,
+          restoreOnUpdate: shouldRestoreOnUpdate,
+          setMultiUserWhiteboardEnabled,
+          setMultiUserWhiteboardDisabled,
           multiUserSize: multiUserData.size,
           isViewersAnnotationsLocked,
-          setPresentationIsOpen: MediaService.setPresentationIsOpen,
+          reopenPresentation: MediaService.reopenPresentation,
           isDefaultPresentation: currentPresentationPage?.isDefaultPresentation,
           presentationAreaSize,
           currentUser,
           currentPresentationPage,
           layoutType: selectedLayout || '',
+          annotationStreamData,
+          initialPageAnnotations,
+          refetchInitialPageAnnotations,
         }
       }
     />
   );
 };
 
-export default PresentationContainer;
+export default memo(PresentationContainer);
 
 PresentationContainer.propTypes = {
   presentationIsOpen: PropTypes.bool,
+  darkTheme: PropTypes.bool.isRequired,
 };

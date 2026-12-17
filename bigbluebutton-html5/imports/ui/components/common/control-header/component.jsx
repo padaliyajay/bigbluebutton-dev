@@ -1,5 +1,6 @@
 import React from 'react';
 import PropTypes from 'prop-types';
+import cx from 'classnames';
 import Styled from './styles';
 import Left from './left/component';
 import Right from './right/component';
@@ -8,27 +9,29 @@ const Header = ({
   leftButtonProps,
   rightButtonProps,
   customRightButton,
+  title,
+  className,
   'data-test': dataTest,
   ...rest
 }) => {
-  const renderCloseButton = () => (
-    <Right {...rightButtonProps} />
-  );
-
-  const renderCustomRightButton = () => (
-    <Styled.RightWrapper>
-      {customRightButton}
-    </Styled.RightWrapper>
-  );
 
   return (
-    <Styled.Header data-test={dataTest ? dataTest : ''} {...rest}>
-      {leftButtonProps ? <Left {...leftButtonProps} /> : <div />}
-      {customRightButton
-        ? renderCustomRightButton()
-        : rightButtonProps
-          ? renderCloseButton()
-          : null}
+    <Styled.Header
+      className={cx('bbb-panel-header', className)}
+      data-test={dataTest ? dataTest : ''}
+      {...rest}
+    >
+      <Styled.Title className="bbb-panel-header__title">{title}</Styled.Title>
+      {customRightButton && (
+        <Styled.RightWrapper>
+          {customRightButton}
+        </Styled.RightWrapper>
+      )}
+      {rightButtonProps && (
+        <Styled.RightWrapper>
+          <Right {...rightButtonProps} />
+        </Styled.RightWrapper>
+      )}
     </Styled.Header>
   );
 }
@@ -37,6 +40,7 @@ Header.propTypes = {
   leftButtonProps: PropTypes.object,
   rightButtonProps: PropTypes.object,
   customRightButton: PropTypes.element,
+  className: PropTypes.string,
   dataTest: PropTypes.string,
 };
 

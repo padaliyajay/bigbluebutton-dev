@@ -1,11 +1,15 @@
 import React, { PureComponent } from 'react';
+import cx from 'classnames';
 import { defineMessages, injectIntl } from 'react-intl';
 import Button from '/imports/ui/components/common/button/component';
 import ConnectionStatusModalComponent from '/imports/ui/components/connection-status/modal/container';
 import ConnectionStatusService from '/imports/ui/components/connection-status/service';
+import SettingsMenuContainer from '/imports/ui/components/settings/container';
+import { SETTINGS_TABS } from '/imports/ui/components/settings/enums';
 import Icon from '/imports/ui/components/connection-status/icon/component';
 import Styled from './styles';
 import { isMobile } from '/imports/utils/deviceInfo';
+import { ModalRegistration } from '/imports/ui/core/singletons/modalController';
 
 const intlMessages = defineMessages({
   label: {
@@ -16,17 +20,37 @@ const intlMessages = defineMessages({
     id: 'app.connection-status.description',
     description: 'Connection status button description',
   },
+  descriptionWithLevel: {
+    id: 'app.connection-status.descriptionWithLevel',
+    description: 'Connection status button description with current level',
+  },
+  levelNormal: {
+    id: 'app.connection-status.level.normal',
+    description: 'Normal connection level',
+  },
+  levelWarning: {
+    id: 'app.connection-status.level.warning',
+    description: 'Warning connection level',
+  },
+  levelDanger: {
+    id: 'app.connection-status.level.danger',
+    description: 'Danger connection level',
+  },
+  levelCritical: {
+    id: 'app.connection-status.level.critical',
+    description: 'Critical connection level',
+  },
 });
 
-class ConnectionStatusButton extends PureComponent {
-  constructor(props) {
-    super(props);
-    this.state = {
-      isModalOpen: false,
-    }
-  }
+const levelMessages = {
+  normal: intlMessages.levelNormal,
+  warning: intlMessages.levelWarning,
+  danger: intlMessages.levelDanger,
+  critical: intlMessages.levelCritical,
+};
 
-  renderIcon(level = 'normal') {
+class ConnectionStatusButton extends PureComponent {
+  static renderIcon(level = 'normal') {
     return (
       <Styled.IconWrapper>
         <Icon
@@ -37,18 +61,29 @@ class ConnectionStatusButton extends PureComponent {
     );
   }
 
-  setModalIsOpen = (isOpen) => this.setState({ isModalOpen: isOpen });
-
-  renderModal(isModalOpen) {
+  renderAjustYourSettingsModal() {
     return (
-      isModalOpen ?
-        <ConnectionStatusModalComponent
-          {...{
-            isModalOpen,
-            setModalIsOpen: this.setModalIsOpen,
-          }}
-        /> : null
-    )
+      <ModalRegistration id="adjustYourSettingsModal" priority="medium">
+        {(adjustYourSettingsModal) => {
+          this.adjustYourSettingsModalControls = adjustYourSettingsModal;
+          if (!adjustYourSettingsModal.isOpen) return null;
+          return (
+            <SettingsMenuContainer
+              selectedTab={SETTINGS_TABS.DATA_SAVING}
+              {...{
+                onRequestClose: () => adjustYourSettingsModal.close(),
+                priority: 'medium',
+                setIsOpen: (value) => {
+                  if (value) adjustYourSettingsModal.open();
+                  else adjustYourSettingsModal.close();
+                },
+                isOpen: true,
+              }}
+            />
+          );
+        }}
+      </ModalRegistration>
+    );
   }
 
   render() {
@@ -56,14 +91,44 @@ class ConnectionStatusButton extends PureComponent {
       intl,
       connected,
     } = this.props;
-    const { isModalOpen } = this.state;
 
+    const ConnectionStatusModal = (
+      <ModalRegistration id="connectionStatusModal" priority="low">
+        {({
+          isOpen, open, close,
+        }) => {
+          this.setModalIsOpen = (value) => {
+            if (value) open();
+            else close();
+          };
+          if (!isOpen) return null;
+          return (
+            <ConnectionStatusModalComponent
+              {...{
+                isModalOpen: isOpen,
+                setModalIsOpen: (value) => {
+                  if (value) open();
+                  else close();
+                },
+                setAdjustYourSettingsModalIsOpen: (value) => {
+                  if (this.adjustYourSettingsModalControls) {
+                    if (value) this.adjustYourSettingsModalControls.open();
+                    else this.adjustYourSettingsModalControls.close();
+                  }
+                },
+              }}
+            />
+          );
+        }}
+      </ModalRegistration>
+    );
 
     if (!connected) {
       return (
         <Styled.ButtonWrapper>
           <Button
-            customIcon={this.renderIcon()}
+            className="bbb-connection-status-button bbb-connection-status-button--offline"
+            customIcon={ConnectionStatusButton.renderIcon()}
             label={intl.formatMessage(intlMessages.label)}
             hideLabel
             aria-label={intl.formatMessage(intlMessages.description)}
@@ -75,7 +140,8 @@ class ConnectionStatusButton extends PureComponent {
             data-test="connectionStatusButton"
             isMobile={isMobile}
           />
-          {this.renderModal(isModalOpen)}
+          {ConnectionStatusModal}
+          {this.renderAjustYourSettingsModal()}
         </Styled.ButtonWrapper>
       );
     }
@@ -83,6 +149,8 @@ class ConnectionStatusButton extends PureComponent {
     const {
       myCurrentStatus,
     } = this.props;
+    const level = myCurrentStatus || 'normal';
+    const levelLabel = intl.formatMessage(levelMessages[level]);
 
     let color;
     switch (myCurrentStatus) {
@@ -104,17 +172,22 @@ class ConnectionStatusButton extends PureComponent {
     return (
       <Styled.ButtonWrapper>
         <Button
-          customIcon={this.renderIcon(myCurrentStatus)}
+          className={cx(
+            'bbb-connection-status-button',
+            `bbb-connection-status-button--${myCurrentStatus || 'normal'}`,
+          )}
+          customIcon={ConnectionStatusButton.renderIcon(myCurrentStatus)}
           label={intl.formatMessage(intlMessages.label)}
           hideLabel
-          aria-label={intl.formatMessage(intlMessages.description)}
+          aria-label={intl.formatMessage(intlMessages.descriptionWithLevel, { level: levelLabel })}
           size="sm"
           color={color}
           circle
-          onClick={() => this.setState({ isModalOpen: true })}
+          onClick={() => this.setModalIsOpen(true)}
           data-test="connectionStatusButton"
         />
-        {this.renderModal(isModalOpen)}
+        {ConnectionStatusModal}
+        {this.renderAjustYourSettingsModal()}
       </Styled.ButtonWrapper>
     );
   }

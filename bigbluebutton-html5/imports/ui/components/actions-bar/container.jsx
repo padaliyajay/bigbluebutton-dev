@@ -1,6 +1,11 @@
-import React, { useContext } from 'react';
+import React, {
+  useContext,
+  useEffect,
+  useState,
+  memo,
+} from 'react';
 import { useIntl } from 'react-intl';
-import { useMutation, useReactiveVar } from '@apollo/client';
+import { useReactiveVar } from '@apollo/client';
 import getFromUserSettings from '/imports/ui/services/users-settings';
 import Auth from '/imports/ui/services/auth';
 import ActionsBar from './component';
@@ -8,7 +13,9 @@ import {
   layoutSelectOutput,
   layoutSelectInput,
   layoutDispatch,
-} from '../layout/context';
+  layoutSelect,
+} from '/imports/ui/components/layout/context';
+import { DEVICE_TYPE } from '/imports/ui/components/layout/enums';
 import {
   useIsExternalVideoEnabled,
   useIsPollingEnabled,
@@ -23,27 +30,18 @@ import {
   CURRENT_PRESENTATION_PAGE_SUBSCRIPTION,
 } from '/imports/ui/components/whiteboard/queries';
 import MediaService from '../media/service';
+import { isDarkThemeEnabled } from '/imports/ui/components/app/service';
 import useMeeting from '/imports/ui/core/hooks/useMeeting';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
-import { EXTERNAL_VIDEO_STOP } from '../external-video-player/mutations';
 import useDeduplicatedSubscription from '../../core/hooks/useDeduplicatedSubscription';
 import connectionStatus from '../../core/graphql/singletons/connectionStatus';
-import { useMeetingLayoutUpdater, usePushLayoutUpdater } from '../layout/push-layout/hooks';
 import useSettings from '/imports/ui/services/settings/hooks/useSettings';
 import { SETTINGS } from '/imports/ui/services/settings/enums';
-import deviceInfo from '/imports/utils/deviceInfo';
-import { SMALL_VIEWPORT_BREAKPOINT } from '../layout/enums';
-
-const isLayeredView = window.matchMedia(`(max-width: ${SMALL_VIEWPORT_BREAKPOINT}px)`);
 
 const ActionsBarContainer = (props) => {
-  const LAYOUT_CONFIG = window.meetingClientSettings.public.layout;
-  const { showPushLayoutButton } = LAYOUT_CONFIG;
+  const { presentationIsOpen } = props;
   const actionsBarStyle = layoutSelectOutput((i) => i.actionBar);
   const layoutContextDispatch = layoutDispatch();
-  const cameraDockOutput = layoutSelectOutput((i) => i.cameraDock);
-  const cameraDockInput = layoutSelectInput((i) => i.cameraDock);
-  const presentationInput = layoutSelectInput((i) => i.presentation);
   const sidebarNavigation = layoutSelectInput((i) => i.sidebarNavigation);
   const sidebarContent = layoutSelectInput((i) => i.sidebarContent);
 
@@ -78,36 +76,43 @@ const ActionsBarContainer = (props) => {
     isModerator: user.isModerator,
   }));
 
-  const [stopExternalVideoShare] = useMutation(EXTERNAL_VIDEO_STOP);
-
   const currentUser = {
     userId: Auth.userID,
   };
   const amIPresenter = currentUserData?.presenter;
   const amIModerator = currentUserData?.isModerator;
 
+  const isMobile = layoutSelect((i) => i.deviceType === DEVICE_TYPE.MOBILE);
+
   const allowExternalVideo = useIsExternalVideoEnabled();
   const connected = useReactiveVar(connectionStatus.getConnectedStatusVar());
   const intl = useIntl();
   const isPresentationEnabled = useIsPresentationEnabled();
   const isTimerFeatureEnabled = useIsTimerFeatureEnabled();
+  const [darkModeIsEnabled, setDarkModeIsEnabled] = useState(isDarkThemeEnabled());
   const isPollingEnabled = useIsPollingEnabled() && isPresentationEnabled;
   const isRaiseHandEnabled = useIsRaiseHandEnabled();
   const isReactionsButtonEnabled = useIsUserReactionsEnabled();
-  const applicationSettings = useSettings(SETTINGS.APPLICATION);
-  const { pushLayout } = applicationSettings;
-  const setPushLayout = usePushLayoutUpdater(pushLayout);
-  const setMeetingLayout = useMeetingLayoutUpdater(
-    cameraDockOutput,
-    cameraDockInput,
-    presentationInput,
-    applicationSettings,
-  );
+  const layoutSettings = useSettings(SETTINGS.LAYOUT);
+  const { selectedLayout } = layoutSettings;
   const { isOpen: sidebarNavigationIsOpen } = sidebarNavigation;
   const { isOpen: sidebarContentIsOpen } = sidebarContent;
   const ariaHidden = sidebarNavigationIsOpen
     && sidebarContentIsOpen
-    && (deviceInfo.isPhone || isLayeredView.matches);
+    && isMobile;
+
+  useEffect(() => {
+    const handleDarkModeChange = (event) => {
+      setDarkModeIsEnabled(event.detail.enabled);
+    };
+
+    window.addEventListener('darkmodechange', handleDarkModeChange);
+
+    return () => {
+      window.removeEventListener('darkmodechange', handleDarkModeChange);
+    };
+  }, []);
+
   if (actionsBarStyle.display === false) return null;
   if (!currentMeeting) return null;
 
@@ -118,6 +123,7 @@ const ActionsBarContainer = (props) => {
     <ActionsBar {
       ...{
         ...props,
+        presentationIsOpen,
         enableVideo: getFromUserSettings('bbb_enable_video', window.meetingClientSettings.public.kurento.enableVideo),
         showScreenshareQuickSwapButton: window.meetingClientSettings
           .public.layout.showScreenshareQuickSwapButton,
@@ -125,7 +131,7 @@ const ActionsBarContainer = (props) => {
         isReactionsButtonEnabled,
         setPresentationIsOpen: MediaService.setPresentationIsOpen,
         hasScreenshare: currentMeeting?.componentsFlags?.hasScreenshare ?? false,
-        isMeteorConnected: connected,
+        isConnected: connected,
         hasCameraAsContent: currentMeeting?.componentsFlags?.hasCameraAsContent,
         intl,
         allowExternalVideo,
@@ -140,19 +146,18 @@ const ActionsBarContainer = (props) => {
         actionBarItems,
         isThereCurrentPresentation,
         isSharingVideo,
-        stopExternalVideoShare,
         isSharedNotesPinned,
         isTimerActive: currentMeeting?.componentsFlags?.hasTimer,
         isTimerEnabled: isTimerFeatureEnabled,
         hasGenericContent: isThereGenericMainContent,
-        setPushLayout,
-        setMeetingLayout,
-        showPushLayout: showPushLayoutButton && applicationSettings.selectedLayout === 'custom',
         ariaHidden,
+        isDarkThemeEnabled: darkModeIsEnabled,
+        isMobile,
+        selectedLayout,
       }
     }
     />
   );
 };
 
-export default ActionsBarContainer;
+export default memo(ActionsBarContainer);

@@ -1,13 +1,12 @@
-import styled, { css } from 'styled-components';
+import styled from 'styled-components';
 
 import {
-  userIndicatorsOffset,
-  smPaddingX,
   smPaddingY,
   lgPadding,
   $3xlPadding,
   xlPadding,
   mdPadding,
+  smPadding,
 } from '/imports/ui/stylesheets/styled-components/general';
 import {
   fontSizeBase,
@@ -15,28 +14,28 @@ import {
 } from '/imports/ui/stylesheets/styled-components/typography';
 
 import {
-  colorWhite,
-  userListBg,
-  colorSuccess,
   colorBlueLightest,
   colorGrayLight,
-  colorGrayLightest,
+  colorBorder,
   colorGrayDark,
+  colorWhite,
+  colorSelectedCorrectAnswerText,
   emphasizedMessageBackgroundColor,
   highlightedMessageBorderColor,
+  systemMessageBorderColor,
 } from '/imports/ui/stylesheets/styled-components/palette';
-
-import Header from '/imports/ui/components/common/control-header/component';
 import { ChatTime as ChatTimeBase } from './message-header/styles';
+import { IconWrapper as ReadConfirmationIconWrapper } from './message-read-confirmation/styles';
+import UserAvatar from '/imports/ui/components/user-avatar/component';
 
 interface ChatWrapperProps {
   sameSender: boolean;
-  isSystemSender: boolean;
+  messageHighlight: boolean;
   isPresentationUpload?: boolean;
   isCustomPluginMessage: boolean;
 }
 
-interface ChatContentProps {
+interface ChatMessageContentWrapperProps {
   sameSender: boolean;
   isCustomPluginMessage: boolean;
   $isSystemSender: boolean;
@@ -45,13 +44,6 @@ interface ChatContentProps {
   $reactionPopoverIsOpen: boolean;
   $keyboardFocused: boolean;
   $emphasizedMessage: boolean;
-}
-
-interface ChatAvatarProps {
-  avatar: string;
-  color: string;
-  moderator: boolean;
-  emoji?: string;
 }
 
 export const FlexColumn = styled.div`
@@ -74,15 +66,13 @@ export const ChatWrapper = styled.div<ChatWrapperProps>`
   }
 
   ${({ isPresentationUpload }) => isPresentationUpload && `
-      border-left: 2px solid #0F70D7;
-      margin-top: 1rem;
-      padding: 0.5rem;
-      word-break: break-word;
-      background-color: #F3F6F9;
+      border: 1px solid ${systemMessageBorderColor};
+      border-radius: 8px;
+      background-color: ${colorWhite};
     `}
-  ${({ isSystemSender }) => isSystemSender && `
+  ${({ messageHighlight }) => messageHighlight && `
     background-color: #fef9f1;
-    border-left: 2px solid #f5c67f;
+    border-left: 2px solid ${colorSelectedCorrectAnswerText};
     border-radius: 0px 3px 3px 0px;
     padding: 8px 2px;
   `}
@@ -92,7 +82,7 @@ export const ChatWrapper = styled.div<ChatWrapperProps>`
   `}
 `;
 
-export const ChatContent = styled.div<ChatContentProps>`
+export const ChatMessageContentWrapper = styled.div<ChatMessageContentWrapperProps>`
   display: flex;
   flex-flow: column;
   width: 100%;
@@ -100,11 +90,12 @@ export const ChatContent = styled.div<ChatContentProps>`
   position: relative;
   border: 1px solid transparent;
 
-  ${({ $isSystemSender }) => !$isSystemSender && `
+  ${({ $isSystemSender, isCustomPluginMessage }) => !$isSystemSender && !isCustomPluginMessage
+  && `
     background-color: #f4f6fa;
   `}
 
-  ${({ $highlight }) => $highlight && `
+  ${({ $highlight, isCustomPluginMessage }) => ($highlight && !isCustomPluginMessage) && `
     &:hover {
       border: 1px solid ${highlightedMessageBorderColor};
     }
@@ -112,7 +103,8 @@ export const ChatContent = styled.div<ChatContentProps>`
 
   ${({
     $editing, $reactionPopoverIsOpen, $keyboardFocused,
-  }) => ($reactionPopoverIsOpen || $editing || $keyboardFocused)
+    isCustomPluginMessage,
+  }) => !isCustomPluginMessage && ($reactionPopoverIsOpen || $editing || $keyboardFocused)
     && `
     background-color: ${colorBlueLightest} !important;
   `}
@@ -121,7 +113,7 @@ export const ChatContent = styled.div<ChatContentProps>`
     background-color: ${colorBlueLightest} !important;
   }
 
-  ${({ $emphasizedMessage }) => $emphasizedMessage && `
+  ${({ $emphasizedMessage, isCustomPluginMessage }) => (!isCustomPluginMessage && $emphasizedMessage) && `
     background-color: ${emphasizedMessageBackgroundColor};
 
     &:hover {
@@ -137,7 +129,7 @@ export const ChatContentFooter = styled.div`
   bottom: 0.25rem;
   line-height: 1;
   font-size: 95%;
-  display: flex;
+  display: none;
   background-color: inherit;
   border-radius: 0.5rem;
 
@@ -148,96 +140,33 @@ export const ChatContentFooter = styled.div`
   [dir="ltr"] & {
     right: 0.25rem;
   }
+
+  /* keep clear of the read check: message padding + check (1rem glyph) + gap */
+  [dir="rtl"] .chat-message-content:has(${ReadConfirmationIconWrapper}) & {
+    left: calc(${$3xlPadding} + 1rem + ${smPadding});
+  }
+
+  [dir="ltr"] .chat-message-content:has(${ReadConfirmationIconWrapper}) & {
+    right: calc(${$3xlPadding} + 1rem + ${smPadding});
+  }
+
+  .chat-message-wrapper-focused &,
+  .chat-message-wrapper-keyboard-focused &,
+  .chat-message-content:focus &,
+  .chat-message-content:hover & {
+    display: flex;
+  }
 `;
 
-export const ChatHeader = styled(Header)`
-  ${({ isRTL }) => isRTL && `
-    padding-left: ${smPaddingX};
-  `}
-
-  ${({ isRTL }) => !isRTL && `
-    padding-right: ${smPaddingX};
-  `}
-`;
-
-export const ChatAvatar = styled.div<ChatAvatarProps>`
+export const ChatAvatar = styled(UserAvatar)`
   flex: 0 0 2.25rem;
   margin: 0px calc(0.5rem) 0px 0px;
   box-flex: 0;
   position: relative;
-  height: 2.25rem;
-  width: 2.25rem;
-  border-radius: 50%;
   text-align: center;
   font-size: .85rem;
   border: 2px solid transparent;
   user-select: none;
-  ${({ color }) => css`
-    background-color: ${color};
-  `}
-
-  &:after,
-  &:before {
-    content: "";
-    position: absolute;
-    width: 0;
-    height: 0;
-    padding-top: .5rem;
-    padding-right: 0;
-    padding-left: 0;
-    padding-bottom: 0;
-    color: inherit;
-    top: auto;
-    left: auto;
-    bottom: ${userIndicatorsOffset};
-    right: ${userIndicatorsOffset};
-    border: 1.5px solid ${userListBg};
-    border-radius: 50%;
-    background-color: ${colorSuccess};
-    color: ${colorWhite};
-    opacity: 0;
-    font-family: 'bbb-icons';
-    font-size: .65rem;
-    line-height: 0;
-    text-align: center;
-    vertical-align: middle;
-    letter-spacing: -.65rem;
-    z-index: 1;
-
-    [dir="rtl"] & {
-      left: ${userIndicatorsOffset};
-      right: auto;
-      padding-right: .65rem;
-      padding-left: 0;
-    }
-  }
-
-  ${({ moderator }) => moderator && `
-    border-radius: 5px;
-  `}
-  
-  // ================ image ================
-  ${({ avatar, emoji, color }) => avatar?.length !== 0 && !emoji && css`
-      background-image: url(${avatar});
-      background-repeat: no-repeat;
-      background-size: contain;
-      border: 2px solid ${color};
-    `}
-  // ================ image ================
-
-  // ================ content ================
-  color: ${colorWhite} !important;
-  font-size: 110%;
-  text-transform: capitalize;
-  display: flex;
-  justify-content: center;
-  align-items:center;
-  // ================ content ================
-
-  & .react-loading-skeleton {
-    height: 2.25rem;
-    width: 2.25rem;
-  }
 `;
 
 export const Container = styled.div<{ $sequence: number }>`
@@ -261,10 +190,18 @@ export const MessageItemWrapper = styled.div`
   padding: calc(${lgPadding} + 2px) ${$3xlPadding};
 `;
 
+export const PluginInformationMetadata = styled.div`
+  font-size: 75%;
+  font-style: italic;
+  color: ${colorGrayDark};
+  padding: 0 .25rem 0 0;
+  text-align: end;
+`;
+
 export const DeleteMessage = styled.span`
   color: ${colorGrayLight};
   padding: ${mdPadding} ${xlPadding};
-  border: 1px solid ${colorGrayLightest};
+  border: 1px solid ${colorBorder};
   border-radius: 0.375rem;
 `;
 

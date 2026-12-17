@@ -7,7 +7,9 @@ import React, {
 } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import { LoadingContext } from '../../common/loading-screen/loading-screen-HOC/component';
+import { JoinErrorCodeTable } from '/imports/ui/components/meeting-ended/service';
 import Styled from './styles';
+import Auth from '/imports/ui/services/auth';
 
 const REDIRECT_TIMEOUT = 15000;
 
@@ -38,7 +40,7 @@ const intlMessages = defineMessages({
     id: 'app.guest.allow',
     description: '',
   },
-  deny: {
+  [JoinErrorCodeTable.GUEST_DENY]: {
     id: 'app.guest.guestDeny',
     description: '',
   },
@@ -54,25 +56,25 @@ const intlMessages = defineMessages({
     id: 'app.guest.calculating',
     description: '',
   },
+  messageFromHost: {
+    id: 'app.guest.messageFromHost',
+    description: 'Label for host message',
+    defaultMessage: 'Message from host',
+  },
+  waitingForApproval: {
+    id: 'app.guest.waitingForApproval',
+    description: 'Waiting status text',
+    defaultMessage: 'Waiting for approval',
+  },
 });
-
-function getSearchParam(name: string) {
-  const params = new URLSearchParams(window.location.search);
-
-  if (params && params.has(name)) {
-    const param = params.get(name);
-
-    return param;
-  }
-
-  return null;
-}
 
 interface GuestWaitProps {
   guestStatus: string | null;
   guestLobbyMessage: string | null;
   positionInWaitingQueue: number | null;
   logoutUrl: string;
+  meetingName: string;
+  clientTitle: string;
 }
 
 const GuestWait: React.FC<GuestWaitProps> = (props) => {
@@ -81,6 +83,8 @@ const GuestWait: React.FC<GuestWaitProps> = (props) => {
     guestStatus,
     logoutUrl,
     positionInWaitingQueue,
+    meetingName,
+    clientTitle,
   } = props;
 
   const intl = useIntl();
@@ -90,6 +94,8 @@ const GuestWait: React.FC<GuestWaitProps> = (props) => {
   const lobbyMessageRef = useRef('');
   const positionInWaitingQueueRef = useRef('');
   const loadingContextInfo = useContext(LoadingContext);
+  const showPositionInWaitingQueue = window.meetingClientSettings
+    .public.app.showGuestLobbyWaitingQueuePosition !== false;
 
   const updateLobbyMessage = useCallback((message: string | null) => {
     if (!message) {
@@ -112,17 +118,22 @@ const GuestWait: React.FC<GuestWaitProps> = (props) => {
       if (positionInWaitingQueueRef.current === '1') {
         setPositionMessage(intl.formatMessage(intlMessages.firstPosition));
       } else {
-        setPositionMessage(intl.formatMessage(intlMessages.position) + positionInWaitingQueueRef.current);
+        setPositionMessage(`${intl.formatMessage(intlMessages.position).trim()} ${positionInWaitingQueueRef.current}`);
       }
     }
   }, [intl]);
 
   useEffect(() => {
-    document.title = intl.formatMessage(intlMessages.windowTitle);
-  }, []);
+    const lobbyTitle = intl.formatMessage(intlMessages.windowTitle);
+    if (meetingName) {
+      document.title = `${lobbyTitle} - ${meetingName}`;
+      return;
+    }
+    document.title = lobbyTitle;
+  }, [intl, meetingName, clientTitle]);
 
   useEffect(() => {
-    const sessionToken = getSearchParam('sessionToken');
+    const { sessionToken } = Auth;
 
     if (loadingContextInfo.isLoading) {
       loadingContextInfo.setLoading(false);
@@ -151,16 +162,19 @@ const GuestWait: React.FC<GuestWaitProps> = (props) => {
     if (guestStatus === GUEST_STATUSES.DENY) {
       setAnimate(false);
       setPositionMessage('');
-      setMessage(intl.formatMessage(intlMessages.deny));
+      const reasonCode = JoinErrorCodeTable.GUEST_DENY;
+      const reason = intl.formatMessage(intlMessages[reasonCode]);
+      setMessage(reason);
       setTimeout(() => {
-        window.location.assign(logoutUrl);
+        const url = `${logoutUrl}${logoutUrl.includes('?') ? '&' : '?'}reason=${encodeURIComponent(reason)}&reasonCode=${encodeURIComponent(reasonCode)}`;
+        window.location.assign(url);
       }, REDIRECT_TIMEOUT);
       return;
     }
 
     // WAIT
     updateLobbyMessage(guestLobbyMessage || '');
-    if (positionInWaitingQueue) {
+    if (showPositionInWaitingQueue && positionInWaitingQueue) {
       updatePositionInWaitingQueue(positionInWaitingQueue);
     }
   }, [
@@ -169,30 +183,42 @@ const GuestWait: React.FC<GuestWaitProps> = (props) => {
     logoutUrl,
     positionInWaitingQueue,
     intl,
+    showPositionInWaitingQueue,
     updateLobbyMessage,
     updatePositionInWaitingQueue,
   ]);
+
+  const hasCustomMessage = guestLobbyMessage && guestLobbyMessage.length > 0;
 
   return (
     <Styled.Container>
       <Styled.Content id="content">
         <Styled.Heading id="heading">{intl.formatMessage(intlMessages.windowTitle)}</Styled.Heading>
-        {animate && (
-          <Styled.Spinner>
-            <Styled.Bounce1 />
-            <Styled.Bounce2 />
-            <Styled.Bounce />
-          </Styled.Spinner>
+        {showPositionInWaitingQueue && (
+          <Styled.Position id="positionInWaitingQueue">
+            <p aria-live="polite">{positionMessage}</p>
+          </Styled.Position>
         )}
-        <p
-          aria-live="polite"
-          data-test="guestMessage"
-          // eslint-disable-next-line react/no-danger
-          dangerouslySetInnerHTML={{ __html: message }}
-        />
-        <Styled.Position id="positionInWaitingQueue">
-          <p aria-live="polite">{positionMessage}</p>
-        </Styled.Position>
+        <Styled.MessageContainer $hasCustomMessage={Boolean(hasCustomMessage)}>
+          {hasCustomMessage && (
+            <Styled.MessageLabel>
+              {intl.formatMessage(intlMessages.messageFromHost)}
+            </Styled.MessageLabel>
+          )}
+          <Styled.MessageText
+            $hasCustomMessage={Boolean(hasCustomMessage)}
+            aria-live="polite"
+            data-test="guestMessage"
+            // eslint-disable-next-line react/no-danger
+            dangerouslySetInnerHTML={{ __html: message }}
+          />
+        </Styled.MessageContainer>
+        {animate && (
+          <Styled.WaitingIndicator>
+            <Styled.WaitingDot />
+            <span>{intl.formatMessage(intlMessages.waitingForApproval)}</span>
+          </Styled.WaitingIndicator>
+        )}
       </Styled.Content>
     </Styled.Container>
   );

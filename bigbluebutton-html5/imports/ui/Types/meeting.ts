@@ -4,10 +4,11 @@ export interface LockSettings {
   disableNotes: boolean;
   disablePrivateChat: boolean;
   disablePublicChat: boolean;
+  presenterPolicy: string;
   hasActiveLockSetting: boolean;
   hideUserList: boolean;
   hideViewersCursor: boolean;
-  hideViewersAnnotation: false,
+  hideViewersAnnotation: boolean,
   meetingId: boolean;
   webcamsOnlyForModerator: boolean;
 }
@@ -54,6 +55,7 @@ export interface UsersPolicies {
   meetingLayout: string;
   userCameraCap: number;
   webcamsOnlyForModerator: boolean;
+  multiUserWhiteboardEnabled: boolean;
   guestLobbyMessage: string | null;
 }
 
@@ -67,12 +69,12 @@ export interface VoiceSettings {
 
 export interface BreakoutPolicies {
   breakoutRooms: Array<unknown>;
-  captureNotes: string;
+  captureNotes: boolean;
   captureNotesFilename: string;
-  captureSlides: string;
+  captureSlides: boolean;
   captureSlidesFilename: string;
   freeJoin: boolean;
-  parentId: string;
+  parentMeetingId: string;
   privateChatEnabled: boolean;
   record: boolean;
   sequence: number;
@@ -98,6 +100,14 @@ export interface ExternalVideo {
 
 export interface Layout {
   currentLayoutType: string;
+  updatedAt: string;
+  propagateLayout: boolean;
+  cameraDockIsResizing: boolean;
+  cameraDockPlacement: string;
+  cameraDockAspectRatio: string;
+  cameraWithFocus: string;
+  presentationMinimized: boolean;
+  setByUserId: string;
 }
 
 export interface ComponentsFlags {
@@ -130,6 +140,7 @@ export interface Meeting {
   meetingId: string;
   name: string;
   notifyRecordingIsOn: boolean;
+  notifyRecordingAppend: string;
   presentationUploadExternalDescription: string;
   presentationUploadExternalUrl: string;
   usersPolicies: UsersPolicies;

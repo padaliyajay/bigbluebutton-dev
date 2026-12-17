@@ -2,9 +2,11 @@ package org.bigbluebutton.core.apps.groupchats
 
 import org.bigbluebutton.common2.msgs.{ GroupChatAccess, GroupChatMessageType, GroupChatMsgFromUser, GroupChatMsgToUser, GroupChatUser }
 import org.bigbluebutton.core.db.ChatMessageDAO
+import org.bigbluebutton.core.db.ChatDAO
 import org.bigbluebutton.core.domain.MeetingState2x
 import org.bigbluebutton.core.models._
 import org.bigbluebutton.core.running.LiveMeeting
+import org.bigbluebutton.core.util.MarkdownUtil
 
 object GroupChatApp {
   def getGroupChatOfUsers(userId: String, participantIds: Vector[String], state: MeetingState2x): Option[GroupChat] = {
@@ -20,21 +22,24 @@ object GroupChatApp {
     GroupChatFactory.create(gcId, access, createBy, users, msgs)
   }
 
-  def toGroupChatMessage(sender: GroupChatUser, msg: GroupChatMsgFromUser, emphasizedText: Boolean): GroupChatMessage = {
+  def toGroupChatMessage(sender: GroupChatUser, msg: GroupChatMsgFromUser, emphasizedText: Boolean, messageType: String, enableImages: Boolean): GroupChatMessage = {
+    val messageAsHtml = MarkdownUtil.markdownToSafeHtml(msg.message, enableImages)
+
     val now = System.currentTimeMillis()
     val id = GroupChatFactory.genId()
-    GroupChatMessage(id, now, msg.correlationId, now, now, sender, emphasizedText, msg.message, msg.replyToMessageId, msg.metadata)
+    GroupChatMessage(id, now, msg.correlationId, now, now, sender, emphasizedText, msg.message, messageAsHtml, msg.replyToMessageId, messageType, msg.metadata)
   }
 
   def toMessageToUser(msg: GroupChatMessage): GroupChatMsgToUser = {
     GroupChatMsgToUser(id = msg.id, timestamp = msg.timestamp, correlationId = msg.correlationId,
-      sender = msg.sender, chatEmphasizedText = msg.chatEmphasizedText, message = msg.message, replyToMessageId = msg.replyToMessageId)
+      sender = msg.sender, chatEmphasizedText = msg.chatEmphasizedText, message = msg.message, messageAsHtml = msg.messageAsHtml,
+      replyToMessageId = msg.replyToMessageId, messageType = msg.messageType, metadata = msg.metadata)
   }
 
   def addGroupChatMessage(meetingId: String, chat: GroupChat, chats: GroupChats,
                           msg: GroupChatMessage, messageType: String = GroupChatMessageType.DEFAULT): GroupChats = {
     if (msg.sender.id == SystemUser.ID) {
-      ChatMessageDAO.insertSystemMsg(meetingId, chat.id, msg.message, messageType, Map(), msg.sender.name)
+      ChatMessageDAO.insertSystemMsg(meetingId, chat.id, msg.message, msg.messageAsHtml, messageType, Map(), msg.sender.name)
     } else {
       ChatMessageDAO.insert(meetingId, chat.id, msg, messageType)
     }
@@ -44,16 +49,35 @@ object GroupChatApp {
   }
 
   def updateGroupChatMessage(meetingId: String, chat: GroupChat, chats: GroupChats, msg: GroupChatMessage): GroupChats = {
-    ChatMessageDAO.update(meetingId, chat.id, msg.id, msg.message)
+    ChatMessageDAO.update(meetingId, chat.id, msg.id, msg.message, msg.messageAsHtml)
 
     val c = chat.update(msg)
     chats.update(c)
   }
 
   def deleteGroupChatMessage(meetingId: String, chat: GroupChat, chats: GroupChats, msg: GroupChatMessage, deletedBy: String): GroupChats = {
+    ChatDAO.clearPinnedMessage(meetingId, chat.id, msg.id)
+
     ChatMessageDAO.softDelete(meetingId, chat.id, msg.id, deletedBy)
 
     val c = chat.delete(msg.id)
+    chats.update(c)
+  }
+
+  def pinGroupChatMessage(meetingId: String, chat: GroupChat, chats: GroupChats, msg: GroupChatMessage, pinnedByUserId: String): GroupChats = {
+    if (chat.pinnedMessageId.contains(msg.id)) return chats
+
+    ChatDAO.setPinnedMessage(meetingId, chat.id, msg.id, pinnedByUserId)
+
+    val updatedChat = chat.pin(msg.id)
+
+    chats.update(updatedChat)
+  }
+
+  def unpinGroupChatMessage(meetingId: String, chat: GroupChat, chats: GroupChats, msg: GroupChatMessage): GroupChats = {
+    ChatDAO.clearPinnedMessage(meetingId, chat.id, msg.id)
+
+    val c = chat.unpin(msg.id)
     chats.update(c)
   }
 
@@ -95,7 +119,7 @@ object GroupChatApp {
         chat <- state.groupChats.find(chatId)
       } yield {
         val emphasizedText = sender.role == Roles.MODERATOR_ROLE
-        val gcm1 = GroupChatApp.toGroupChatMessage(sender, msg, emphasizedText)
+        val gcm1 = GroupChatApp.toGroupChatMessage(sender, msg, emphasizedText, GroupChatMessageType.DEFAULT, false)
         val gcs1 = GroupChatApp.addGroupChatMessage(liveMeeting.props.meetingProp.intId, chat, state.groupChats, gcm1)
         state.update(gcs1)
       }

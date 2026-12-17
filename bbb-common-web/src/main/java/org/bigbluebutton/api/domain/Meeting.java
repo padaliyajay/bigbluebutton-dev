@@ -50,29 +50,34 @@ public class Meeting {
 	private long endTime = 0;
 	private boolean forciblyEnded = false;
 	private String telVoice;
-	private String webVoice;
 	private String moderatorPass = "";
 	private String viewerPass = "";
 	private int learningDashboardCleanupDelayInMinutes;
 	private String learningDashboardAccessToken;
 	private ArrayList<String> disabledFeatures;
 	private Boolean notifyRecordingIsOn;
+	private boolean extractPresentationSpeakerNotes = false;
+	private String notifyRecordingAppend = "";
 	private String welcomeMsgTemplate;
 	private String welcomeMsg;
 	private String welcomeMsgForModerators = "";
 	private String loginUrl;
 	private String logoutUrl;
-	private int logoutTimer = 0;
 	private int maxUsers;
 	private String bannerColor = "#FFFFFF";
 	private String bannerText = "";
 	private boolean record;
 	private boolean autoStartRecording = false;
 	private boolean allowStartStopRecording = false;
+	private String sharedNotesInitialContentJsonUrl = "";
+	private ArrayList<Object> sharedNotesInitialContentJson;
+	private String sharedNotesInitialContentMarkdownUrl = "";
+	private String sharedNotesInitialContentMarkdown = "";
 	private boolean presentationConversionCacheEnabled = false;
 	private boolean recordFullDurationMedia = false;
 	private boolean haveRecordingMarks = false;
 	private boolean webcamsOnlyForModerator = false;
+	private boolean multiUserWhiteboardEnabled = false;
 	private Integer meetingCameraCap = 0;
 	private Integer userCameraCap = 0;
 	private Integer maxPinnedCameras = 0;
@@ -84,31 +89,27 @@ public class Meeting {
 	private  ArrayList<PluginManifest> pluginManifests;
 	private String html5PluginSdkVersion;
 	private String guestPolicy = GuestPolicy.ASK_MODERATOR;
-	private String guestLobbyMessage = "";
-	private Map<String,String> usersWithGuestLobbyMessages;
 	private Boolean authenticatedGuest = false;
-    private Boolean allowPromoteGuestToModerator = false;
+	private Boolean allowPromoteGuestToModerator = false;
 	private long waitingGuestUsersTimeout = 30000;
 	private String meetingLayout = MeetingLayout.SMART_LAYOUT;
 	private boolean userHasJoined = false;
-	private Map<String, String> guestUsersWithPositionInWaitingLine;
 	private Map<String, String> metadata;
 	private final Map<String, String> pluginMetadataParametersMap;
 	private Map<String, Object> userCustomData;
 	private final ConcurrentMap<String, User> users;
 	private final ConcurrentMap<String, RegisteredUser> registeredUsers;
-	private final ConcurrentMap<String, Long> enteredUsers;
 	private final Boolean isBreakout;
-	private final List<String> breakoutRooms = new ArrayList<>();
+	private final List<BreakoutRoomIds> breakoutRooms = new ArrayList<>();
 	private ArrayList<Group> groups = new ArrayList<Group>();
 	private String customLogoURL = "";
 	private String customDarkLogoURL = "";
-	private String customCopyright = "";
 	private Boolean muteOnStart = false;
-	private String cameraBridge = "bbb-webrtc-sfu";
-	private String screenShareBridge = "bbb-webrtc-sfu";
-	private String audioBridge = "bbb-webrtc-sfu";
+	private String cameraBridge = "livekit";
+	private String screenShareBridge = "livekit";
+	private String audioBridge = "livekit";
 	private Boolean allowModsToUnmuteUsers = false;
+	private Boolean requireUserConsentBeforeUnmuting = false;
 	private Boolean allowRequestsWithoutSession = false;
 	private Boolean allowModsToEjectCameras = false;
 	private Boolean meetingKeepEvents;
@@ -130,6 +131,9 @@ public class Meeting {
 
 	private String meetingEndedCallbackURL = "";
 
+	private String sharedNotesInitialContentJsonFromPayload;
+	private String sharedNotesInitialContentMarkdownFromPayload = "";
+
 	private String overrideClientSettings = "";
 
 	private int maxNumPages;
@@ -142,6 +146,8 @@ public class Meeting {
 		pluginManifests = builder.pluginManifests;
 		html5PluginSdkVersion = builder.html5PluginSdkVersion;
 		notifyRecordingIsOn = builder.notifyRecordingIsOn;
+		extractPresentationSpeakerNotes = builder.extractPresentationSpeakerNotes;
+		notifyRecordingAppend = builder.notifyRecordingAppend;
 		presentationUploadExternalDescription = builder.presentationUploadExternalDescription;
 		presentationUploadExternalUrl = builder.presentationUploadExternalUrl;
 		if (builder.viewerPass == null){
@@ -161,21 +167,23 @@ public class Meeting {
         bannerText = builder.bannerText;
         loginUrl = builder.loginUrl;
         logoutUrl = builder.logoutUrl;
-        logoutTimer = builder.logoutTimer;
         defaultAvatarURL = builder.defaultAvatarURL;
         defaultBotAvatarURL = builder.defaultBotAvatarURL;
 				defaultWebcamBackgroundURL = builder.defaultWebcamBackgroundURL;
         record = builder.record;
         autoStartRecording = builder.autoStartRecording;
         allowStartStopRecording = builder.allowStartStopRecording;
+		sharedNotesInitialContentJsonUrl = builder.sharedNotesInitialContentJsonUrl;
+		sharedNotesInitialContentMarkdownUrl = builder.sharedNotesInitialContentMarkdownUrl;
+		sharedNotesInitialContentMarkdown = builder.sharedNotesInitialContentMarkdown;
 		presentationConversionCacheEnabled = builder.presentationConversionCacheEnabled;
         recordFullDurationMedia = builder.recordFullDurationMedia;
         webcamsOnlyForModerator = builder.webcamsOnlyForModerator;
+        multiUserWhiteboardEnabled = builder.multiUserWhiteboardEnabled;
         meetingCameraCap = builder.meetingCameraCap;
         userCameraCap = builder.userCameraCap;
         maxPinnedCameras = builder.maxPinnedCameras;
         duration = builder.duration;
-        webVoice = builder.webVoice;
         telVoice = builder.telVoice;
         welcomeMsgTemplate = builder.welcomeMsgTemplate;
         welcomeMsg = builder.welcomeMsg;
@@ -201,21 +209,22 @@ public class Meeting {
 				cameraBridge = builder.cameraBridge;
 				screenShareBridge = builder.screenShareBridge;
 				audioBridge = builder.audioBridge;
-		guestUsersWithPositionInWaitingLine = new HashMap<>();
-        userCustomData = new HashMap<>();
-		usersWithGuestLobbyMessages = new HashMap<>();
+        userCustomData = new ConcurrentHashMap<>();
 
         users = new ConcurrentHashMap<>();
         registeredUsers = new ConcurrentHashMap<>();
-        enteredUsers = new  ConcurrentHashMap<>();
     }
 
-	public void addBreakoutRoom(String meetingId) {
-		breakoutRooms.add(meetingId);
+	public void addBreakoutRoom(String externalId, String internalId) {
+		breakoutRooms.add(new BreakoutRoomIds(externalId, internalId));
 	}
 
 	public List<String> getBreakoutRooms() {
-		return breakoutRooms;
+		return breakoutRooms.stream().map(BreakoutRoomIds::externalId).collect(Collectors.toList());
+	}
+
+	public List<String> getBreakoutRoomsInternalIds() {
+		return breakoutRooms.stream().map(BreakoutRoomIds::internalId).collect(Collectors.toList());
 	}
 
 	public Map<String, String> getMetadata() {
@@ -256,29 +265,6 @@ public class Meeting {
 		return usersWithExtId;
 	}
 
-	public void guestIsWaiting(String userId) {
-		RegisteredUser ruser = registeredUsers.get(userId);
-		if (ruser != null) {
-			ruser.updateGuestWaitedOn();
-		}
-	}
-
-	public void setLeftGuestLobby(String userId, Boolean bool) {
-		RegisteredUser ruser = registeredUsers.get(userId);
-		if (ruser != null) {
-			ruser.setLeftGuestLobby(bool);
-		}
-	}
-
-	public Boolean didGuestUserLeaveGuestLobby(String userId) {
-		RegisteredUser ruser = registeredUsers.get(userId);
-
-		if (ruser != null) {
-			return ruser.getLeftGuestLobby();
-		}
-		return true;
-	}
-
 	public void setGuestStatusWithId(String userId, String guestStatus) {
     	User user = getUserById(userId);
     	if (user != null) {
@@ -294,25 +280,6 @@ public class Meeting {
 
 	public RegisteredUser getRegisteredUserWithUserId(String userId) {
 		return registeredUsers.get(userId);
-	}
-
-	public RegisteredUser getRegisteredUserWithAuthToken(String authToken) {
-		for (RegisteredUser ruser : registeredUsers.values()) {
-			if (ruser.authToken.equals(authToken)) {
-				return ruser;
-			}
-		}
-
-		return null;
-	}
-
-	public String getGuestStatusWithAuthToken(String authToken) {
-		RegisteredUser rUser = getRegisteredUserWithAuthToken(authToken);
-		if (rUser != null) {
-			return rUser.getGuestStatus();
-		}
-
-		return GuestPolicy.DENY;
 	}
 
 	public ArrayList<Group> getGroups() { return groups; }
@@ -435,10 +402,6 @@ public class Meeting {
 	    return parentMeetingId;
 	}
 
-	public String getWebVoice() {
-		return webVoice;
-	}
-
 	public String getTelVoice() {
 		return telVoice;
 	}
@@ -483,6 +446,14 @@ public class Meeting {
 		return notifyRecordingIsOn;
 	}
 
+	public boolean getExtractPresentationSpeakerNotes() {
+		return extractPresentationSpeakerNotes;
+	}
+
+	public String getNotifyRecordingAppend() {
+		return notifyRecordingAppend;
+	}
+
 	public String getPresentationUploadExternalDescription() {
 		return presentationUploadExternalDescription;
 	}
@@ -510,14 +481,6 @@ public class Meeting {
 		return defaultWebcamBackgroundURL;
 	}
 
-	public void setWaitingPositionsInWaitingQueue(HashMap<String, String> guestUsersWithPositionInWaitingLine) {
-		this.guestUsersWithPositionInWaitingLine = guestUsersWithPositionInWaitingLine;
-	}
-
-	public String getWaitingPositionsInWaitingQueue(String userId) {
-		return guestUsersWithPositionInWaitingLine.get(userId);
-	}
-
 	public void setGuestPolicy(String policy) {
 		guestPolicy = policy;
 	}
@@ -530,24 +493,9 @@ public class Meeting {
 		this.lockSettingsParams = lockSettingsParams;
 	}
 
-	public void setWebcamsOnlyForModerator(Boolean webcamsOnlyForModerator) {
-		this.webcamsOnlyForModerator = webcamsOnlyForModerator;
-	}
-
-	public void setGuestLobbyMessage(String message) {
-		guestLobbyMessage = message;
-	}
-
-	public String getGuestLobbyMessage(String guestId) {
-		if (usersWithGuestLobbyMessages.containsKey(guestId) && usersWithGuestLobbyMessages.get(guestId) != "") {
-			return usersWithGuestLobbyMessages.get(guestId);
-		}
-		return guestLobbyMessage;
-	}
-
-	public void setPrivateGuestLobbyMessage(String guestId, String message) {
-		usersWithGuestLobbyMessages.put(guestId, message);
-	}
+    public void setMultiUserWhiteboardEnabled(Boolean multiUserWhiteboardEnabled) {
+        this.multiUserWhiteboardEnabled = multiUserWhiteboardEnabled;
+    }
 
 	public void setAuthenticatedGuest(Boolean authGuest) {
 		authenticatedGuest = authGuest;
@@ -643,10 +591,6 @@ public class Meeting {
 		return maxUserConcurrentAccesses;
 	}
 
-	public int getLogoutTimer() {
-		return logoutTimer;
-	}
-
 	public String getBannerColor() {
 		return bannerColor;
 	}
@@ -667,6 +611,30 @@ public class Meeting {
 		return allowStartStopRecording;
 	}
 
+	public String getSharedNotesInitialContentJsonUrl() {
+		return sharedNotesInitialContentJsonUrl;
+	}
+
+	public ArrayList<Object> getSharedNotesInitialContentJson() {
+		return sharedNotesInitialContentJson;
+	}
+
+	public void setSharedNotesInitialContentJson(ArrayList<Object> initialContentJson) {
+		sharedNotesInitialContentJson = initialContentJson;
+	}
+
+	public String getSharedNotesInitialContentMarkdownUrl() {
+		return sharedNotesInitialContentMarkdownUrl;
+	}
+
+	public String getSharedNotesInitialContentMarkdown() {
+		return sharedNotesInitialContentMarkdown;
+	}
+
+	public void setSharedNotesInitialContentMarkdown(String initialContentMarkdown) {
+		sharedNotesInitialContentMarkdown = initialContentMarkdown;
+	}
+
 	public boolean isPresentationConversionCacheEnabled() {
 		return presentationConversionCacheEnabled;
 	}
@@ -677,6 +645,10 @@ public class Meeting {
 
     public boolean getWebcamsOnlyForModerator() {
         return webcamsOnlyForModerator;
+    }
+
+    public boolean getMultiUserWhiteboardEnabled() {
+        return multiUserWhiteboardEnabled;
     }
 
     public Integer getMeetingCameraCap() {
@@ -723,14 +695,6 @@ public class Meeting {
 		customDarkLogoURL = url;
 	}
 
-	public void setCustomCopyright(String copyright) {
-    	customCopyright = copyright;
-	}
-
-	public String getCustomCopyright() {
-    	return customCopyright;
-	}
-
 	public void setMuteOnStart(Boolean mute) {
     	muteOnStart = mute;
 	}
@@ -753,6 +717,14 @@ public class Meeting {
 
 	public Boolean getAllowModsToUnmuteUsers() {
 		return allowModsToUnmuteUsers;
+	}
+
+	public void setRequireUserConsentBeforeUnmuting(Boolean value) {
+		requireUserConsentBeforeUnmuting = value;
+	}
+
+	public Boolean getRequireUserConsentBeforeUnmuting() {
+		return requireUserConsentBeforeUnmuting;
 	}
 
 	public void setAllowRequestsWithoutSession(Boolean value) {
@@ -778,8 +750,6 @@ public class Meeting {
 		} else {
 			if (!userHasJoined) userHasJoined = true;
 			this.users.put(user.getInternalUserId(), user);
-			// Clean this user up from the entered user's list
-			removeEnteredUser(user.getInternalUserId());
 		}
 	}
 
@@ -941,35 +911,34 @@ public class Meeting {
         return registeredUsers;
     }
 
-    public ConcurrentMap<String, Long> getEnteredUsers() {
-        return this.enteredUsers;
-    }
-
-    public void userEntered(String userId) {
-        // Skip if user already joined
-        User u = getUserById(userId);
-        if (u != null) return;
-
-        if (!enteredUsers.containsKey(userId)) {
-            Long time = System.currentTimeMillis();
-            this.enteredUsers.put(userId, time);
-        }
-    }
-
-    public Long removeEnteredUser(String userId) {
-        return this.enteredUsers.remove(userId);
-    }
-
-    public Long getEnteredUserById(String userId) {
-        return this.enteredUsers.get(userId);
-    }
-
 	public void setMaxNumPages(int maxNumPages) { this.maxNumPages = maxNumPages; }
 	public int getMaxNumPages() { return maxNumPages; }
 
     public Map<String, String> getPluginMetadataParametersMap() {
         return pluginMetadataParametersMap;
     }
+
+    public String getSharedNotesInitialContentJsonFromPayload() {
+        return sharedNotesInitialContentJsonFromPayload;
+    }
+
+    public void setSharedNotesInitialContentJsonFromPayload(String sharedNotesInitialContentJsonFromPayload) {
+        this.sharedNotesInitialContentJsonFromPayload = sharedNotesInitialContentJsonFromPayload;
+    }
+
+    public String getSharedNotesInitialContentMarkdownFromPayload() {
+        return sharedNotesInitialContentMarkdownFromPayload;
+    }
+
+    public void setSharedNotesInitialContentMarkdownFromPayload(String sharedNotesInitialContentMarkdownFromPayload) {
+        this.sharedNotesInitialContentMarkdownFromPayload = sharedNotesInitialContentMarkdownFromPayload;
+    }
+
+	// Both IDs are captured at breakout-creation time and kept together so they can't drift apart.
+	// The internal ID is needed for Learning Dashboard cleanup: a breakout is dropped from
+	// MeetingService's live registry as soon as it ends, so by the time this parent meeting ends
+	// there's no live Meeting object left to read it back from.
+	public record BreakoutRoomIds(String externalId, String internalId) {}
 
     /***
 	 * Meeting Builder
@@ -984,8 +953,12 @@ public class Meeting {
     	private boolean autoStartRecording;
     	private boolean recordFullDurationMedia;
         private boolean allowStartStopRecording;
+		private String sharedNotesInitialContentJsonUrl;
+		private String sharedNotesInitialContentMarkdownUrl;
+		private String sharedNotesInitialContentMarkdown;
         private boolean presentationConversionCacheEnabled;
         private boolean webcamsOnlyForModerator;
+        private boolean multiUserWhiteboardEnabled;
         private Integer meetingCameraCap;
         private Integer userCameraCap;
         private Integer maxPinnedCameras;
@@ -997,10 +970,11 @@ public class Meeting {
 		private ArrayList<PluginManifest> pluginManifests;
 		private String html5PluginSdkVersion;
 		private Boolean notifyRecordingIsOn;
+		private boolean extractPresentationSpeakerNotes = false;
+		private String notifyRecordingAppend = "";
 		private String presentationUploadExternalDescription;
 		private String presentationUploadExternalUrl;
     	private int duration;
-    	private String webVoice;
     	private String telVoice;
     	private String welcomeMsgTemplate;
     	private String welcomeMsg;
@@ -1011,7 +985,6 @@ public class Meeting {
 			private String cameraBridge;
 			private String screenShareBridge;
 			private String audioBridge;
-    	private int logoutTimer;
     	private Map<String, String> metadata;
     	private Map<String, String> pluginMetadataParametersMap;
     	private String dialNumber;
@@ -1070,6 +1043,21 @@ public class Meeting {
     		return this;
     	}
 
+		public Builder withSharedNotesInitialContentJsonUrl(String initialContent) {
+    		this.sharedNotesInitialContentJsonUrl = initialContent;
+    		return this;
+    	}
+
+		public Builder withSharedNotesInitialContentMarkdownUrl(String initialContent) {
+			this.sharedNotesInitialContentMarkdownUrl = initialContent;
+			return this;
+		}
+
+		public Builder withSharedNotesInitialContentMarkdown(String initialContent) {
+			this.sharedNotesInitialContentMarkdown = initialContent;
+			return this;
+		}
+
 		public Builder withPresentationConversionCacheEnabled(boolean cacheEnabled) {
     		this.presentationConversionCacheEnabled = cacheEnabled;
     		return this;
@@ -1082,6 +1070,11 @@ public class Meeting {
 
         public Builder withWebcamsOnlyForModerator(boolean only) {
             this.webcamsOnlyForModerator = only;
+            return this;
+        }
+
+        public Builder withMultiUserWhiteboardEnabled(boolean multiUserWhiteboardEnabled) {
+            this.multiUserWhiteboardEnabled = multiUserWhiteboardEnabled;
             return this;
         }
 
@@ -1114,11 +1107,6 @@ public class Meeting {
 					this.audioBridge = bridge;
 					return this;
 				}
-
-    	public Builder withWebVoice(String w) {
-    		this.webVoice = w;
-    		return this;
-    	}
 
     	public Builder withTelVoice(String t) {
     		this.telVoice = t;
@@ -1170,6 +1158,16 @@ public class Meeting {
 	    	return this;
 	    }
 
+		public Builder withExtractPresentationSpeakerNotes(boolean b) {
+			this.extractPresentationSpeakerNotes = b;
+			return this;
+		}
+
+		public Builder withNotifyRecordingAppend(String message) {
+			this.notifyRecordingAppend = message;
+			return this;
+		}
+
     	public Builder withPresentationUploadExternalDescription(String d) {
 	    	this.presentationUploadExternalDescription = d;
 	    	return this;
@@ -1218,11 +1216,6 @@ public class Meeting {
     	public Builder withLogoutUrl(String l) {
     	  logoutUrl = l;
     	  return this;
-    	}
-
-    	public Builder withLogoutTimer(int l) {
-    		logoutTimer = l;
-    		return this;
     	}
 
     	public Builder withBannerColor(String c) {

@@ -1,25 +1,28 @@
 package gql_actions
 
 import (
-	"bbb-graphql-middleware/config"
-	"bbb-graphql-middleware/internal/common"
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/prometheus/client_golang/prometheus"
-	log "github.com/sirupsen/logrus"
 	"io/ioutil"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
+
+	"bbb-graphql-middleware/config"
+	"bbb-graphql-middleware/internal/common"
+
+	"github.com/prometheus/client_golang/prometheus"
+	log "github.com/sirupsen/logrus"
+	"golang.org/x/time/rate"
 )
 
 var graphqlActionsUrl = config.GetConfig().GraphqlActions.Url
 
 func GraphqlActionsClient(
-	browserConnection *common.BrowserConnection) error {
+	browserConnection *common.BrowserConnection,
+) error {
 	browserConnection.Logger.Debug("Starting GraphqlActionsClient")
 	defer browserConnection.Logger.Debug("Finished GraphqlActionsClient")
 
@@ -31,65 +34,104 @@ RangeLoop:
 		case <-browserConnection.GraphqlActionsContext.Done():
 			browserConnection.Logger.Debug("GraphqlActionsContext cancelled!")
 			break RangeLoop
-		case fromBrowserMessage := <-browserConnection.FromBrowserToGqlActionsChannel.ReceiveChannel():
+		case received := <-browserConnection.FromBrowserToGqlActionsChannel.ReceiveChannel():
 			{
-				if fromBrowserMessage == nil {
+				if received == nil {
 					continue
 				}
 
-				var browserMessage common.BrowserSubscribeMessage
-				err := json.Unmarshal(fromBrowserMessage, &browserMessage)
-				if err != nil {
-					browserConnection.Logger.Errorf("failed to unmarshal message: %v", err)
-					continue
+				// The reader decodes the message and decides its operation before it routes it here; a
+				// message it could not decode is decoded here, as before, and decided with the same
+				// function.
+				browserMessage := received.Subscribe
+				if browserMessage == nil {
+					browserMessage = &common.BrowserSubscribeMessage{}
+					err := json.Unmarshal(received.Raw, browserMessage)
+					if err != nil {
+						browserConnection.Logger.Errorf("failed to unmarshal message: %v", err)
+						continue
+					}
+				}
+				operation := received.Operation
+				if operation == nil {
+					operation = common.DecideOperation(browserMessage.Payload.Query, browserMessage.Payload.OperationName)
 				}
 
 				if browserMessage.Type == "subscribe" {
 					var mutationFuncName string
+					// The name decided from the document, or the operationName field when there is none.
+					operationName := operation.NameOr(browserMessage.Payload.OperationName)
 
 					if config.GetConfig().Server.MaxMutationLength > 0 {
 						mutationLength := len(browserMessage.Payload.Query)
 						if mutationLength > config.GetConfig().Server.MaxMutationLength {
+							common.RecordQueryRejection(common.QueryRejectedMaxMutationLength)
 							sendErrorMessage(
 								browserConnection,
 								browserMessage.ID,
 								fmt.Sprintf(
-									"Mutation %s is not valid with length %d and the max allowed is %d",
-									browserMessage.Payload.OperationName,
+									"Mutation failed (%s): Length %d and the max allowed is %d",
+									operationName,
 									mutationLength, config.GetConfig().Server.MaxMutationLength))
 							continue
 						}
 					}
 
-					//Rate limiter from config max_connection_mutations_per_minute
-					ctxRateLimiter, _ := context.WithTimeout(browserConnection.Context, 30*time.Second)
-					if err := browserConnection.FromBrowserToGqlActionsRateLimiter.Wait(ctxRateLimiter); err != nil {
+					// Rate limiter from config max_connection_mutations_per_minute
+					if !mutationAllowed(browserConnection.FromBrowserToGqlActionsRateLimiter) {
 						sendErrorMessage(
 							browserConnection,
 							browserMessage.ID,
-							fmt.Sprintf("Rate limit exceeded: Maximum %d mutations per minute allowed. Please try again later.", config.GetConfig().Server.MaxConnectionMutationsPerMinute),
+							fmt.Sprintf("Mutation failed (%s): Rate limit exceeded - Maximum %d mutations per minute allowed",
+								operationName,
+								config.GetConfig().Server.MaxConnectionMutationsPerMinute,
+							),
 						)
 
 						continue
 					}
 
-					if strings.HasPrefix(browserMessage.Payload.Query, "mutation") {
-						if funcName, inputs, err := parseGraphQLMutation(browserMessage.Payload.Query, browserMessage.Payload.Variables); err == nil {
-							mutationFuncName = funcName
-							if err = SendGqlActionsRequest(funcName, inputs, browserConnection.BBBWebSessionVariables, browserConnection.Logger); err == nil {
-								//Add Prometheus Metrics
-								common.GqlMutationsCounter.With(prometheus.Labels{"operationName": browserMessage.Payload.OperationName}).Inc()
-							} else {
-								sendErrorMessage(browserConnection, browserMessage.ID, fmt.Sprintf("It was not able to send the request to Graphql Actions: %s", err.Error()))
-								continue
-							}
-						} else {
-							sendErrorMessage(browserConnection, browserMessage.ID, fmt.Sprintf("It was not able to parse graphQL query: %s", err.Error()))
-							continue
-						}
+					// Only a mutation is executed here. Any other operation that reaches this client
+					// (a message the reader routed on its text) is refused, rather than answered as
+					// done.
+					if operation.Type != common.Mutation {
+						sendErrorMessage(
+							browserConnection,
+							browserMessage.ID,
+							fmt.Sprintf("Mutation failed (%s): the operation is not a mutation", operationName),
+						)
+						continue
 					}
 
-					//Action sent successfully, return data msg to client
+					if funcName, inputs, err := parseGraphQLMutation(browserMessage.Payload.Query, browserMessage.Payload.Variables); err == nil {
+						mutationFuncName = funcName
+						if err = SendGqlActionsRequest(funcName, inputs, browserConnection.BBBWebSessionVariables, browserConnection.Logger); err == nil {
+							// Add Prometheus Metrics
+							common.GqlMutationsCounter.With(prometheus.Labels{"operationName": common.MetricOperationName(operationName)}).Inc()
+						} else {
+							sendErrorMessage(
+								browserConnection,
+								browserMessage.ID,
+								fmt.Sprintf("Mutation failed (%s): It was not able to send the request to Graphql Actions: %s",
+									operationName,
+									err.Error(),
+								),
+							)
+							continue
+						}
+					} else {
+						sendErrorMessage(
+							browserConnection,
+							browserMessage.ID,
+							fmt.Sprintf("Mutation failed (%s): It was not able to parse graphQL query: %s",
+								operationName,
+								err.Error(),
+							),
+						)
+						continue
+					}
+
+					// Action sent successfully, return data msg to client
 					browserResponseData := map[string]interface{}{
 						"id":   browserMessage.ID,
 						"type": "next",
@@ -100,19 +142,19 @@ RangeLoop:
 						},
 					}
 					jsonDataNext, _ := json.Marshal(browserResponseData)
-					browserConnection.FromHasuraToBrowserChannel.Send(jsonDataNext)
+					browserConnection.FromHasuraToBrowserChannel.SendWait(browserConnection.Context, jsonDataNext)
 
-					//Return complete msg to client
+					// Return complete msg to client
 					browserResponseComplete := map[string]interface{}{
 						"id":   browserMessage.ID,
 						"type": "complete",
 					}
 					jsonDataComplete, _ := json.Marshal(browserResponseComplete)
-					browserConnection.FromHasuraToBrowserChannel.Send(jsonDataComplete)
+					browserConnection.FromHasuraToBrowserChannel.SendWait(browserConnection.Context, jsonDataComplete)
 				}
 
-				//Fallback to Hasura was disabled (keeping the code temporarily)
-				//fromBrowserToHasuraChannel.Send(fromBrowserMessage)
+				// Fallback to Hasura was disabled (keeping the code temporarily)
+				// fromBrowserToHasuraChannel.Send(fromBrowserMessage)
 			}
 		}
 	}
@@ -129,6 +171,17 @@ func SendGqlActionsRequest(funcName string, inputs map[string]interface{}, sessi
 		},
 		Input:            inputs,
 		SessionVariables: sessionVariables,
+	}
+
+	if funcName == "userSetConnectionAlive" {
+		if traceLog, traceLogExists := inputs["traceLog"]; traceLogExists && traceLog != "" {
+			meetingId := sessionVariables["x-hasura-meetingid"]
+			userId := sessionVariables["x-hasura-userid"]
+			logger.Infof("Received %s meetingId=%s userId=%s", traceLog, meetingId, userId)
+
+			now := time.Now().UTC()
+			data.Input["traceLog"] = fmt.Sprintf("%s@gqlmiddleware|%s", traceLog, now.Format("2006-01-02T15:04:05.000Z"))
+		}
 	}
 
 	jsonData, err := json.Marshal(data)
@@ -231,9 +284,9 @@ func parseGraphQLMutation(query string, variables map[string]interface{}) (strin
 }
 
 func sendErrorMessage(browserConnection *common.BrowserConnection, messageId string, errorMessage string) {
-	browserConnection.Logger.Errorf(errorMessage)
+	browserConnection.Logger.Error(errorMessage)
 
-	//Error on sending action, return error msg to client
+	// Error on sending action, return error msg to client
 	browserResponseData := map[string]interface{}{
 		"id":   messageId,
 		"type": "error",
@@ -244,13 +297,23 @@ func sendErrorMessage(browserConnection *common.BrowserConnection, messageId str
 		},
 	}
 	jsonDataError, _ := json.Marshal(browserResponseData)
-	browserConnection.FromHasuraToBrowserChannel.Send(jsonDataError)
+	browserConnection.FromHasuraToBrowserChannel.SendWait(browserConnection.Context, jsonDataError)
 
-	//Return complete msg to client
+	// Return complete msg to client
 	browserResponseComplete := map[string]interface{}{
 		"id":   messageId,
 		"type": "complete",
 	}
 	jsonDataComplete, _ := json.Marshal(browserResponseComplete)
-	browserConnection.FromHasuraToBrowserChannel.Send(jsonDataComplete)
+	browserConnection.FromHasuraToBrowserChannel.SendWait(browserConnection.Context, jsonDataComplete)
+}
+
+// mutationAllowed takes a token from the connection's mutation rate limiter, counting the
+// mutations it rejects.
+func mutationAllowed(limiter *rate.Limiter) bool {
+	if limiter.Allow() {
+		return true
+	}
+	common.GqlMutationRateLimitExceededCounter.Inc()
+	return false
 }

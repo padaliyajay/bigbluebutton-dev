@@ -1,22 +1,25 @@
 import styled from 'styled-components';
+import { smallOnly } from '/imports/ui/stylesheets/styled-components/breakpoints';
 import {
-  colorBlueLight,
   colorText,
   colorGrayLighter,
+  colorGrayLight,
   colorDanger,
   colorGrayDark,
-  colorGrayLightest,
+  colorBorder,
+  colorWhite,
+  colorPrimary,
 } from '/imports/ui/stylesheets/styled-components/palette';
 import {
   smPaddingX,
-  smPaddingY,
+  xsPadding,
   borderRadius,
   borderSize,
 } from '/imports/ui/stylesheets/styled-components/general';
 import { fontSizeBase } from '/imports/ui/stylesheets/styled-components/typography';
 import TextareaAutosize from 'react-autosize-textarea';
 import EmojiPickerComponent from '/imports/ui/components/emoji-picker/component';
-import Button from '/imports/ui/components/common/button/component';
+import Button from '@mui/material/Button';
 
 interface FormProps {
   isRTL: boolean;
@@ -29,14 +32,6 @@ const Form = styled.form<FormProps>`
   width: 100%;
   position: relative;
   margin-top: .2rem;
-
-  ${({ isRTL }) => isRTL && `
-    padding-left: ${smPaddingX};
-  `}
-
-  ${({ isRTL }) => !isRTL && `
-    padding-right: ${smPaddingX};
-  `}
 `;
 
 const Wrapper = styled.div`
@@ -47,35 +42,52 @@ const Wrapper = styled.div`
 
 const Input = styled(TextareaAutosize)`
   flex: 1;
-  background: #fff;
+  background: transparent;
   background-clip: padding-box;
-  color: ${colorText};
+  margin: 0px;
+  border-radius: 0px;
+  color: ${colorGrayLight};
   -webkit-appearance: none;
-  padding: calc(${smPaddingY} * 2.5) calc(${smPaddingX} * 1.25);
+  padding: 0px;
   resize: none;
-  transition: none;
-  border-radius: ${borderRadius};
+  transition: color 0.3s ease, margin-right 0.3s ease;
   font-size: ${fontSizeBase};
   line-height: 1;
-  min-height: 2.5rem;
-  max-height: 10rem;
-  border: none;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  border: ${colorBorder};
   box-shadow: none;
   outline: none;
 
-  [dir='ltr'] & {
-    border-radius: 0.75rem 0 0 0.75rem;
+  &:placeholder-shown {
+    overflow-y: hidden;
+    white-space: nowrap;
   }
 
-  [dir='rtl'] & {
-    border-radius: 0 0.75rem 0.75rem 0;
+  &::-webkit-scrollbar {
+    width: 5px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: ${colorGrayLighter};
+    border-radius: 10px;
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background: ${colorGrayDark};
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &:focus {
+    color: ${colorText};
   }
 
   &:disabled,
   &[disabled] {
     cursor: not-allowed;
-    opacity: .75;
-    background-color: rgba(167,179,189,0.25);
   }
 `;
 
@@ -106,8 +118,7 @@ const EmojiButtonWrapper = styled.div``;
 // @ts-ignore - as button comes from JS, we can't provide its props
 const EmojiButton = styled(Button)`
   margin:0 0 0 ${smPaddingX};
-  align-self: center;
-  font-size: 0.5rem;
+  background: transparent !important;
 
   [dir="rtl"]  & {
     margin: 0 ${smPaddingX} 0 0;
@@ -124,7 +135,7 @@ position: absolute;
 bottom: calc(100% + 0.5rem);
 left: 0;
 right: 0;
-border: 1px solid ${colorGrayLighter};
+border: 1px solid ${colorBorder};
 border-radius: ${borderRadius};
 box-shadow: 0 2px 10px rgba(0,0,0,0.1);
 z-index: 1000;
@@ -142,6 +153,11 @@ z-index: 1000;
     span {
       cursor: pointer !important;
       display: inline-block !important;
+    }
+  }
+  @media ${smallOnly} {
+    em-emoji-picker {
+      height: 200px !important;
     }
   }
 `;
@@ -168,19 +184,26 @@ const InputWrapper = styled.div`
   flex-grow: 1;
   min-width: 0;
   z-index: 0;
-  padding: 1px 0 1px 1px;
-  border: 1px solid ${colorGrayLightest};
-
-  [dir='ltr'] & {
-    border-radius: 0.75rem 0 0 0.75rem;
-  }
-
-  [dir='rtl'] & {
-    border-radius: 0 0.75rem 0.75rem 0;
-  }
+  border-radius: 0.75rem;
+  border: 1px solid ${colorBorder};
+  background-color: ${colorWhite};
+  gap: 3px;
+  cursor: text;
 
   &:focus-within {
-    border: 1px solid ${colorBlueLight};
+    border-color: ${colorPrimary};
+    box-shadow: 0 0 0 ${xsPadding} ${colorBorder};
+  }
+
+  overflow-y: hidden;
+  align-items: center;
+  margin: auto;
+  padding: 0.75rem !important;
+
+  &:has(> ${Input}:disabled) {
+    cursor: not-allowed;
+    opacity: .75;
+    background-color: rgba(167,179,189,0.25);
   }
 `;
 

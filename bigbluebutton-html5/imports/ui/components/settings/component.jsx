@@ -1,21 +1,31 @@
 import React, { Component } from 'react';
-import ModalFullscreen from '/imports/ui/components/common/modal/fullscreen/component';
 import { defineMessages, injectIntl } from 'react-intl';
 import Langmap from 'langmap';
+import About from '/imports/ui/components/settings/submenus/about/component';
 import DataSaving from '/imports/ui/components/settings/submenus/data-saving/component';
 import Application from '/imports/ui/components/settings/submenus/application/component';
+import Audio from '/imports/ui/components/settings/submenus/audio/component';
 import Notification from '/imports/ui/components/settings/submenus/notification/component';
+import Shortcuts from '/imports/ui/components/settings/submenus/shortcuts/component';
 import { clone } from 'radash';
 import PropTypes from 'prop-types';
+import { BBButton } from '@bigbluebutton/bbb-ui-components-react';
+import ModalSimple from '/imports/ui/components/common/modal/simple/component';
 import Styled from './styles';
 import { formatLocaleCode } from '/imports/utils/string-utils';
 import { setUseCurrentLocale } from '../../core/local-states/useCurrentLocale';
 import Transcription from '/imports/ui/components/settings/submenus/transcription/component';
+import UnsavedChangesModal from '/imports/ui/components/common/modal/unsaved-changes/component';
+import { SETTINGS_TABS, getSettingsTabs } from './enums';
 
 const intlMessages = defineMessages({
   appTabLabel: {
     id: 'app.settings.applicationTab.label',
     description: 'label for application tab',
+  },
+  aboutTabLabel: {
+    id: 'app.about.title',
+    description: 'label for about tab',
   },
   audioTabLabel: {
     id: 'app.settings.audioTab.label',
@@ -45,10 +55,6 @@ const intlMessages = defineMessages({
     id: 'app.settings.main.save.label',
     description: 'Save the changes and close the settings menu',
   },
-  SaveLabelDesc: {
-    id: 'app.settings.main.save.label.description',
-    description: 'Settings modal save button label',
-  },
   notificationLabel: {
     id: 'app.submenu.notification.SectionTitle', // set menu label identical to section title
     description: 'label for notification tab',
@@ -56,6 +62,10 @@ const intlMessages = defineMessages({
   dataSavingLabel: {
     id: 'app.settings.dataSavingTab.label',
     description: 'label for data savings tab',
+  },
+  shortcutsLabel: {
+    id: 'app.settings.shortcutsTab.label',
+    description: 'label for shortcuts tab',
   },
   savedAlertLabel: {
     id: 'app.settings.save-notification.label',
@@ -79,6 +89,7 @@ const propTypes = {
   intl: PropTypes.shape({
     formatMessage: PropTypes.func.isRequired,
   }).isRequired,
+  selectedTab: PropTypes.oneOf(Object.values(SETTINGS_TABS)),
   dataSaving: PropTypes.shape({
     viewParticipantsWebcams: PropTypes.bool,
     viewScreenshare: PropTypes.bool,
@@ -98,9 +109,11 @@ const propTypes = {
     locale: PropTypes.string,
     microphoneConstraints: PropTypes.objectOf(Object),
   }).isRequired,
+  audio: PropTypes.shape({
+    processingMode: PropTypes.oneOf(['voiceIsolation', 'advanced', 'standard', 'original']),
+  }).isRequired,
   updateSettings: PropTypes.func.isRequired,
-  availableLocales: PropTypes.objectOf(PropTypes.array).isRequired,
-  showToggleLabel: PropTypes.bool.isRequired,
+  availableLocales: PropTypes.objectOf(PropTypes.arrayOf(PropTypes.shape({}))).isRequired,
   isReactionsEnabled: PropTypes.bool.isRequired,
   transcription: PropTypes.shape({
     partialUtterances: PropTypes.bool,
@@ -111,6 +124,7 @@ const propTypes = {
     englishName: PropTypes.string.isRequired,
     nativeName: PropTypes.string.isRequired,
   })).isRequired,
+  isShowAudioFiltersEnabled: PropTypes.bool.isRequired,
 };
 
 class Settings extends Component {
@@ -122,28 +136,36 @@ class Settings extends Component {
     super(props);
 
     const {
-      dataSaving, application, selectedTab, transcription,
+      dataSaving, application, audio, selectedTab, transcription,
     } = props;
+
+    const tabs = this.getVisibleTabs();
+    const resolvedTabIndex = tabs.indexOf(selectedTab);
 
     this.state = {
       current: {
         dataSaving: clone(dataSaving),
         application: clone(application),
+        audio: clone(audio),
         transcription: clone(transcription),
       },
       saved: {
         dataSaving: clone(dataSaving),
         application: clone(application),
+        audio: clone(audio),
       },
-      selectedTab: Number.isFinite(selectedTab) && selectedTab >= 0 && selectedTab <= 2
-        ? selectedTab
-        : 0,
+      selectedTab: resolvedTabIndex >= 0 ? resolvedTabIndex : 0,
+      unsavedModalOpen: false,
+      hasUnsavedChanges: false,
     };
 
     this.updateSettings = props.updateSettings;
     this.handleUpdateSettings = this.handleUpdateSettings.bind(this);
     this.handleSelectTab = this.handleSelectTab.bind(this);
     this.displaySettingsStatus = this.displaySettingsStatus.bind(this);
+    this.handleClose = this.handleClose.bind(this);
+    this.handleIgnoreChanges = this.handleIgnoreChanges.bind(this);
+    this.performClose = this.performClose.bind(this);
   }
 
   componentDidMount() {
@@ -171,18 +193,66 @@ class Settings extends Component {
 
       this.setState({ allLocales: tempAggregateLocales });
     });
+
+    // needed because the initial value is null in the saved state
+    const { saved } = this.state;
+    saved.application.fontSize = document.getElementsByTagName('html')[0].style.fontSize;
+    this.setState({ saved });
   }
 
   handleUpdateSettings(key, newSettings) {
-    const settings = this.state;
-    settings.current[key] = newSettings;
-    this.setState(settings);
+    const { saved } = this.state;
+    const hasUnsavedChanges = JSON.stringify(saved[key]) !== JSON.stringify(newSettings);
+
+    this.setState((prevState) => ({
+      current: {
+        ...prevState.current,
+        [key]: newSettings,
+      },
+      hasUnsavedChanges,
+    }));
   }
 
   handleSelectTab(tab) {
     this.setState({
       selectedTab: tab,
     });
+  }
+
+  handleClose() {
+    const { hasUnsavedChanges } = this.state;
+
+    if (hasUnsavedChanges) {
+      this.setState({ unsavedModalOpen: true });
+      return;
+    }
+    this.performClose();
+  }
+
+  handleIgnoreChanges() {
+    this.setState({ unsavedModalOpen: false }, () => {
+      this.performClose();
+    });
+  }
+
+  getVisibleTabs() {
+    const {
+      isShowAudioFiltersEnabled, isScreenSharingEnabled, isVideoEnabled, isGladiaEnabled,
+    } = this.props;
+
+    return getSettingsTabs({
+      isShowAudioFiltersEnabled,
+      isDataSavingTabEnabled: isScreenSharingEnabled || isVideoEnabled,
+      isGladiaEnabled,
+    });
+  }
+
+  performClose() {
+    const { saved } = this.state;
+    const { setIsOpen } = this.props;
+    Settings.setHtmlFontSize(saved.application.fontSize);
+    document.getElementsByTagName('html')[0].lang = saved.application.locale;
+    setIsOpen(false);
   }
 
   displaySettingsStatus(status, textOnly = false) {
@@ -205,14 +275,12 @@ class Settings extends Component {
       isModerator,
       isPresenter,
       showGuestNotification,
-      showToggleLabel,
       layoutContextDispatch,
-      selectedLayout,
       isScreenSharingEnabled,
       isVideoEnabled,
       isReactionsEnabled,
-      isGladiaEnabled,
       paginationToggleEnabled,
+      paginationToggleLocked,
       isChatEnabled,
     } = this.props;
 
@@ -222,101 +290,121 @@ class Settings extends Component {
       allLocales,
     } = this.state;
 
-    const isDataSavingTabEnabled = isScreenSharingEnabled || isVideoEnabled;
+    const tabs = this.getVisibleTabs();
+
+    const tabConfig = {
+      [SETTINGS_TABS.APPLICATION]: {
+        ariaId: 'appTab',
+        labelMsg: intlMessages.appTabLabel,
+        panel: (
+          <Application
+            allLocales={allLocales}
+            handleUpdateSettings={this.handleUpdateSettings}
+            settings={current.application}
+            displaySettingsStatus={this.displaySettingsStatus}
+            layoutContextDispatch={layoutContextDispatch}
+            isPresenter={isPresenter}
+            isReactionsEnabled={isReactionsEnabled}
+            paginationToggleEnabled={paginationToggleEnabled}
+            paginationToggleLocked={paginationToggleLocked}
+          />
+        ),
+      },
+      [SETTINGS_TABS.AUDIO]: {
+        ariaId: 'audioTab',
+        labelMsg: intlMessages.audioTabLabel,
+        panel: (
+          <Audio
+            handleUpdateSettings={this.handleUpdateSettings}
+            settings={current.application}
+            audioSettings={current.audio}
+          />
+        ),
+      },
+      [SETTINGS_TABS.NOTIFICATION]: {
+        ariaId: 'notificationTab',
+        labelMsg: intlMessages.notificationLabel,
+        panel: (
+          <Notification
+            handleUpdateSettings={this.handleUpdateSettings}
+            settings={current.application}
+            showGuestNotification={showGuestNotification}
+            displaySettingsStatus={this.displaySettingsStatus}
+            isChatEnabled={isChatEnabled}
+            {...{ isModerator }}
+          />
+        ),
+      },
+      [SETTINGS_TABS.DATA_SAVING]: {
+        ariaId: 'dataSavingTab',
+        spanId: 'dataSaving',
+        labelMsg: intlMessages.dataSavingLabel,
+        panel: (
+          <DataSaving
+            settings={current.dataSaving}
+            handleUpdateSettings={this.handleUpdateSettings}
+            displaySettingsStatus={this.displaySettingsStatus}
+            isScreenSharingEnabled={isScreenSharingEnabled}
+            isVideoEnabled={isVideoEnabled}
+          />
+        ),
+      },
+      [SETTINGS_TABS.TRANSCRIPTION]: {
+        ariaId: 'transcriptionTab',
+        labelMsg: intlMessages.transcriptionLabel,
+        panel: (
+          <Transcription
+            handleUpdateSettings={this.handleUpdateSettings}
+            settings={current.transcription}
+            displaySettingsStatus={this.displaySettingsStatus}
+          />
+        ),
+      },
+      [SETTINGS_TABS.SHORTCUTS]: {
+        ariaId: 'shortcutsTab',
+        labelMsg: intlMessages.shortcutsLabel,
+        dataTest: 'shortcutsTabButton',
+        noPadding: true,
+        panel: <Shortcuts />,
+      },
+      [SETTINGS_TABS.ABOUT]: {
+        ariaId: 'aboutTab',
+        labelMsg: intlMessages.aboutTabLabel,
+        dataTest: 'aboutTabButton',
+        panel: <About settings={current.application} />,
+      },
+    };
 
     return (
       <Styled.SettingsTabs
         onSelect={this.handleSelectTab}
         selectedIndex={selectedTab}
-        role="presentation"
       >
         <Styled.SettingsTabList>
-          <Styled.SettingsTabSelector
-            aria-labelledby="appTab"
-            selectedClassName="is-selected"
-          >
-            <Styled.SettingsIcon iconName="application" />
-            <span id="appTab">{intl.formatMessage(intlMessages.appTabLabel)}</span>
-          </Styled.SettingsTabSelector>
-          <Styled.SettingsTabSelector
-            selectedClassName="is-selected"
-          >
-            <Styled.SettingsIcon iconName="alert" />
-            <span id="notificationTab">{intl.formatMessage(intlMessages.notificationLabel)}</span>
-          </Styled.SettingsTabSelector>
-          {isDataSavingTabEnabled
-            ? (
+          {tabs.map((tabId) => {
+            const {
+              ariaId, spanId, labelMsg, dataTest,
+            } = tabConfig[tabId];
+            return (
               <Styled.SettingsTabSelector
-                aria-labelledby="dataSavingTab"
+                key={tabId}
+                aria-labelledby={ariaId}
                 selectedClassName="is-selected"
+                data-test={dataTest}
               >
-                <Styled.SettingsIcon iconName="network" />
-                <span id="dataSaving">{intl.formatMessage(intlMessages.dataSavingLabel)}</span>
+                <span id={spanId || ariaId}>{intl.formatMessage(labelMsg)}</span>
               </Styled.SettingsTabSelector>
-            )
-            : null}
-          {isGladiaEnabled
-            ? (
-              <Styled.SettingsTabSelector
-                aria-labelledby="transcriptionTab"
-                selectedClassName="is-selected"
-              >
-                <Styled.SettingsIcon iconName="closed_caption" />
-                <span id="transcriptionTab">{intl.formatMessage(intlMessages.transcriptionLabel)}</span>
-              </Styled.SettingsTabSelector>
-            )
-            : null}
+            );
+          })}
         </Styled.SettingsTabList>
-        <Styled.SettingsTabPanel selectedClassName="is-selected">
-          <Application
-            allLocales={allLocales}
-            handleUpdateSettings={this.handleUpdateSettings}
-            settings={current.application}
-            showToggleLabel={showToggleLabel}
-            displaySettingsStatus={this.displaySettingsStatus}
-            layoutContextDispatch={layoutContextDispatch}
-            selectedLayout={selectedLayout}
-            isPresenter={isPresenter}
-            isReactionsEnabled={isReactionsEnabled}
-            paginationToggleEnabled={paginationToggleEnabled}
-          />
-        </Styled.SettingsTabPanel>
-        <Styled.SettingsTabPanel selectedClassName="is-selected">
-          <Notification
-            handleUpdateSettings={this.handleUpdateSettings}
-            settings={current.application}
-            showGuestNotification={showGuestNotification}
-            showToggleLabel={showToggleLabel}
-            displaySettingsStatus={this.displaySettingsStatus}
-            isChatEnabled={isChatEnabled}
-            {...{ isModerator }}
-          />
-        </Styled.SettingsTabPanel>
-        {isDataSavingTabEnabled
-          ? (
-            <Styled.SettingsTabPanel selectedClassName="is-selected">
-              <DataSaving
-                settings={current.dataSaving}
-                handleUpdateSettings={this.handleUpdateSettings}
-                showToggleLabel={showToggleLabel}
-                displaySettingsStatus={this.displaySettingsStatus}
-                isScreenSharingEnabled={isScreenSharingEnabled}
-                isVideoEnabled={isVideoEnabled}
-              />
+        {tabs.map((tabId) => {
+          const { panel, noPadding } = tabConfig[tabId];
+          return (
+            <Styled.SettingsTabPanel key={tabId} selectedClassName="is-selected" $noPadding={noPadding}>
+              {panel}
             </Styled.SettingsTabPanel>
-          )
-          : null}
-        {isGladiaEnabled
-          ? (
-            <Styled.SettingsTabPanel selectedClassName="is-selected">
-              <Transcription
-                handleUpdateSettings={this.handleUpdateSettings}
-                settings={current.transcription}
-                displaySettingsStatus={this.displaySettingsStatus}
-              />
-            </Styled.SettingsTabPanel>
-          )
-          : null}
+          );
+        })}
       </Styled.SettingsTabs>
     );
   }
@@ -326,51 +414,60 @@ class Settings extends Component {
       intl,
       setIsOpen,
       isOpen,
-      priority,
       setLocalSettings,
+      modalHeight,
+      modalWidth,
     } = this.props;
-    const {
-      current,
-      saved,
-    } = this.state;
+    const { current, saved, unsavedModalOpen } = this.state;
+
+    if (unsavedModalOpen) {
+      return (
+        <UnsavedChangesModal
+          isOpen={unsavedModalOpen}
+          onCancel={() => this.setState({ unsavedModalOpen: false })}
+          onConfirm={this.handleIgnoreChanges}
+        />
+      );
+    }
+
     return (
-      <ModalFullscreen
+      <ModalSimple
         title={intl.formatMessage(intlMessages.SettingsLabel)}
-        confirm={{
-          callback: () => {
-            this.updateSettings(current, intlMessages.savedAlertLabel, setLocalSettings);
-
-            if (saved.application.locale !== current.application.locale) {
-              const { language } = formatLocaleCode(saved.application.locale);
-              const newLanguage = current.application.locale;
-              setUseCurrentLocale(newLanguage);
-              document.body.classList.remove(`lang-${language}`);
-            }
-
-            /* We need to use setIsOpen(false) here to prevent submenu state updates,
-            *  from re-opening the modal.
-            */
-            setIsOpen(false);
-          },
-          label: intl.formatMessage(intlMessages.SaveLabel),
-          description: intl.formatMessage(intlMessages.SaveLabelDesc),
-        }}
-        dismiss={{
-          callback: () => {
-            Settings.setHtmlFontSize(saved.application.fontSize);
-            document.getElementsByTagName('html')[0].lang = saved.application.locale;
-            setIsOpen(false);
-          },
-          label: intl.formatMessage(intlMessages.CancelLabel),
-          description: intl.formatMessage(intlMessages.CancelLabelDesc),
-        }}
-        {...{
-          isOpen,
-          priority,
-        }}
+        modalIsOpen={isOpen}
+        documentTitle={intl.formatMessage(intlMessages.SettingsLabel)}
+        onRequestClose={this.handleClose}
+        contentStyle={{ width: `min(${modalWidth}, 90vw)`, height: modalHeight }}
+        showDividers
+        footerContent={(
+          <>
+            <BBButton
+              variant="secondary"
+              className="bbb-action-button bbb-action-button--secondary"
+              label={intl.formatMessage(intlMessages.CancelLabel)}
+              onClick={this.performClose}
+            />
+            <BBButton
+              variant="primary"
+              className="bbb-action-button bbb-action-button--primary"
+              dataTest="saveSettingsButton"
+              label={intl.formatMessage(intlMessages.SaveLabel)}
+              onClick={() => {
+                this.updateSettings(current, intlMessages.savedAlertLabel, setLocalSettings);
+                if (saved.application.locale !== current.application.locale) {
+                  const { language } = formatLocaleCode(saved.application.locale);
+                  const newLanguage = current.application.locale;
+                  setUseCurrentLocale(newLanguage);
+                  document.body.classList.remove(`lang-${language}`);
+                }
+                // setIsOpen(false) keeps submenu state updates from re-opening the modal.
+                setIsOpen(false);
+              }}
+            />
+          </>
+        )}
       >
         {this.renderModalContent()}
-      </ModalFullscreen>
+      </ModalSimple>
     );
   }
 }

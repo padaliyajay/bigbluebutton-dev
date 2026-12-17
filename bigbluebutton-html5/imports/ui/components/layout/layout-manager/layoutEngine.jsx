@@ -1,12 +1,13 @@
 import React, { useEffect } from 'react';
 import { layoutSelect, layoutSelectInput, layoutSelectOutput } from '/imports/ui/components/layout/context';
-import DEFAULT_VALUES from '/imports/ui/components/layout/defaultValues';
+import DEFAULT_VALUES, {
+  SIDEBAR_CONTENT_MARGIN_TO_MEDIA_PERCENTAGE_WIDTH,
+  SIDEBAR_NAVIGATION_PANEL_WIDTH,
+  SIDEBAR_NAVIGATION_MARGIN_PERCENTAGE_WIDTH,
+} from '/imports/ui/components/layout/defaultValues';
 import { LAYOUT_TYPE, DEVICE_TYPE } from '/imports/ui/components/layout/enums';
 
-import CustomLayout from '/imports/ui/components/layout/layout-manager/customLayout';
-import SmartLayout from '/imports/ui/components/layout/layout-manager/smartLayout';
-import PresentationFocusLayout from '/imports/ui/components/layout/layout-manager/presentationFocusLayout';
-import VideoFocusLayout from '/imports/ui/components/layout/layout-manager/videoFocusLayout';
+import UnifiedLayout from '/imports/ui/components/layout/layout-manager/unifiedLayout';
 import CamerasOnlyLayout from '/imports/ui/components/layout/layout-manager/camerasOnly';
 import PresentationOnlyLayout from '/imports/ui/components/layout/layout-manager/presentationOnlyLayout';
 import ParticipantsAndChatOnlyLayout from '/imports/ui/components/layout/layout-manager/participantsAndChatOnlyLayout';
@@ -27,6 +28,7 @@ const LayoutEngine = () => {
   const navBarOutput = layoutSelectOutput((i) => i.navBar);
   const sidebarNavigationInput = layoutSelectInput((i) => i.sidebarNavigation);
   const sidebarContentInput = layoutSelectInput((i) => i.sidebarContent);
+  const sidebarContentAuxiliaryInput = layoutSelectInput((i) => i.sidebarContentAuxiliary);
   const externalVideoInput = layoutSelectInput((i) => i.externalVideo);
   const genericMainContentInput = layoutSelectInput((i) => i.genericMainContent);
   const screenShareInput = layoutSelectInput((i) => i.screenShare);
@@ -79,17 +81,27 @@ const LayoutEngine = () => {
 
     const cameraDockBounds = {};
 
-    if (cameraDockInput.numCameras === 0 && selectedLayout !== LAYOUT_TYPE.VIDEO_FOCUS) {
+    const hasPresentation = isPresentationEnabled && slidesLength !== 0;
+
+    const isGeneralMediaOff = !hasPresentation
+      && !hasExternalVideo && !hasScreenShare
+      && !isSharedNotesPinned && !genericContentId;
+
+    const isUnifiedLayout = selectedLayout === LAYOUT_TYPE.UNIFIED_LAYOUT;
+
+    if (cameraDockInput.numCameras === 0 && !isUnifiedLayout) {
       cameraDockBounds.width = 0;
       cameraDockBounds.height = 0;
 
       return cameraDockBounds;
     }
 
-    const hasPresentation = isPresentationEnabled && slidesLength !== 0;
-    const isGeneralMediaOff = !hasPresentation
-      && !hasExternalVideo && !hasScreenShare
-      && !isSharedNotesPinned && !genericContentId;
+    if (isUnifiedLayout && cameraDockInput.numCameras === 0 && hasPresentation && isOpen) {
+      cameraDockBounds.width = 0;
+      cameraDockBounds.height = 0;
+
+      return cameraDockBounds;
+    }
 
     if (!isOpen || isGeneralMediaOff) {
       cameraDockBounds.width = mediaAreaBounds.width;
@@ -189,76 +201,89 @@ const LayoutEngine = () => {
 
   const calculatesSidebarNavWidth = () => {
     const {
-      sidebarNavMinWidth,
-      sidebarNavMaxWidth,
+      sidebarNavWidthMobile,
     } = DEFAULT_VALUES;
 
-    const { isOpen, width: sidebarNavWidth } = sidebarNavigationInput;
+    const { isOpen } = sidebarNavigationInput;
 
-    let minWidth = 0;
     let width = 0;
-    let maxWidth = 0;
+    let horizontalSpaceOccupied = 0;
     if (isOpen) {
       if (isMobile) {
-        minWidth = windowWidth();
-        width = windowWidth();
-        maxWidth = windowWidth();
+        width = sidebarNavWidthMobile;
+        // The navigation sidebar is a floating window on mobile. We say it does not
+        // occupy any space, so that its width is not taken into account when calculating the
+        // position of other layout elements.
+        horizontalSpaceOccupied = 0;
       } else {
-        if (sidebarNavWidth === 0) {
-          width = min(max((windowWidth() * 0.2), sidebarNavMinWidth), sidebarNavMaxWidth);
-        } else {
-          width = min(max(sidebarNavWidth, sidebarNavMinWidth), sidebarNavMaxWidth);
-        }
-        minWidth = sidebarNavMinWidth;
-        maxWidth = sidebarNavMaxWidth;
+        const margin = windowWidth() * SIDEBAR_NAVIGATION_MARGIN_PERCENTAGE_WIDTH;
+        width = SIDEBAR_NAVIGATION_PANEL_WIDTH + (2 * margin);
+        horizontalSpaceOccupied = width;
       }
     }
     return {
-      minWidth,
       width,
-      maxWidth,
+      horizontalSpaceOccupied,
     };
   };
 
   const calculatesSidebarNavHeight = () => {
-    const { navBarHeight } = DEFAULT_VALUES;
+    const {
+      sidebarNavHeightPercentage,
+    } = DEFAULT_VALUES;
     const { isOpen } = sidebarNavigationInput;
+    const sidebarBottomPadding = 20; // px
+    const actionsBarHeight = calculatesActionbarHeight().height;
 
-    let sidebarNavHeight = 0;
+    let sidebarNavigationHeight = 0;
+    let availableHeight = windowHeight();
     if (isOpen) {
       if (isMobile) {
-        sidebarNavHeight = windowHeight() - navBarHeight - bannerAreaHeight();
+        // The navigation sidebar is a floating tile on mobile.
+        const spaceToActionsBar = (0.02 * availableHeight);
+        sidebarNavigationHeight = availableHeight - actionsBarHeight
+          - sidebarBottomPadding - spaceToActionsBar;
       } else {
-        sidebarNavHeight = windowHeight() - bannerAreaHeight();
+        availableHeight -= bannerAreaHeight();
+        sidebarNavigationHeight = availableHeight * sidebarNavHeightPercentage;
       }
     }
-    return sidebarNavHeight;
+    return sidebarNavigationHeight;
   };
 
   const calculatesSidebarNavBounds = () => {
-    const { sidebarNavTop, navBarHeight, sidebarNavLeft } = DEFAULT_VALUES;
+    const {
+      navBarTop,
+      sidebarNavMarginToTheEdgeMobile,
+    } = DEFAULT_VALUES;
 
-    let top = sidebarNavTop + bannerAreaHeight();
-
-    if (isMobile) {
-      top = navBarHeight + bannerAreaHeight();
+    let left = null;
+    let right = null;
+    if (isRTL) {
+      right = isMobile ? sidebarNavMarginToTheEdgeMobile : 0;
+    } else {
+      left = isMobile ? sidebarNavMarginToTheEdgeMobile : 0;
     }
+    const navBarPadding = 0.8 * fontSize;
 
     return {
-      top,
-      left: !isRTL ? sidebarNavLeft : null,
-      right: isRTL ? sidebarNavLeft : null,
-      zIndex: isMobile ? 11 : 2,
+      top: isMobile
+        ? navBarTop + bannerAreaHeight() + navBarPadding
+        : bannerAreaHeight(),
+      left,
+      right,
+      zIndex: isMobile ? 12 : 2,
     };
   };
 
-  const calculatesSidebarContentWidth = () => {
+  const calculatesSidebarContentWidth = (auxiliary = false) => {
     const {
       sidebarContentMinWidth,
       sidebarContentMaxWidth,
     } = DEFAULT_VALUES;
 
-    const { isOpen, width: sidebarContentWidth } = sidebarContentInput;
+    const { isOpen, width: sidebarContentWidth } = auxiliary
+      ? sidebarContentAuxiliaryInput : sidebarContentInput;
 
     let minWidth = 0;
     let width = 0;
@@ -270,15 +295,16 @@ const LayoutEngine = () => {
         width = windowWidth();
         maxWidth = windowWidth();
       } else {
+        const effectiveMinWidth = sidebarContentMinWidth;
         if (sidebarContentWidth === 0) {
           width = min(
-            max((windowWidth() * 0.2), sidebarContentMinWidth), sidebarContentMaxWidth,
+            max((windowWidth() * 0.2), effectiveMinWidth), sidebarContentMaxWidth,
           );
         } else {
-          width = min(max(sidebarContentWidth, sidebarContentMinWidth),
+          width = min(max(sidebarContentWidth, effectiveMinWidth),
             sidebarContentMaxWidth);
         }
-        minWidth = sidebarContentMinWidth;
+        minWidth = effectiveMinWidth;
         maxWidth = sidebarContentMaxWidth;
       }
     }
@@ -290,9 +316,9 @@ const LayoutEngine = () => {
   };
 
   const calculatesSidebarContentBounds = (sidebarNavWidth) => {
-    const { navBarHeight, sidebarNavTop } = DEFAULT_VALUES;
+    const { navBarHeight } = DEFAULT_VALUES;
 
-    let top = sidebarNavTop + bannerAreaHeight();
+    let top = bannerAreaHeight();
 
     if (isMobile) top = navBarHeight + bannerAreaHeight();
 
@@ -311,9 +337,15 @@ const LayoutEngine = () => {
     };
   };
 
-  const calculatesMediaAreaBounds = (sidebarNavWidth, sidebarContentWidth, margin = 0) => {
+  const calculatesMediaAreaBounds = (
+    sidebarNavWidth,
+    sidebarContentWidth,
+    margin = 0,
+  ) => {
     const { height: actionBarHeight } = calculatesActionbarHeight();
     const navBarHeight = calculatesNavbarHeight();
+    const sidebarContentMarginToMedia = windowWidth()
+      * SIDEBAR_CONTENT_MARGIN_TO_MEDIA_PERCENTAGE_WIDTH;
 
     let left = 0;
     let width = 0;
@@ -321,7 +353,9 @@ const LayoutEngine = () => {
       width = windowWidth();
     } else {
       left = !isRTL ? sidebarNavWidth + sidebarContentWidth : 0;
-      width = windowWidth() - sidebarNavWidth - sidebarContentWidth;
+      width = windowWidth()
+        - sidebarNavWidth - sidebarContentWidth
+        - (margin || selectedLayout === LAYOUT_TYPE.CAMERAS_ONLY ? 0 : sidebarContentMarginToMedia);
     }
 
     return {
@@ -353,18 +387,9 @@ const LayoutEngine = () => {
   const layout = document.getElementById('layout');
   if (skipLayoutEngineRender) return null;
   switch (selectedLayout) {
-    case LAYOUT_TYPE.CUSTOM_LAYOUT:
-      layout?.setAttribute('data-layout', LAYOUT_TYPE.CUSTOM_LAYOUT);
-      return <CustomLayout {...common} isPresentationEnabled={isPresentationEnabled} />;
-    case LAYOUT_TYPE.SMART_LAYOUT:
-      layout?.setAttribute('data-layout', LAYOUT_TYPE.SMART_LAYOUT);
-      return <SmartLayout {...common} isPresentationEnabled={isPresentationEnabled} />;
-    case LAYOUT_TYPE.PRESENTATION_FOCUS:
-      layout?.setAttribute('data-layout', LAYOUT_TYPE.PRESENTATION_FOCUS);
-      return <PresentationFocusLayout {...common} isPresentationEnabled={isPresentationEnabled} />;
-    case LAYOUT_TYPE.VIDEO_FOCUS:
-      layout?.setAttribute('data-layout', LAYOUT_TYPE.VIDEO_FOCUS);
-      return <VideoFocusLayout {...common} isPresentationEnabled={isPresentationEnabled} />;
+    case LAYOUT_TYPE.UNIFIED_LAYOUT:
+      layout?.setAttribute('data-layout', LAYOUT_TYPE.UNIFIED_LAYOUT);
+      return <UnifiedLayout {...common} isPresentationEnabled={isPresentationEnabled} />;
     case LAYOUT_TYPE.CAMERAS_ONLY:
       layout?.setAttribute('data-layout', LAYOUT_TYPE.CAMERAS_ONLY);
       return <CamerasOnlyLayout {...common} />;
@@ -381,8 +406,8 @@ const LayoutEngine = () => {
       layout?.setAttribute('data-layout', LAYOUT_TYPE.PLUGINS_ONLY);
       return <PluginsOnlyLayout {...common} isPresentationEnabled={isPresentationEnabled} />;
     default:
-      layout?.setAttribute('data-layout', LAYOUT_TYPE.CUSTOM_LAYOUT);
-      return <CustomLayout {...common} isPresentationEnabled={isPresentationEnabled} />;
+      layout?.setAttribute('data-layout', LAYOUT_TYPE.UNIFIED_LAYOUT);
+      return <UnifiedLayout {...common} isPresentationEnabled={isPresentationEnabled} />;
   }
 };
 

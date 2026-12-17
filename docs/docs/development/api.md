@@ -18,6 +18,9 @@ import getRecordingTextTracksEndpointTableData from '../data/getRecordingTextTra
 import insertDocumentEndpointTableData from '../data/insertDocument.tsx';
 import sendChatMessageEndpointTableData from '../data/sendChatMessage.tsx';
 import getJoinUrlTableData from '../data/getJoinUrl.tsx';
+import stunsTableData from '../data/stuns.tsx';
+import signOutTableData from '../data/signOut.tsx';
+import learningDashboardTableData from '../data/learningDashboard.tsx';
 import isMeetingRunningEndpointTableData from '../data/isMeetingRunning.tsx';
 import joinEndpointTableData from '../data/join.tsx';
 import publishRecordingsEndpointTableData from '../data/publishRecordings.tsx';
@@ -71,7 +74,7 @@ Updated in 2.0:
 
 Updated in 2.2:
 
-- **create** - Added `endWhenNoModerator`.
+- **create** - Added `endWhenNoModerator`, `meetingEndedURL`.
 - **getRecordingTextTracks** - Get a list of the caption/subtitle files currently available for a recording.
 - **putRecordingTextTrack** - Upload a caption or subtitle file to add it to the recording. If there is any existing track with the same values for kind and lang, it will be replaced.
 
@@ -99,7 +102,7 @@ Updated in 2.5:
 
 Updated in 2.6:
 
-- **create** - **Added:** `notifyRecordingIsOn`, `presentationUploadExternalUrl`, `presentationUploadExternalDescription`, `recordFullDurationMedia` (v2.6.9); `disabledFeaturesExclude`(2.6.9); Added `liveTranscription` and `presentation` as options for `disabledFeatures`.
+- **create** - **Added:** `notifyRecordingIsOn`, `presentationUploadExternalUrl`, `presentationUploadExternalDescription`, `recordFullDurationMedia` (v2.6.9); `disabledFeaturesExclude`(2.6.9); `maxPinnedCameras`, `breakoutRoomsCaptureSlides`, `breakoutRoomsCaptureSlidesFilename`, `breakoutRoomsCaptureNotes`, `breakoutRoomsCaptureNotesFilename`; Added `liveTranscription` and `presentation` as options for `disabledFeatures`.
 
 - **getRecordings** - **Added:** Added support for pagination using `offset`, `limit`
 
@@ -109,16 +112,56 @@ Updated in 2.7:
 
 - **create** - **Added:** `preUploadedPresentation`, `preUploadedPresentationName`, `allowPromoteGuestToModerator` (2.7.9), `disabledFeatures` options`cameraAsContent`, `snapshotOfCurrentSlide`, `downloadPresentationOriginalFile`, `downloadPresentationConvertedToPdf`, `timer`, `learningDashboardDownloadSessionData` (2.7.5).
 - **join** - **Added:** `errorRedirectUrl`, `userdata-bbb_fullaudio_bridge`
+- **getRecordings** - **Updated:** Modified paginated response to remove excess pagination metadata and only return `totalElements` in addition to the normal response data.
 
 Updated in 3.0:
 
-- **create** - **Added parameters:** `allowOverrideClientSettingsOnCreateCall`, `loginURL`, `pluginManifests`, `pluginManifestsFetchUrl`, `presentationConversionCacheEnabled`, `maxNumPages`. **Removed:** `breakoutRoomsEnabled`, `learningDashboardEnabled`, `virtualBackgroundsDisabled`. Parameter `meetingLayout` supports a few new options: CAMERAS_ONLY, PARTICIPANTS_CHAT_ONLY, PRESENTATION_ONLY, MEDIA_ONLY; **Added POST module:** `clientSettingsOverride`; **Added:** `disabledFeatures` options `infiniteWhiteboard`, `deleteChatMessage`, `editChatMessage`, `replyChatMessage`, `chatMessageReactions`, `raiseHand`, `userReactions`, `chatEmojiPicker`, `quizzes`;
-- **join** - **Added:** `bot`, `enforceLayout`, `logoutURL`, `firstName`, `lastName`, `userdata-bbb_default_layout`, `userdata-bbb_skip_echotest_if_previous_device`, `userdata-bbb_prefer_dark_theme`. `userdata-bbb_hide_notifications`, `userdata-bbb_hide_controls`, `userdata-bbb_initial_selected_tool` **Removed:** `defaultLayout` (replaced by `userdata-bbb_default_layout`) and removed support for all HTTP request methods except GET, `userdata-bbb_ask_for_feedback_on_logout`.
+- **create**
+  - **Added parameters:** `loginURL`, `pluginManifests`, `pluginManifestsFetchUrl`, `presentationConversionCacheEnabled`, `maxNumPages`, `multiUserWhiteboardEnabled`, `clientSettingsOverrideJsonUrl`, `sharedNotesEditor`, `sharedNotesInitialContentJsonUrl` (3.0.25), `sharedNotesInitialContentMarkdown` (3.0.33), `sharedNotesInitialContentMarkdownUrl` (3.0.33), `cameraBridge`, `screenShareBridge`, `audioBridge`, `darklogo`.
+  - **Added options:** Parameter `meetingLayout` supports a few new options: CAMERAS_ONLY, PARTICIPANTS_AND_CHAT_ONLY, PRESENTATION_ONLY, MEDIA_ONLY;
+  - **Added options:** Parameter `disabledFeatures` supports a few new options: `infiniteWhiteboard`, `deleteChatMessage`, `editChatMessage`, `replyChatMessage`, `chatMessageReactions`, `raiseHand`, `userReactions`, `chatEmojiPicker`, `quizzes`;
+  - **Added POST module:** `clientSettingsOverride` (gated by the server-side setting `allowOverrideClientSettingsOnCreateCall` in `bbb-web.properties`);
+  - **Removed:** `breakoutRoomsEnabled`, `learningDashboardEnabled`, `virtualBackgroundsDisabled`. 
+- **join**
+  - **Added:** `bot`, `enforceLayout`, `logoutURL`, `firstName`, `lastName`, `userdata-bbb_default_layout`, `userdata-bbb_skip_echotest_if_previous_device`, `userdata-bbb_prefer_dark_theme`. `userdata-bbb_hide_notifications`, `userdata-bbb_hide_controls`, `userdata-bbb_initial_selected_tool`
+  - **Removed:** `defaultLayout` (replaced by `userdata-bbb_default_layout`) and removed support for all HTTP request methods except GET, `userdata-bbb_ask_for_feedback_on_logout`.
 - **sendChatMessage** endpoint was first introduced.
 - **getJoinUrl** endpoint was first introduced.
 - **enter** endpoint was removed. It was only used internally, never part of the api documentation.
 - **html5client/check** endpoint was removed. It was used for checking the health of the server returning `{"html5clientStatus":"running"}`
-- **feedback** endpoint was introduced, replacing calls to `/html5client/feedback` with `/api/feedback`
+- **html5client/feedback** endpoint was removed together with the built-in post-meeting feedback form. The `/api/feedback` endpoint that replaced it during the 3.0 release candidates was removed as well. Feedback is collected by the optional [custom-feedback](https://github.com/bigbluebutton/custom-feedback) application, which brings its own backend.
+
+Updated in 4.0:
+
+- **create**
+  - **Added parameters:** `requireUserConsentBeforeUnmuting` (only relevant when `allowModsToUnmuteUsers=true`; when `true`, the user is shown a consent dialog before a moderator can unmute them), `lockSettingsPresenterPolicy` (controls the "Request to Present" policy; one of `moderatorOnly`, `requireApproval` (default), `freeForAll`), `notifyRecordingAppend` (appends optional plain text to the recording notification dialog when `notifyRecordingIsOn=true`), `extractPresentationSpeakerNotes` (added in 4.0.8; when `true`, extracts the speaker notes of the meeting's PowerPoint and OpenDocument presentations; defaults to the bbb-web property of the same name, `false`).
+  - **Added options:** Parameter `disabledFeatures` supports new options: `multiFunctionalMode` (the auxiliary/dual sidebar panel), `pinChatMessage`, `webcamGrid`, and `lockSettings` (added in 4.0.5; no viewer restriction applies, and the `lockSettings*` and `webcamsOnlyForModerator` parameters are ignored).
+  - **Removed parameter:** `lockSettingsDisableNote` (singular); use `lockSettingsDisableNotes` (plural) instead.
+  - **Removed parameter:** `copyright` (it had no effect; the value was stored but never propagated to the client). To customize the copyright text per meeting, override `app.copyright` through the `clientSettingsOverride` POST module (requires `allowOverrideClientSettingsOnCreateCall=true`) or the `clientSettingsOverrideJsonUrl` parameter (no server-side setting needed).
+  - **Removed parameter:** `logoutTimer` (it had no effect; the value was stored in bbb-web but never propagated to akka-apps or the HTML5 client).
+  - **Removed parameter:** `webVoice` (obsolete; it selected a separate voice conference for the old Flash client and had no downstream effect after that client was removed in BBB 2.3, always falling back to `voiceBridge`).
+  - **Changed:** Parameter `meetingLayout` default is now `UNIFIED_LAYOUT`. **Removed:** `meetingLayout` no longer supports `CUSTOM_LAYOUT`, `SMART_LAYOUT`, `PRESENTATION_FOCUS`, `VIDEO_FOCUS`. The remaining non-default options targeting hybrid/niche scenarios are `CAMERAS_ONLY`, `PARTICIPANTS_AND_CHAT_ONLY`, `PRESENTATION_ONLY`, `MEDIA_ONLY`.
+  - **Removed parameter:** `sharedNotesEditor` (Etherpad support was removed; the parameter is now ignored and meetings always use BlockNote for shared notes).
+  - **Changed:** Breakout rooms now always inherit the parent meeting's effective `meetingKeepEvents` value; an explicit `meetingKeepEvents` parameter and the server-wide `defaultKeepEvents` fallback only apply to top-level meetings (previously breakouts always fell back to `defaultKeepEvents`, even when the parent had an explicit override).
+  - **Removed option:** `layouts` is no longer a valid `disabledFeatures` value (the layout selection UI was removed).
+  - **Removed option:** `captions` is no longer a valid `disabledFeatures` value (it has had no effect since BBB 3.0, when typed captions moved to a plugin). Use `liveTranscription` to disable automatic transcription.
+  - **Changed:** At most `maxPresentationsPerRequest` pre-uploaded documents (10 by default; the default presentation is not counted) are uploaded per call (added in 4.0.1). The meeting is still created, and the response carries the `messageKey` `documentsDropped`; see [Pre-upload Slides](#pre-upload-slides).
+  - **Changed:** The `meetingEndedURL` callback carries the query parameters `recordingmarks` and `meetingID`, appended to the query of the URL (added in 4.0.1; 4.0.0 called the URL unchanged). See [Meeting Ended Callback URL](#meeting-ended-callback-url).
+- **join**
+  - **Added parameter:** `userdata-bbb_show_shortcuts_in_tooltips` (added in 4.0.5; `false` keeps the keyboard shortcut out of the button tooltips for that user, overriding `public.app.showShortcutsInTooltips`).
+  - **Changed:** A `userdata-bbb_*` value of the wrong type is ignored and the default applies (changed in 4.0.8). Boolean parameters accept `true` or `false`, in any letter case, and `1` or `0`: other values such as `yes` or an empty value used to be read as true or false and no longer are. List parameters accept only a list of text values: a value without brackets (`draw,text`) or without quotes (`[draw,text]`) is no longer read. The client logs a warning naming each parameter it ignores. See [User metadata parameters](#user-metadata-parameters).
+  - **Changed:** Parameter `enforceLayout` accepted values are now `UNIFIED_LAYOUT`, `CAMERAS_ONLY`, `PARTICIPANTS_AND_CHAT_ONLY`, `PRESENTATION_ONLY`, `MEDIA_ONLY` (the deprecated `CUSTOM_LAYOUT`, `SMART_LAYOUT`, `PRESENTATION_FOCUS`, `VIDEO_FOCUS` are no longer accepted).
+  - **Changed:** Parameter `fullName` is now limited to 255 characters; a longer value is rejected with the `fullNameTooLong` message key (previously unbounded).
+  - **Removed parameters:** `userdata-bbb_change_layout` (redundant with `userdata-bbb_default_layout`; its legacy `smart`/`videoFocus`/`presentationFocus`/`custom` values no longer exist), `userdata-enable-user-reaction` (redundant with the `userReactions` `disabledFeatures` option and `public.userReaction.enabled` in `settings.yml`) and `userdata-bbb_parent_room_moderator` (removed in 4.0.1; akka-apps no longer appends it to the breakout join URLs it generates; nothing has read it since 3.0.25, when breakout rooms started keeping the parent-room role, so the role itself tells who may remove users).
+  - **Removed parameter:** `webVoiceConf` (obsolete; it set a custom Asterisk voice extension for the old Flash client and had no downstream effect, the value was never read).
+- **insertDocument**
+  - **Changed:** At most `maxPresentationsPerRequest` documents (10 by default) are uploaded per call (added in 4.0.1). The response is still `SUCCESS` and carries the `messageKey` `documentsDropped`.
+  - **Changed:** Calls are rate limited per meeting, by default to 30 calls per 60 seconds (`insertDocumentMaxRequests`, `insertDocumentRateWindowSec`); a call over the limit fails with the `messageKey` `rateLimitExceeded` (added in 4.0.1).
+  - **Changed:** Every `FAILED` response carries a `messageKey` (added in 4.0.1): an unknown meeting, an invalid filename, a disabled presentation feature and a request without documents now return `notFound`, `invalidFilename`, `presentationDisabled` and `noDocuments`, with the same messages as before. See [insertDocument](#post-insertdocument).
+- **end**
+  - **Changed:** Ending a meeting now also ends the breakout rooms created through `create` with `isBreakout=true` (previously only the rooms created from the client's breakout panel ended with their parent).
+- **getRecordingProcessingInfo** endpoint was first introduced (added in 4.0.5). It tells whether the server still has recordings to process, so that it can be taken out of service without losing any. See [getRecordingProcessingInfo](#get-post-getrecordingprocessinginfo).
+- **clientSettings** - The deprecated REST endpoint `/api/rest/clientSettings` was **removed**. Client settings are now served through the GraphQL stack.
 
 ## API Data Types
 
@@ -177,7 +220,7 @@ $ sudo bbb-conf --setsecret \$(openssl rand -base64 32 | sed 's/=//g' | sed 's/+
 
 **IMPORTANT: DO NOT ALLOW END USERS TO KNOW YOUR SHARED SECRET OR ELSE YOUR SECURITY WILL BE COMPROMISED.**
 
-There are other configuration values in bbb-web's configuration `bigbluebutton.properties` (overwritten by `/etc/bigbluebutton/bbb-web.properties` ) related to the lifecycle of a meeting. You don't need to understand all of these to start using the BigBlueButton API. For most BigBlueButton servers, you can leave the [default values](https://github.com/bigbluebutton/bigbluebutton/blob/main/bigbluebutton-web/grails-app/conf/bigbluebutton.properties).
+There are other configuration values in bbb-web's configuration `bigbluebutton.properties` (overwritten by `/etc/bigbluebutton/bbb-web.properties` ) related to the lifecycle of a meeting. You don't need to understand all of these to start using the BigBlueButton API. For most BigBlueButton servers, you can leave the [default values](https://github.com/bigbluebutton/bigbluebutton/blob/v4.0.x-release/bigbluebutton-web/grails-app/conf/bigbluebutton.properties).
 
 In BigBlueButton 2.5 support for additional hashing algorithms, besides sha1 and sha256, were added. These include sha384 and sha512. The `supportedChecksumAlgorithms` property in bbb-web defines which algorithms are supported. By default checksums can be validated with any of the supported algorithms. To remove support for one or more of these algorithms simply delete it from the configuration file.
 If you drop support for sha256, (for example if you want to force only sha512 to be used) you will also need to update the `checkSumAlgorithmForBreakouts` property in akka-apps.
@@ -276,6 +319,7 @@ The following section describes the monitoring calls
 | updateRecordings       | Updates metadata in a recording.                              |
 | getRecordingTextTracks | Get a list of the caption/subtitle.                           |
 | putRecordingTextTrack  | Upload a caption or subtitle file to add it to the recording. |
+| getRecordingProcessingInfo | Tell whether the server still has recordings to process.  |
 
 ## API Calls
 
@@ -372,6 +416,77 @@ One other think to pay attention is to not include any of the parameters in both
 </response>
 ```
 
+#### Shared Notes Initial Content
+
+You can send initial content for the shared notes. It can be done with the create parameter `sharedNotesInitialContentJsonUrl` containing the URL from which the content will be fetched, or send the content directly via the `create` payload.
+
+If you choose the second option (sending content directly), the POST request payload must be as follows:
+
+```xml
+<modules>
+   <module name="sharedNotesInitialContentJson">
+      <![CDATA[
+        [
+          {
+            "id": "00000000-0000-0000-0000-000000000000",
+            "type": "paragraph",
+            "props": {
+              "textAlignment": "left",
+              "backgroundColor": "default",
+              "textColor": "default"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Welcome to BigBlueButton Shared Notes! Start collaborating here...",
+                "styles": {}
+              }
+            ],
+            "children": []
+          }
+        ]
+      ]]>
+   </module>
+</modules>
+```
+
+Pay close attention: the initial content JSON structure must be as described in [BlockNote's documentation](https://www.blocknotejs.org/docs/foundations/document-structure?utm_source=chatgpt.com#block-properties). The same applies to the create parameter `sharedNotesInitialContentJsonUrl` (the content inside the URL must have the same structure).
+
+Alternatively, the initial content can be provided as plain Markdown instead of the BlockNote JSON structure. The Markdown is carried untouched through the pipeline and converted to BlockNote blocks on the shared-notes server before seeding the empty document. There are three ways to provide it:
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `sharedNotesInitialContentMarkdown` | create parameter | Raw Markdown sent inline as a `create` parameter. Suitable for short content that fits within URL length limits. |
+| `sharedNotesInitialContentMarkdownUrl` | create parameter | URL from which the raw Markdown will be fetched by the server. |
+| `sharedNotesInitialContentMarkdown` | POST module | Raw Markdown sent in the POST body via an xml module, for content too large for a query string. |
+
+The expected format is raw Markdown (headings, lists, emphasis, etc.), not the BlockNote JSON structure.
+
+To send the Markdown in the POST body, use the same `<modules>` envelope as the JSON variant:
+
+```xml
+<modules>
+   <module name="sharedNotesInitialContentMarkdown">
+      <![CDATA[
+# Welcome to BigBlueButton Shared Notes
+
+Start collaborating here...
+
+- First item
+- Second item
+      ]]>
+   </module>
+</modules>
+```
+
+**Precedence:** the BlockNote JSON initial content takes precedence over the Markdown. When both JSON and Markdown are supplied, the JSON is used to seed the document, and the Markdown is only used as a fallback when the JSON is absent, empty, or cannot be converted to a valid document. Within the Markdown options, the create parameter `sharedNotesInitialContentMarkdownUrl` is resolved first, then the inline `sharedNotesInitialContentMarkdown` create parameter, and finally the POST module.
+
+**URL fetch constraints:** the two URL variants (`sharedNotesInitialContentJsonUrl` and `sharedNotesInitialContentMarkdownUrl`) are fetched by the server through the same DNS-pinned, hardened path used for plugin, presentation and callback URLs. Integrators must be aware of the following, since a URL that violates them yields empty initial content silently (the meeting is still created):
+
+- **HTTPS only.** By default only `https` URLs are accepted (`fetchUrlSupportedProtocols=https`); an `http://` URL is rejected. Local, loopback, site-local and link-local addresses are always blocked. Use `fetchUrlBlockedExternalHosts` to block additional public hosts, or `fetchUrlAllowedLocalHosts` to allow specific internal hosts to resolve to private addresses.
+- **Payload cap.** The fetched response must not exceed `maxSharedNotesInitialContentUrlPayloadSize` (default `1024` KiB). Larger responses are dropped.
+- **Timeout.** The connect and socket timeout is 6000 ms; a slower endpoint is treated as a failed fetch.
+
 #### Pre-upload Slides
 
 You can upload slides within the create call. If you do this, the BigBlueButton server will immediately download and process the slides.
@@ -394,33 +509,39 @@ In the body part, you would append a simple XML like the example below:
 
 When you need to provide a document using a URL, and the document URL does not contain an extension, you can use the `filename` parameter, such as `filename=test-results.pdf` to help the BigBlueButton server determine the file type (in this example it would be a PDF file).
 
-**From `2.5.x` and on** there are also 2 parameters one can provide the payload to ensure that the document they are uploading can be downloaded or removed from the meeting, those parameters are:
+**From `2.5.x` and on** there are also 3 optional parameters one can provide, those parameters are:
 
-| Parameter      | Description                                    | Default Value |
-| -------------- | ---------------------------------------------- | ------------- |
-| `downloadable` | Dictates if the presentation can be downloaded | `false`        |
-| `removable`    | dictates if one can remove the presentation.   | `true`       |
+| Parameter      | Description                                                          | Default Value |
+| -------------- | -------------------------------------------------------------------- | ------------- |
+| `downloadable` | Dictates if the presentation can be downloaded                       | `false`       |
+| `removable`    | Dictates if one can remove the presentation.                         | `true`        |
+| `current`      | Dictates if the presentation should become the current presentation. | `false`       |
 
 In the payload the variables are passed inside each `<document>` tag of the xml, as follows:
 
 ```xml
 <document downloadable="false" removable="true" url="http://www.sample-pdf.com/sample.pdf" filename="report.pdf"/>
-<document removable="false" name="sample-presentation.pdf">JVBERi0xLjQKJ....
+<document removable="false" current="true" name="sample-presentation.pdf">JVBERi0xLjQKJ....
   [clipped here]
   ....0CiUlRU9GCg==
 </document>
 ```
 
-In the case more than a single document is provided, the first one will be loaded in the client, the processing of the other documents will continue in the background and they will be available for display when the user select one of them from the client.
+The first file with current="true" will be loaded in the client. If no file has current="true", the first one will be loaded in the client.
+The processing of the other documents will continue in the background and they will be available for display when the user select one of them from the client.
+
+A request may carry at most `maxPresentationsPerRequest` documents (10 by default; the default presentation is not counted); see [Limit the number of presentations per API request](/administration/customize#limit-the-number-of-presentations-per-api-request). The document that is loaded first in the client is always kept, the remaining slots go to the other documents in the order they appear in the request, and the documents beyond that are not uploaded. The meeting is still created, and the response carries the `messageKey` `documentsDropped` with a `message` saying how many documents were accepted. All document URLs are checked before the limit is applied, so a malformed URL fails the call with the `messageKey` `invalidPresentationUrl` even when its document would not have been uploaded.
 
 For more information about the pre-upload slides check the following [link](http://groups.google.com/group/bigbluebutton-dev/browse_thread/thread/d36ba6ff53e4aa79).
 
 #### clientSettingsOverride
 
-We support overriding the client settings (the entire set of options can be found in `/usr/share/bigbluebutton/html5-client/private/config/settings.yml`) as part of the CREATE call.
+We support overriding the client settings (the entire set of options can be found in `/usr/share/bigbluebutton/html5-client/private/config/settings.yml`, the shipped defaults that `/etc/bigbluebutton/bbb-html5.yml` overrides) as part of the CREATE call.
 Note that these values would have higher precedence over customizations made in `/etc/bigbluebutton/bbb-html5.yml`.
 
-By default this overriding approach on CREATE is disabled. To enable it, please set `allowOverrideClientSettingsOnCreateCall=true` in `/etc/bigbluebutton/bbb-web.properties` or as part of the CREATE call.
+By default this overriding approach on CREATE is disabled. To enable it, set `allowOverrideClientSettingsOnCreateCall=true` in `/etc/bigbluebutton/bbb-web.properties` and restart bbb-web. This is a **server-side setting only** — it is not read from the create request, so passing `allowOverrideClientSettingsOnCreateCall` as a `/create` parameter has no effect.
+
+Because the POST body is not covered by the `/create` [checksum](#api-security-model), only enable this on servers where the signed parameters of the create request are not visible to users. As an alternative that keeps the settings on a checksummed GET parameter, see [`clientSettingsOverrideJsonUrl`](#get-post-create), which does not require `allowOverrideClientSettingsOnCreateCall`.
 
 You can construct the HTTPS POST request as follows:
 
@@ -434,15 +555,12 @@ curl -s -X POST "$URL/$CONTROLLER?$PARAMS&checksum=$CHECKSUM" --header "Content-
                "kurento": {
                   "wsUrl": "wss://test.bigbluebutton.org/bbb-webrtc-sfu"
                },
-               "media": {
-                  "sipjsHackViaWs": false
-               },
                "app": {
-                    "appName": "Test",
+                    "clientTitle": "Test",
                     "helpLink": "https://www.bigbluebutton.org",
                     "autoJoin": false,
                     "askForConfirmationOnLeave": false,
-                    "userSettingsStorage": "localStorage",
+                    "userSettingsStorage": "local",
                     "defaultSettings": {
                      "application": {
                         "overrideLocale": "en"
@@ -458,33 +576,151 @@ curl -s -X POST "$URL/$CONTROLLER?$PARAMS&checksum=$CHECKSUM" --header "Content-
 
 #### Upload slides from external application to a live BigBlueButton session
 
-For external applications that integrate to BigBlueButton using the [insertDocument](/development/api#insertdocument) API call, `presentationUploadExternalUrl` and `presentationUploadExternalDescription` parameters can be used in the `create` API call in order to display a button and a message in the bottom of the presentation upload dialog.
+For external applications that integrate to BigBlueButton using the [insertDocument](/development/api#post-insertdocument) API call, `presentationUploadExternalUrl` and `presentationUploadExternalDescription` parameters can be used in the `create` API call in order to display a button and a message in the bottom of the presentation upload dialog.
 
 Clicking this button will open the URL in a new tab that shows the file picker for the external application. The user can then select files in the external application and they will be sent to the live session.
 
-#### End meeting callback URL
+#### Meeting Ended Callback URL
 
-You can ask the BigBlueButton server to make a callback to your application when the meeting ends. Upon receiving the callback your application could, for example, change the interface for the user to hide the 'join' button.
+You can ask the BigBlueButton server to make a callback to your application when the meeting ends.
+Upon receiving the callback your application could, for example, change the interface for the user to hide the 'join' button.
 
-To specify the callback to BigBlueButton, pass a URL using the meta-parameter `meta_endCallbackUrl` on the `create` command. When the BigBlueButton server ends the meeting, it will check if `meta_endCallbackUrl` is sent URL and, if so, make a HTTP GET request to the given URL.
+To specify the callback to BigBlueButton, pass a URL using the parameter `meetingEndedURL` on the `create` request.
+When the BigBlueButton server ends the meeting, it will make an HTTP GET request to the passed URL.
+
+BigBlueButton will add two query parameters to the URL:
+`meetingID`, the meeting ID that was passed on the create API call,
+and `recordingmarks=true|false`,
+which provides a hint as to whether a recording will be generated for the meeting.
+The value will be `true` if the meeting was set to be recorded
+(`record=true` was passed on the create API call)
+and recording was started during the live session
+(a moderator clicked the Start/Stop Record button during the meeting,
+or `autoStartRecording=true` was passed on the create call).
+
+For example, to specify the callback URL as
+```
+https://myapp.example.com/meetingEndedCallback?token=a817dde5-0a18-43ad-9016-2d5d4c758a50
+```
+add the following parameter to the `create` API call:
+```
+&meetingEndedURL=https%3A%2F%2Fmyapp.example.com%2FmeetingEndedCallback%3Ftoken%3Da817dde5-0a18-43ad-9016-2d5d4c758a50
+```
+(note the callback URL needs to be URLEncoded).
+The actual URL that the callback will be made to, for a meeting created with `meetingID=test01`, will look like
+```
+https://myapp.example.com/meetingEndedCallback?token=a817dde5-0a18-43ad-9016-2d5d4c758a50&recordingmarks=true&meetingID=test01
+```
+BigBlueButton appends the parameters to the query string that your URL already has
+and does not replace a parameter of the same name:
+if your URL already contains `meetingID` or `recordingmarks`, the callback carries both values, yours first.
+Your existing parameters keep their values, but BigBlueButton may re-encode them
+(for example, `redirect=https://x/a` is sent as `redirect=https%3A%2F%2Fx%2Fa`),
+so do not rely on the raw query string, for example to verify a signature over it.
+
+For security reasons, the callback URL that your application generates should be authenticated in some way,
+to prevent malicious users from causing your application to think a meeting has ended while it is still running.
+The recommended way to do this is to include an unguessable parameter on the URL,
+and then verify this parameter when you receive the callback request.
+For example, you could include a randomly generated one-time-use token,
+or a signed claim in a [JWT](https://en.wikipedia.org/wiki/JSON_Web_Token).
+We strongly recommend using `https` URLs.
+
+This function was previously implemented using the parameter name `meta_endCallbackUrl`,
+which applications should no longer use.
+`meta_*` parameters may be exposed to users in the meeting,
+leaking any secret token or signed parameters that the application included in the URL.
+
+
+#### Learning Analytics Dashboard callback URL
+
+You can ask the BigBlueButton server to make a callback to your application when the meeting ends. Upon receiving the callback, your application can retrieve and save the Learning Analytics Dashboard data for long-term storage, analysis, or integration with your own learning management system.
+
+To specify the callback to BigBlueButton, pass a URL using the meta-parameter `meta_analytics-callback-url` on the `create` command. When the BigBlueButton server ends the meeting, it will check if `meta_analytics-callback-url` is set and, if so, make an HTTP POST request to the given URL.
 
 For example, to specify the callback URL as
 
 ```
-  https://myapp.example.com/callback?meetingID=test01
+  https://myapp.example.com/analytics-callback?meetingID=test01
 ```
 
-add the following parameter to the `create` API call: `&meta_endCallbackUrl=https%3A%2F%2Fmyapp.example.com%2Fcallback%3FmeetingID%3Dtest01` (note the callback URL needs to be URLEncoded).
+add the following parameter to the `create` API call: `&meta_analytics-callback-url=https%3A%2F%2Fmyapp.example.com%2Fanalytics-callback%3FmeetingID%3Dtest01` (note the analytics callback URL needs to be URLEncoded).
 
-Later, when the meeting ends, BigBlueButton will make an HTTPS GET request to this URL (HTTPS is supported and recommended) and to the URL add an additional parameter: `recordingmarks=true|false`.
+The callback will be a POST request with a JSON body containing the complete analytics data. The JSON structure includes:
 
-The value for `recordingmarks` will be `true` if (a) the meeting was set to be recorded (`record=true` was passed on the create API call), and (b) a moderator clicked the Start/Stop Record button during the meeting (which places recording marks in the events). Given the example URL above, here's the final callback if both (a) and (b) are true:
+**Top-level fields:**
+- `version` - API version (e.g., "1.0")
+- `meeting_id` - The meeting ID provided during meeting creation
+- `internal_meeting_id` - The internal meeting ID used by BigBlueButton
+- `data` - Object containing all analytics data (see below)
 
+**Data object structure:**
+- `metadata` - Meeting metadata including:
+  - `analytics_callback_url` - The callback URL that was configured
+  - `is_breakout` - Whether this was a breakout room ("true"/"false")
+  - `meeting_name` - The name of the meeting
+  - Additional custom metadata fields passed during meeting creation
+- `duration` - Total meeting duration in seconds
+- `start` - Meeting start timestamp (ISO 8601 format)
+- `finish` - Meeting end timestamp (ISO 8601 format)
+- `attendees` - Array of attendee objects, each containing:
+  - `ext_user_id` - External user ID
+  - `name` - User's display name
+  - `moderator` - Boolean indicating if user was a moderator
+  - `joins` - Array of join timestamps
+  - `leaves` - Array of leave timestamps
+  - `duration` - Total time user spent in meeting (seconds)
+  - `recent_talking_time` - Recent talking activity
+  - `engagement` - Object with engagement metrics:
+    - `chats` - Number of chat messages sent
+    - `talks` - Number of talk events
+    - `raisehand` - Number of times hand was raised
+    - `emojis` - Number of emoji reactions
+    - `poll_votes` - Number of poll votes cast
+    - `talk_time` - Total talk time in seconds
+  - `sessions` - Array of session objects with detailed join/leave events
+- `files` - Array of presentation files used during the meeting
+- `polls` - Array of poll objects with poll data and results
+
+**Example payload:**
+
+```json
+{
+  "version": "1.0",
+  "meeting_id": "random-1397955",
+  "internal_meeting_id": "82de1f45d28e38b6ab1e304aa39bfece5700cb64-1769423218203",
+  "data": {
+    "metadata": {
+      "analytics_callback_url": "https://myapp.example.com/analytics-callback",
+      "is_breakout": "false",
+      "meeting_name": "My Meeting"
+    },
+    "duration": 16,
+    "start": "2026-01-26T11:26:58.000+01:00",
+    "finish": "2026-01-26T11:27:14.000+01:00",
+    "attendees": [
+      {
+        "ext_user_id": "w_vi6djg93icce",
+        "name": "John Doe",
+        "moderator": true,
+        "joins": ["2026-01-26T11:27:02.000+01:00"],
+        "leaves": ["2026-01-26T11:27:14.000+01:00"],
+        "duration": 12,
+        "engagement": {
+          "chats": 1,
+          "talks": 0,
+          "raisehand": 0,
+          "emojis": 0,
+          "poll_votes": 0,
+          "talk_time": 0
+        }
+      }
+    ],
+    "files": ["presentation.pdf"],
+    "polls": []
+  }
+}
 ```
-https://myapp.example.com/callback?meetingID=test01&recordingmarks=true
-```
-
-Another param is the `meetingEndedURL` create param. This create param is a callback to indicate the meeting has ended. This is a duplicate of the endCallbackUrl meta param. We have this separate as we want this param to stay on the server and not propagated to client and recordings. Can be used by scalelite to be notified right away when meeting ends. The meta callback url can be used to inform third parties.
 
 #### Recording ready callback URL
 
@@ -559,11 +795,118 @@ There is a XML response for this call only when the `redirect` parameter is set 
 </response>
 ```
 
-See [Passing user metadata to the client on join](/administration/customize/#passing-user-metadata-to-the-client-on-join) for additional `join` parameters that can override default settings for the user.
+#### User metadata parameters
+
+Any `join` parameter whose name starts with `userdata-` is accepted and stored as metadata of that user, the per-user counterpart of the `meta_` parameters of [`create`](#get-post-create). The name after the prefix must not contain another `-`, or bbb-web drops the parameter; `getJoinUrl` additionally only forwards names made of letters, digits, `_` and `.`. The value is kept with the user for the lifetime of the meeting and is:
+
+- delivered to that user's HTML5 client when it loads, where the `bbb_` parameters listed below change the look and default behaviour of the client for that user only;
+- available to bbb-apps-akka, which enforces the recording parameters on the server side;
+- written to the recording events (the `userdata` attribute of `ParticipantJoinEvent` in `events.xml`), where recording processing scripts can read it;
+- inherited by the user's breakout room sessions: a `userdata-` parameter passed on the parent room join also applies in the breakout rooms, unless the breakout join URL sets the same parameter explicitly.
+
+The `bbb_` prefix, that is every `userdata-bbb_*` parameter, is reserved for BigBlueButton. Integrations that attach their own per-user data must use their own prefix (for example `userdata-myapp_cohort=2026A`); such parameters are stored and passed along unchanged, and the client ignores them.
+
+Values are URL encoded. The client parses each value as JSON where possible and otherwise keeps it as a string, so booleans are written `true` or `false`, and lists are JSON arrays with double quotes: `["draw","text"]` is passed as `userdata-bbb_presenter_tools=%5B%22draw%22%2C%22text%22%5D`.
+
+A value of the wrong type is ignored and the default applies: a boolean parameter only accepts `true` or `false` (in any letter case) and `1` or `0`, so `yes` or an empty value fall back to the default, and a list parameter only accepts a list of text values, so `draw,text` and `[draw,text]` fall back as well. Lists written with single quotes (`['draw','text']`), as older versions of this documentation showed, are still read. The client logs a warning with the name of each parameter it ignores. This is how the client reads them: `userdata-bbb_record_permission` and `userdata-bbb_record_video` are also read by the server, which has no such fallback, so send only `true` or `false` in those; apart from `1` and `0`, the client reads any other value there as `false`.
+
+Each parameter overrides one default of the client's `settings.yml`, named in the **Default** column; the same key can be changed for the whole server in `/etc/bigbluebutton/bbb-html5.yml` (see [Configuration Files](/administration/configuration-files)).
+
+[`getJoinUrl`](#get-post-getjoinurl) forwards `userdata-` parameters into the new session it creates. Moderators can pass any of them, except inside a breakout room; for viewers, and for everyone in a breakout room, the parameters named in `getJoinUrlUserdataBlocklist` in `bbb-web.properties` are dropped (by default the recording, transparent listen-only and whiteboard tool parameters). Set the list to `all` to drop every `userdata-` parameter in those cases.
+
+Tools for experimenting:
+
+- [API Mate](https://bigbluebutton.github.io/api-mate/) builds `join` URLs with user metadata interactively; `sudo bbb-conf --secret` prints a link that opens it with your server and secret filled in.
+- A URL encoder such as [this one](https://meyerweb.com/eric/tools/dencoder/) helps with values that need encoding, like CSS or JSON arrays.
+
+##### Application parameters
+
+| Parameter | Description | Default |
+| --- | --- | --- |
+| `userdata-bbb_auto_join_audio` | If `false`, the audio prompt (microphone or listen only) does not open when the client loads; the user joins audio later from the actions bar. | `true` (`public.app.autoJoin`) |
+| `userdata-bbb_client_title` | Text used as the browser tab title. | `BigBlueButton` (`public.app.clientTitle`) |
+| `userdata-bbb_force_listen_only` | If `true`, the user can only join audio in listen-only mode; the microphone option is hidden. Moderators are not affected. | `false` (`public.app.forceListenOnly`) |
+| `userdata-bbb_listen_only_mode` | If `false`, the listen-only option is removed from the audio prompt, so the user must join with a microphone. Only read when the meeting's audio bridge (`audioBridge`, default `livekit`) is `bbb-webrtc-sfu`; with `livekit` the listen-only option is not offered anyway, unless `bbb_force_listen_only` forces it, because users join through a muted microphone connection instead. | `true` (`public.app.listenOnlyMode`) |
+| `userdata-bbb_skip_check_audio` | If `true`, the echo test is skipped when the user joins with a microphone. | `false` (`public.app.skipCheck`) |
+| `userdata-bbb_skip_check_audio_on_first_join` | If `true`, the echo test is skipped the first time the user joins with a microphone in a session; it is shown again if the user leaves and rejoins audio. No effect when `bbb_skip_check_audio` is `true`. Added in 2.3. | `false` (`public.app.skipCheckOnJoin`) |
+| `userdata-bbb_skip_echotest_if_previous_device` | If `true`, the echo test is skipped when the browser has stored working input and output devices from an earlier session. Ignored on mobile devices. Added in 3.0. | `false` (`public.app.skipEchoTestIfPreviousDevice`) |
+| `userdata-bbb_override_default_locale` | Locale code (for example `de`) to use instead of the browser's preferred language. Added in 2.3. | none |
+| `userdata-bbb_direct_leave_button` | If `false`, the leave button is removed from the navigation bar and the user leaves through the options menu instead. Added in 2.7. | `true` (`public.app.defaultSettings.application.directLeaveButton`) |
+| `userdata-bbb_show_session_details_on_join` | If `true`, the session details window opens when the user joins. Added in 3.0. | `false` (`public.layout.showSessionDetailsOnJoin`) |
+| `userdata-bbb_show_animations_default` | If `false`, the animations setting (reactions, whiteboard toolbar fading and the like) starts turned off for the user. | `true` (`public.app.defaultSettings.application.animations`) |
+| `userdata-bbb_record_permission` | `true` lets the user start and stop the recording whatever their role; `false` prevents it even for a moderator. Checked by the client and enforced by bbb-apps-akka; the meeting must allow it (`allowStartStopRecording`). Added in 3.0. | none: moderators may record |
+| `userdata-bbb_record_permission_tooltip` | Text shown as the tooltip of the recording indicator for a user who is not allowed to record. Added in 3.0. | none |
+
+##### Branding parameters
+
+| Parameter | Description | Default |
+| --- | --- | --- |
+| `userdata-bbb_display_branding_area` | If `false`, the branding area (the logo in the sidebar navigation) is hidden. | `true` (`public.app.branding.displayBrandingArea`) |
+
+##### Shortcut parameters
+
+| Parameter | Description | Default |
+| --- | --- | --- |
+| `userdata-bbb_shortcuts` | JSON array of the keyboard shortcuts that stay enabled, by their name in `public.app.shortcuts`: `openOptions`, `toggleUserList`, `openLeaveMenu`, `toggleMute`, `joinAudio`, `leaveAudio`, `togglePublicChat`, `hidePrivateChat`, `closePrivateChat`, `raiseHand`, `openActions`, `openDebugWindow`. Shortcuts not listed are disabled; `%5B%5D` (an empty array) disables them all. | all shortcuts in `public.app.shortcuts` |
+| `userdata-bbb_show_shortcuts_in_tooltips` | If `false`, the tooltips of the buttons that have a keyboard shortcut do not show it (e.g. "Mute (Alt + M)"). The shortcut is never shown on mobile devices, nor for shortcuts disabled through `bbb_shortcuts`. Added in 4.0.5. | `true` (`public.app.showShortcutsInTooltips`) |
+
+##### Media parameters
+
+| Parameter | Description | Default |
+| --- | --- | --- |
+| `userdata-bbb_auto_share_webcam` | If `true`, the webcam sharing dialog opens automatically when the client loads, together with the audio prompt when that opens too. No effect when `bbb_enable_video` is `false`. | `false` (`public.kurento.autoShareWebcam`) |
+| `userdata-bbb_preferred_camera_profile` | Id of the camera profile preselected in the webcam dialog, out of `public.kurento.cameraProfiles` (for example `low`, `medium`, `high`). | the profile marked `default` (`medium`) |
+| `userdata-bbb_enable_video` | If `false`, the webcam sharing button is hidden and the user cannot share a webcam. | `true` (`public.kurento.enableVideo`) |
+| `userdata-bbb_record_video` | If `false`, the user's webcam is not recorded. Enforced by bbb-apps-akka. | `true` |
+| `userdata-bbb_skip_video_preview` | If `true`, the webcam preview dialog is skipped and sharing starts right away. | `false` (`public.kurento.skipVideoPreview`) |
+| `userdata-bbb_skip_video_preview_on_first_join` | If `true`, the webcam preview dialog is skipped the first time the user shares a webcam in a session; it is shown again on later shares. Added in 2.3. | `false` (`public.kurento.skipVideoPreviewOnFirstJoin`) |
+| `userdata-bbb_skip_video_preview_if_previous_device` | If `true`, the webcam preview dialog is skipped when the browser has a stored camera from an earlier session. Added in 3.0. | `false` (`public.kurento.skipVideoPreviewIfPreviousDevice`) |
+| `userdata-bbb_mirror_own_webcam` | If `false`, the user sees their own webcam unmirrored. Does not change what other users see. | `true` (`public.app.mirrorOwnWebcam`) |
+| `userdata-bbb_transparent_listen_only` | If `false`, listen-only users get a receive-only audio connection instead of a muted microphone connection that can be unmuted without rejoining. Only read when the meeting's audio bridge is `bbb-webrtc-sfu`; the `livekit` bridge always works this way. | `true` (`public.media.transparentListenOnly`) |
+| `userdata-bbb_transcription_provider` | Speech-to-text provider for live captions: `webspeech` (speech recognition in the browser) or the name of the server-side provider the transcription service is set up for, such as `gladia` or `vosk` (see [Enable live captions](/administration/customize#enable-live-captions)). Added in 3.0. | `webspeech` (`public.app.audioCaptions.provider`) |
+
+##### Presentation parameters
+
+| Parameter | Description | Default |
+| --- | --- | --- |
+| `userdata-bbb_force_restore_presentation_on_new_events` | If `false`, a presentation the user has minimized stays minimized when the presenter changes slide, zooms or draws; if `true`, it is restored on such events. | `true` (`public.presentation.restoreOnUpdate`) |
+
+##### Whiteboard parameters
+
+| Parameter | Description | Default |
+| --- | --- | --- |
+| `userdata-bbb_multi_user_pen_only` | If `true`, a user who is neither moderator nor presenter only gets the pen tool (plus the hand tool when viewers may pan) when the whiteboard is in multi-user mode. | `false` (`public.whiteboard.toolbar.multiUserPenOnly`) |
+| `userdata-bbb_presenter_tools` | JSON array of the toolbar items available to the user while they are presenter. The ids are the ones listed under `public.whiteboard.toolbar.presenterTools`: `select`, `hand`, `draw`, `eraser`, `arrow`, `text`, `note`, `rectangle`, `ellipse`, `diamond`, `triangle`, `trapezoid`, `rhombus`, `hexagon`, `cloud`, `star`, `oval`, `x-box`, `check-box`, `arrow-left`, `arrow-up`, `arrow-down`, `arrow-right`, `line`, `frame`, `highlight`, `delete-selected-items`, `more` and `actions`. | all (`public.whiteboard.toolbar.presenterTools`) |
+| `userdata-bbb_multi_user_tools` | Same as `bbb_presenter_tools`, for a user who is neither moderator nor presenter while the whiteboard is in multi-user mode. | all (`public.whiteboard.toolbar.multiUserTools`) |
+| `userdata-bbb_initial_selected_tool` | Id of the tool selected when the user's whiteboard first loads. Accepts the tool and geometric shape ids listed under `bbb_presenter_tools`, except `more`, `actions` and `delete-selected-items`. Invalid or unavailable values use the configured initial tool, then `draw`, then the first available selectable tool. If none is available, no drawing tool is selected. Tool restrictions still apply. A valid saved selection takes priority on reload; the user can pick another tool at any time. Added in 3.0. | `draw` (`public.whiteboard.toolbar.initialSelectedTool`) |
+
+##### Theming and styling parameters
+
+| Parameter | Description | Default |
+| --- | --- | --- |
+| `userdata-bbb_custom_style` | URL-encoded CSS applied to the client for this user. See [Changing the background color of the HTML client](/administration/customize#changing-the-background-color-of-the-html-client) for an example. | none |
+| `userdata-bbb_custom_style_url` | URL of a stylesheet loaded into the client for this user. | none (`public.app.customStyleUrl`) |
+| `userdata-bbb_prefer_dark_theme` | `true` starts the client in dark mode, `false` in light mode. Takes precedence over the configured default and over the operating system preference that `public.app.darkTheme.autoDetectFromSystem` follows. Added in 3.0. | `false` (`public.app.defaultSettings.application.darkTheme`) |
+
+##### Layout parameters
+
+| Parameter | Description | Default |
+| --- | --- | --- |
+| `userdata-bbb_hide_presentation_on_join` | If `true`, the presentation area starts minimized; the user can restore it. Added in 2.6. | `false` (`public.layout.hidePresentationOnJoin`) |
+| `userdata-bbb_show_participants_on_login` | If `true`, the user list panel is open when the user joins. Takes precedence over `bbb_show_public_chat_on_login`. | `false` (`public.layout.showParticipantsOnLogin`) |
+| `userdata-bbb_show_public_chat_on_login` | If `false`, the public chat panel is closed when the user joins. This does not disable chat. | `true` (the opposite of `public.chat.startClosed`) |
+| `userdata-bbb_hide_nav_bar` | If `true`, the navigation bar (the top of the client) is not shown. Added in 2.4. | `false` |
+| `userdata-bbb_hide_actions_bar` | If `true`, the actions bar (the bottom of the client) is not shown. Added in 2.4. | `false` |
+| `userdata-bbb_default_layout` | Layout the client starts in: `UNIFIED_LAYOUT`, `CAMERAS_ONLY`, `PRESENTATION_ONLY`, `PARTICIPANTS_AND_CHAT_ONLY` or `MEDIA_ONLY`. The `enforceLayout` join parameter takes precedence; without either, the meeting layout (`meetingLayout` on `create`, else `defaultMeetingLayout`) is used. Added in 3.0. | none |
+| `userdata-bbb_hide_notifications` | If `true`, all notification toasts are suppressed. Added in 3.0. | `false` |
+| `userdata-bbb_hide_controls` | If `true`, hides the actions bar and the top row of the navigation bar (sidebar toggle, meeting title, connection indicator, leave button) while keeping the row with the talking indicator and the timer. Added in 3.0. | `false` |
+| `userdata-bbb_hide_sidebar_navigation` | If `true`, the sidebar navigation column and the sidebar content panel are closed when the user joins. Added in 4.0. | `false` |
 
 ### `POST` insertDocument
 
 This endpoint insert one or more documents into a running meeting via API call.
+
+The documents are downloaded and converted in the background: a `SUCCESS` response means the request was accepted, not that the documents are already available in the meeting. A document that is refused (for its type, for its size or by the virus scan) or that fails to convert is reported in the meeting, where the presenter sees why it is missing, and in the server log, not in the API response. A document that can't be downloaded, and, when the server is overloaded, one dropped because the background download pool is saturated, are only written to the server log. The same applies to presentations pre-uploaded through the `create` call (`preUploadedPresentation` or a request body with a `presentation` module).
 
 **Resource URL:**
 
@@ -611,7 +954,43 @@ curl -s -X POST "https://{your-host}/bigbluebutton/api/insertDocument?meetingID=
 </modules>'
 ```
 
-There is also the possibility of passing the removable and downloadable variables inside the payload, they go in the `document` tag as already demonstrated. The way it works is exactly the same as in the [(POST) create endpoint](#pre-upload-slides)
+There is also the possibility of passing the removable, downloadable and current variables inside the payload, they go in the `document` tag as already demonstrated. The way it works is exactly the same as in the [(POST) create endpoint](#pre-upload-slides)
+
+**Example Response:**
+
+```xml
+<response>
+  <returncode>SUCCESS</returncode>
+  <message>Presentation is being uploaded</message>
+</response>
+```
+
+When the request carries more than `maxPresentationsPerRequest` documents (10 by default), only that many are uploaded: the first document with `current="true"`, if there is one, and then the others in the order they appear in the request. The `returncode` is still `SUCCESS`, and the response adds the `messageKey` `documentsDropped`, with a `message` saying how many documents were accepted. All document URLs are checked before the limit is applied, so a malformed URL fails the call with `invalidPresentationUrl` even when its document would not have been uploaded.
+
+**Errors:**
+
+In addition to the standard BigBlueButton checksum and validation errors, this API call can return the following errors in `<messageKey>` when returncode is FAILED:
+
+notFound
+: No meeting with the given meeting ID was found.
+
+malformedXml
+: The request body is not well-formed XML.
+
+invalidPresentationUrl
+: A document URL is not valid URI syntax.
+
+invalidFilename
+: A document's filename is invalid, or no filename can be derived from its URL: the URL is not absolute (for example `url="notaurl"`), or the document has no `filename` and the URL path does not end in a name with an extension. No document from the request is uploaded.
+
+presentationDisabled
+: The presentation feature is disabled for the meeting.
+
+noDocuments
+: The request body has no `presentation` module, or the module has no document with a `url` or `name`.
+
+rateLimitExceeded
+: The meeting has made more `insertDocument` calls than `insertDocumentMaxRequests` allows within the window; see [Limit `insertDocument` API calls](/administration/customize#limit-insertdocument-api-calls). Only calls that pass the checks above count towards this limit, but once it is reached every call is refused with this error, before its body is read.
 
 ### `GET` `POST` isMeetingRunning
 
@@ -644,7 +1023,7 @@ running can be “true” or “false” that signals whether a meeting with thi
 
 ### `GET` `POST` end
 
-Use this to forcibly end a meeting and kick all participants out of the meeting.
+Use this to forcibly end a meeting and kick all participants out of the meeting. Ending a meeting also ends all of its breakout rooms, including the ones created through `create` with `isBreakout=true`.
 
 **Resource URL:**
 
@@ -837,7 +1216,7 @@ http&#58;//yourserver.com/bigbluebutton/api/getMeetings?checksum=1234
 
 ### `GET` getRecordings
 
-Retrieves the recordings that are available for playback for a given meetingID (or set of meeting IDs). Support for pagination was added in 2.6.
+Retrieves the recordings that are available for playback for a given meetingID (or set of meeting IDs). Support for pagination was added in 2.6. As of 2.7 when pagination is enabled for the response, through the use of the limit and/or offset parameters, the total number of recordings that match the provided criteria will be returned via the `totalElements` tag.
 
 **Resource URL:**
 
@@ -947,6 +1326,18 @@ Here the `getRecordings` API call returned back two recordings for the meetingID
          </playback>
       </recording>
    </recordings>
+</response>
+```
+
+**Example Paginated Response:**
+
+```xml
+<response>
+    <returncode>SUCCESS</returncode>
+    <recordings>
+        ...
+    </recordings>
+    <totalElements>3</totalElements>
 </response>
 ```
 
@@ -1222,9 +1613,68 @@ Missing parameter error
 ```
 
 
+### `GET` `POST` getRecordingProcessingInfo
+
+Tells whether this server still has recordings to process. Before a server is taken out of service (to scale in a load-balanced pool, to replace it, or for an OS upgrade), every recording on it has to finish processing: the raw data of a recording still in the pipeline is lost with the server. This call summarizes the recording pipeline, from a recorded meeting that has ended but hasn't been picked up yet to the last publish step.
+
+**Resource URL:**
+
+http&#58;//yourserver.com/bigbluebutton/api/getRecordingProcessingInfo?checksum=[checksum]
+
+**Parameters:**
+
+None. The checksum is computed over the call name and an empty query string.
+
+**Example Requests:**
+
+http&#58;//yourserver.com/bigbluebutton/api/getRecordingProcessingInfo?checksum=1234
+
+**Example Response:**
+
+```xml
+<response>
+  <returncode>SUCCESS</returncode>
+  <processing>true</processing>
+  <queuedCount>2</queuedCount>
+  <runningCount>1</runningCount>
+  <failedCount>1</failedCount>
+  <oldestQueuedTime>1763035200000</oldestQueuedTime>
+  <oldestRunningTime>1763038800000</oldestRunningTime>
+</response>
+```
+
+| Element | Meaning |
+| :--- | :--- |
+| `processing` | `true` while `queuedCount` or `runningCount` is above 0. Failed recordings don't keep it `true`. |
+| `queuedCount` | Recordings with work waiting: a recorded meeting that has ended but hasn't been picked up for archiving yet, a job waiting in a queue for its next step, a caption track upload that hasn't been processed yet, or the events of an ended meeting created with `meetingKeepEvents=true` that are still to be kept. |
+| `runningCount` | Recordings with a step running now (archive, sanity, events, captions, process or publish). This includes the post-archive, post-process and post-publish scripts, which run inside those steps. |
+| `failedCount` | Recordings stopped at a failed step that haven't been rebuilt (`bbb-record --rebuild`) or removed (`bbb-record --delete`) since. They never finish on their own, and taking the server out of service loses their raw data. `deleteRecordings` doesn't remove the marker of a failed step, so a recording deleted through the API still counts. |
+| `oldestQueuedTime` | When the oldest queued work was queued, in milliseconds since the epoch like `createTime`. Left out when `queuedCount` is 0. Only the recordings that `queuedCount` counts are included: a recording counted as running isn't, even when it also has older work queued. It helps tell a busy server from a stuck one, for example one where `bbb-rap-resque-worker` or `bbb-rap-archive-worker` is stopped: work that has waited much longer than processing normally takes is a reason to look at the server. A job queued by a BigBlueButton older than 4.0.5 doesn't record when it was queued; the recording's start time stands in for it, which is earlier. |
+| `oldestRunningTime` | When the oldest running step started, in milliseconds since the epoch. Left out when `runningCount` is 0. A step that has run much longer than processing normally takes may be stuck, for example because its worker was killed (see below). If the time a step started can't be read, the recording's start time stands in for it. |
+
+The counts are of recordings (record IDs), not jobs: a recording whose presentation and video formats are both queued counts once, and a recording with one step running and another one queued counts as running. A failed recording that has work queued or running again, after a rebuild for example, counts as queued or running.
+
+If the server can't read the state of its recordings, for example because Redis can't be reached or the recording status directory (`/var/bigbluebutton/recording/status/recorded`) is missing, the call fails with the `messageKey` `recordingStatusUnavailable` rather than answer `processing=false`. When Redis can't be reached, that answer comes only after the Redis client's command timeout, about a minute. A caller that gives up sooner gets no answer, and should treat that as unknown too, never as `processing=false`.
+
+To take a server out of service:
+
+1. Stop sending new meetings to it, for example by disabling it in Scalelite.
+2. Wait until `getMeetings` returns no meetings. bbb-web hands an ended recorded meeting to the recording pipeline before it drops the meeting from `getMeetings`, so this call sees the recording as soon as the meeting is gone, unless bbb-web couldn't write the marker that hands it over (see below).
+3. Wait until `processing` is `false`, and confirm it with a second call a few seconds later: one call can miss a job that a worker is taking from its queue. No call sees that job if the worker stops at that moment (see below). If `oldestQueuedTime` or `oldestRunningTime` is older than processing normally takes, the pipeline may be stuck: look at the server rather than wait. Processing work queued behind a long recording, with a single processing worker, can also make it old.
+4. If `failedCount` is above 0, decide for each failed recording whether to rebuild it (`bbb-record --rebuild`) or accept losing it. The call doesn't name them: `ls /var/bigbluebutton/recording/status/*/*.fail` lists the markers of the failed steps, each named after its record ID.
+
+What the call doesn't cover:
+
+- Post-script results. A failed post-script, such as the transfer to Scalelite, is only logged, so a recording whose transfer failed counts as done.
+- A job interrupted because its worker (`bbb-rap-archive-worker` for archive steps, `bbb-rap-resque-worker` for the others) was stopped or killed while it ran, or as it took the job from its queue. When the worker is stopped or restarted, Resque moves the running job to its failed jobs without the marker of a failed step, and the recording then counts as neither running nor failed. When the worker is killed, the recording keeps counting as running, `processing` stays `true` and `oldestRunningTime` keeps getting older, until Resque removes the dead worker. Resque does that only once the dead worker's last heartbeat is more than 5 minutes old, and only when a worker starts or another recording step succeeds. On a server with nothing else to process, restart that worker once those 5 minutes have passed; the recording then counts as neither running nor failed too. A job lost as the worker took it from its queue counts nowhere either. Don't stop or restart either worker while a server drains.
+- A failed events step, for a meeting created with `meetingKeepEvents=true`. Unlike the other steps, it leaves no marker of a failed step, so its meeting then counts as neither running nor failed.
+- A recorded meeting whose marker bbb-web couldn't write when the meeting ended (it logs the error). Its recording is never handed to the pipeline, so it counts nowhere.
+- Workers that use another Redis than bbb-web does (`redis_workers_host` in the recording configuration). The call reads the queues from the Redis that `bbb-web.properties` sets.
+- Meetings that are still running: `getMeetings` lists them.
+
 ### `GET` sendChatMessage
 
-This call enables you to send a message to the public chat of a running meeting.
+This call enables you to send a message to the public chat of a running meeting. Messages are rendered as plain text: any special characters are escaped before the message is displayed, and HTML or Markdown formatting is not applied.
 
 <i>Added:</i> 3.0
 
@@ -1252,13 +1702,56 @@ http&#58;//yourserver.com/bigbluebutton/api/sendChatMessage?meetingID=test01&mes
 </response>
 ```
 
-### `GET` getJoinUrl
+**Errors**
+
+In addition to the standard BigBlueButton checksum error, this API call can return the following errors in `<messageKey>` when returncode is FAILED:
+
+missingParamMeetingID
+: The required `meetingID` parameter is missing or empty.
+
+missingParamMessage
+: The required `message` parameter is missing.
+
+sizeError
+: A parameter is outside its allowed length: `message` must be between 1 and 500 characters, `meetingID` between 2 and 256 characters, and `userName` at most 255 characters.
+
+validationError
+: The `meetingID` contains invalid characters (it must not contain a comma).
+
+meetingNotFound
+: No running meeting matches the provided `meetingID`. The meeting must be running (created and not yet ended) — the message cannot be queued for a future meeting.
+
+## Internal API calls
+
+Alongside the integration API described above, BigBlueButton exposes a small set of endpoints that exist **only to serve the BigBlueButton HTML5 client** while a user is inside a live meeting. They are documented here so their behaviour is discoverable, but they are **not part of the stable third-party integration contract**.
+
+The most important difference is how they are authenticated. The integration API described in [API Security Model](#api-security-model) is authenticated with a `checksum` derived from the shared secret, and calls are made server-to-server. Internal calls are instead authenticated with a per-user **`sessionToken`**:
+
+- A `sessionToken` is generated by the [`join`](#get-join) call. It is returned to (and only known by) the browser that joined the meeting.
+- It identifies a single user session; the server resolves the meeting, user, and role from it. There is no `checksum`, and the shared secret is not involved.
+- It is **not** available to front-ends (Greenlight, Moodle, …) or to load balancers (Scalelite, b3scale, …) that sit in front of BigBlueButton, because those components never see the session token — only the client does.
+
+Because of this, you should treat these endpoints as implementation details of the client:
+
+- Do not build integrations or load-balancing logic on top of them.
+- Their parameters, responses, and existence may change between releases without notice and without a deprecation cycle.
+- Requests without a valid, still-active session token are rejected.
+
+:::note
+This section was added in response to [issue #24212](https://github.com/bigbluebutton/bigbluebutton/issues/24212), which asked for `getJoinUrl` (and endpoints like it) to be clearly marked as internal rather than presented next to the integration API.
+:::
+
+The internal endpoints currently exposed by `bbb-web` are `getJoinUrl`, `stuns`, `signOut` and `learningDashboard`, described below. Note that a few other client-facing endpoints exist outside this controller (for example the presentation upload/download routes under `/bigbluebutton/presentation/...`) and are likewise not part of the integration API.
+
+### `GET` `POST` getJoinUrl
 
 The `getJoinUrl` endpoint generates a new `/join` URL that can be used to create a new session for an existing user. By associating the new session token with the same user ID, all sessions will appear as the same user in the user list, ensuring accurate user counts. Users can also customize the new session’s layout and user data parameters, allowing flexible control over the session’s environment and functionality.
 
 This is particularly useful for hybrid environments where multiple screens in the same room each require a distinct session with different layouts.
 
 It also facilitates seamless user session transfers to another device. For example, a mobile device can scan a QR code displayed on a computer, instantly migrating the user’s session from one device to another.
+
+The caller must present the `sessionToken` of an existing, still-active session; the resulting `/join` URL carries a valid `checksum` and can then be opened directly by the browser. The checksum uses the strongest algorithm listed in `supportedChecksumAlgorithms`.
 
 **Resource URL:**
 
@@ -1272,7 +1765,7 @@ http&#58;//yourserver.com/bigbluebutton/api/getJoinUrl?[parameters]
 
 **Example Requests:**
 
-https://bbb30.bbb.imdt.dev/bigbluebutton/api/getJoinUrl?sessionToken=xyn1fbqlrhug1j6z&enforceLayout=PRESENTATION_ONLY&sessionName=Presentation%20session&userdata-bbb_client_title=Presentation%20client
+https://yourserver.com/bigbluebutton/api/getJoinUrl?sessionToken=xyn1fbqlrhug1j6z&enforceLayout=PRESENTATION_ONLY&sessionName=Presentation%20session&userdata-bbb_client_title=Presentation%20client
 
 **Example Response:**
 
@@ -1281,7 +1774,110 @@ https://bbb30.bbb.imdt.dev/bigbluebutton/api/getJoinUrl?sessionToken=xyn1fbqlrhu
     "response": {
         "returncode": "SUCCESS",
         "message": "Join URL provided successfully.",
-        "url": "https://bbb30.bbb.imdt.dev/bigbluebutton/api/join?&redirect=true&existingUserID=w_t18rn7uc1wjm&role=MODERATOR&userdata-bbb_client_title=Presentation+client&sessionName=Presentation+session&fullName=teacher%2B1&meetingID=random-7653737&enforceLayout=PRESENTATION_ONLY&checksum=135f230a2339b9485d91a3e87b1a22420ca57e8b"
+        "url": "https://yourserver.com/bigbluebutton/api/join?&redirect=true&existingUserID=w_t18rn7uc1wjm&role=MODERATOR&userdata-bbb_client_title=Presentation+client&sessionName=Presentation+session&fullName=teacher%2B1&meetingID=random-7653737&enforceLayout=PRESENTATION_ONLY&checksum=135f230a2339b9485d91a3e87b1a22420ca57e8b"
+    }
+}
+```
+
+### `GET` `POST` stuns
+
+The `stuns` endpoint returns the STUN/TURN server configuration and remote ICE candidates that the client needs to establish its WebRTC media connections (audio, webcam, screenshare). The meeting is resolved from the session, so no `meetingID` is passed.
+
+**Resource URL:**
+
+http&#58;//yourserver.com/bigbluebutton/api/stuns?[parameters]
+
+**Parameters:**
+
+```mdx-code-block
+<APITableComponent data={stunsTableData}/>
+```
+
+**Example Requests:**
+
+https://yourserver.com/bigbluebutton/api/stuns?sessionToken=xyn1fbqlrhug1j6z
+
+**Example Response:**
+
+```json
+{
+    "stunServers": [
+        { "url": "stun:stun.example.com:3478" }
+    ],
+    "turnServers": [
+        {
+            "username": "1699999999:bbb",
+            "password": "somegeneratedcredential",
+            "url": "turns:turn.example.com:443?transport=tcp",
+            "ttl": 86400
+        }
+    ],
+    "remoteIceCandidates": []
+}
+```
+
+When the session token is missing or invalid the endpoint responds with a failure payload instead:
+
+```json
+{
+    "returncode": "FAILED",
+    "message": "Could not find conference.",
+    "logoutURL": "https://yourserver.com/"
+}
+```
+
+### `GET` `POST` signOut
+
+The `signOut` endpoint invalidates a user session when the client leaves the meeting. It removes the server-side user session associated with the supplied `sessionToken`. It always responds with success, whether or not a matching session was found.
+
+**Resource URL:**
+
+http&#58;//yourserver.com/bigbluebutton/api/signOut?[parameters]
+
+**Parameters:**
+
+```mdx-code-block
+<APITableComponent data={signOutTableData}/>
+```
+
+**Example Requests:**
+
+https://yourserver.com/bigbluebutton/api/signOut?sessionToken=xyn1fbqlrhug1j6z
+
+**Example Response:**
+
+```xml
+<response>
+    <returncode>SUCCESS</returncode>
+</response>
+```
+
+### `GET` `POST` learningDashboard
+
+The `learningDashboard` endpoint returns the [Learning Analytics Dashboard](#learning-analytics-dashboard-callback-url) data for the session's meeting. Access is restricted: the session must belong to a user with the `MODERATOR` role, the meeting must be running, and the `learningDashboard` feature must not be listed in the meeting's `disabledFeatures`. The `data` field contains the dashboard's JSON document serialized as a string.
+
+**Resource URL:**
+
+http&#58;//yourserver.com/bigbluebutton/api/learningDashboard?[parameters]
+
+**Parameters:**
+
+```mdx-code-block
+<APITableComponent data={learningDashboardTableData}/>
+```
+
+**Example Requests:**
+
+https://yourserver.com/bigbluebutton/api/learningDashboard?sessionToken=xyn1fbqlrhug1j6z
+
+**Example Response:**
+
+```json
+{
+    "response": {
+        "returncode": "SUCCESS",
+        "data": "{ ...learning dashboard data as a JSON-encoded string... }",
+        "sessionToken": "xyn1fbqlrhug1j6z"
     }
 }
 ```
@@ -1306,7 +1902,7 @@ See the following [bigbluebutton-api-ruby](https://github.com/mconf/bigbluebutto
 
 ### Testing API Calls with API Mate
 
-To help you create/test valid API calls against your BigBlueButton server, use the excellent [API Mate](http://mconf.github.io/api-mate/) to interactively create API calls. API Mate generates the checksums within the browser (no server component needed) so you can use it to test API calls against a local BigBlueButton server.
+To help you create/test valid API calls against your BigBlueButton server, use the excellent [API Mate](https://bigbluebutton.github.io/api-mate/) to interactively create API calls. API Mate generates the checksums within the browser (no server component needed) so you can use it to test API calls against a local BigBlueButton server.
 
 If you're developing new API calls or adding parameters on API calls, you can still use the API Mate to test them. Just scroll the page down or type "custom" in the parameter filter and you'll see the inputs where you can add custom API calls or user metadata. New API calls will appear in the list of API links and new parameters will be added to all the API links.
 
@@ -1363,7 +1959,6 @@ For example, the application may be able to register a URL that BigBlueButton wo
   - .jpeg
   - .png
   - .webp
-  - .svg
 
 #### Text Files
 
@@ -1372,4 +1967,4 @@ For example, the application may be able to register a URL that BigBlueButton wo
 - Plain Text:
   - .txt
 
-All these valid formats are also present in a list in the [back-end](https://github.com/bigbluebutton/bigbluebutton/blob/v2.7.10/bbb-common-web/src/main/java/org/bigbluebutton/presentation/MimeTypeUtils.java#L28-L47) and in the [front-end](https://github.com/bigbluebutton/bigbluebutton/blob/v2.7.10/bigbluebutton-html5/private/config/settings.yml#L824-L862) if more details are needed.
+All these valid formats are also present in the `EXTENSIONS_MIME` map of the [back-end](https://github.com/bigbluebutton/bigbluebutton/blob/v4.0.x-release/bbb-common-web/src/main/java/org/bigbluebutton/presentation/MimeTypeUtils.java) and under `uploadValidMimeTypes` in the [front-end](https://github.com/bigbluebutton/bigbluebutton/blob/v4.0.x-release/bigbluebutton-html5/private/config/settings.yml) if more details are needed.

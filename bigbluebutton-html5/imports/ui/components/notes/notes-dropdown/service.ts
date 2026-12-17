@@ -1,10 +1,13 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import Auth from '/imports/ui/services/auth';
-import PresentationUploaderService from '/imports/ui/components/presentation/presentation-uploader/service';
+import PresentationUploaderService from '/imports/ui/components/actions-bar/media-area/media-sharing/presentation/service';
 import { uniqueId } from '/imports/utils/string-utils';
-import PadsService from '/imports/ui/components/pads/pads-graphql/service';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function convertAndUpload(presentations: any, padId: string, presentationEnabled = true) {
+async function convertAndUpload(
+  presentations: any,
+  padId: string,
+  presentationEnabled = true,
+) {
   let filename = 'Shared_Notes';
   const duplicates = presentations.filter(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -13,13 +16,14 @@ async function convertAndUpload(presentations: any, padId: string, presentationE
 
   if (duplicates !== 0) { filename = `${filename}(${duplicates})`; }
 
-  const params = PadsService.getParams();
   const extension = 'pdf';
   filename = `${filename}.${extension}`;
 
-  const PADS_CONFIG = window.meetingClientSettings.public.pads;
+  const hocuspocusServerHostname = window.meetingClientSettings.public.sharedNotes.serverHostname
+    || window.location.hostname;
 
-  const exportUrl = Auth.authenticateURL(`${PADS_CONFIG.url}/p/${padId}/export/${extension}?${params}`);
+  const exportUrl = Auth.authenticateURL(`https://${hocuspocusServerHostname}/hocuspocus/api/documents/${padId}/export/${extension}`);
+
   const sharedNotesAsFile = await fetch(exportUrl, { credentials: 'include' });
 
   const data = await sharedNotesAsFile.blob();

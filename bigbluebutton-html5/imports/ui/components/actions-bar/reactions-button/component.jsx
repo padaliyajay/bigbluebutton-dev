@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { defineMessages } from 'react-intl';
 import PropTypes from 'prop-types';
+import deviceInfo from '/imports/utils/deviceInfo';
 import BBBMenu from '/imports/ui/components/common/menu/component';
 import { convertRemToPixels } from '/imports/utils/dom-utils';
 import { SET_REACTION_EMOJI } from '/imports/ui/core/graphql/mutations/userMutations';
 import { useMutation } from '@apollo/client';
+import { listItemBgHover } from '/imports/ui/stylesheets/styled-components/palette';
 import Styled from './styles';
 
 const ReactionsButton = (props) => {
@@ -37,9 +39,6 @@ const ReactionsButton = (props) => {
 
   const handleClose = () => {
     setShowEmojiPicker(false);
-    setTimeout(() => {
-      document.activeElement.blur();
-    }, 0);
   };
 
   const handleReactionSelect = (reaction) => {
@@ -102,6 +101,7 @@ const ReactionsButton = (props) => {
     onClick: () => (currentUserReaction !== 'none' ? handleReactionSelect('none') : null),
     customStyles: actionCustomStyles,
     dataTest: 'remove-reaction',
+    className: 'bbb-menu__item--remove-reaction',
   });
 
   const svgIcon = currentUserReaction === 'none' ? 'reactions' : null;
@@ -126,7 +126,7 @@ const ReactionsButton = (props) => {
         <Styled.ReactionsDropdown id="interactionsButton">
           <Styled.ReactionsButton
             data-test="reactionsButton"
-            svgIcon={svgIcon}
+            icon={!customIcon ? 'reactions' : null}
             customIcon={customIcon}
             label={intl.formatMessage(intlMessages.reactionsLabel)}
             description="Reactions"
@@ -135,7 +135,8 @@ const ReactionsButton = (props) => {
             color={showEmojiPicker || customIcon ? 'primary' : 'default'}
             hideLabel
             circle
-            size="lg"
+            size={deviceInfo.isMobile ? 'md' : 'lg'}
+            hoverColor={listItemBgHover}
           />
         </Styled.ReactionsDropdown>
       )}

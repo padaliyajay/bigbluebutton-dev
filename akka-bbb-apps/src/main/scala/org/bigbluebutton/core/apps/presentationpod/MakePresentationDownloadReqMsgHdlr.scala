@@ -12,7 +12,6 @@ import org.bigbluebutton.core.running.LiveMeeting
 import org.bigbluebutton.core.util.RandomStringGenerator
 
 import java.io.File
-import java.net.URI
 
 trait MakePresentationDownloadReqMsgHdlr extends RightsManagementTrait {
   this: PresentationPodHdlrs =>
@@ -20,7 +19,6 @@ trait MakePresentationDownloadReqMsgHdlr extends RightsManagementTrait {
   object JobTypes {
     val DOWNLOAD = "PresentationWithAnnotationDownloadJob"
     val CAPTURE_PRESENTATION = "PresentationWithAnnotationExportJob"
-    val CAPTURE_NOTES = "PadCaptureJob"
   }
 
   def buildStoreAnnotationsInRedisSysMsg(annotations: StoredAnnotations, liveMeeting: LiveMeeting): BbbCommonEnvCoreMsg = {
@@ -131,24 +129,30 @@ trait MakePresentationDownloadReqMsgHdlr extends RightsManagementTrait {
     }
 
     val currentPres: Option[PresentationInPod] = presentationPods.flatMap(_.getPresentation(presId)).headOption
+    val disabledFeatures = liveMeeting.props.meetingProp.disabledFeatures
 
-    if (liveMeeting.props.meetingProp.disabledFeatures.contains("downloadPresentationWithAnnotations")
-      && m.body.fileStateType == "Annotated") {
-      val reason = "Annotated presentation download disabled for this meeting."
-      PermissionCheck.ejectUserForFailedPermission(meetingId, userId, reason, bus.outGW, liveMeeting)
-    } else if (liveMeeting.props.meetingProp.disabledFeatures.contains("downloadPresentationOriginalFile")
-      && m.body.fileStateType == "Original") {
-      val reason = "Original presentation download disabled for this meeting."
-      PermissionCheck.ejectUserForFailedPermission(meetingId, userId, reason, bus.outGW, liveMeeting)
-    } else if (liveMeeting.props.meetingProp.disabledFeatures.contains("downloadPresentationConvertedToPdf")
-      && m.body.fileStateType == "Converted") {
-      val reason = "Converted presentation download disabled for this meeting. (PDF format)"
-      PermissionCheck.ejectUserForFailedPermission(meetingId, userId, reason, bus.outGW, liveMeeting)
-    } else if (permissionFailed(PermissionCheck.GUEST_LEVEL, PermissionCheck.PRESENTER_LEVEL, liveMeeting.users2x, userId)) {
+    // Permission is checked before the request's content, so a refusal does not
+    // depend on the meeting's download settings.
+    val parsedType = PresentationDownloadPolicy.parse(m.body.fileStateType)
+    lazy val denial = for {
+      t <- parsedType
+      pres <- currentPres
+      reason <- PresentationDownloadPolicy.denialReason(
+        PresentationDownloadPolicy.effectiveType(t, pres.name, pres.filenameConverted),
+        disabledFeatures
+      )
+    } yield reason
+
+    if (permissionFailed(PermissionCheck.GUEST_LEVEL, PermissionCheck.PRESENTER_LEVEL, liveMeeting.users2x, userId)) {
       val reason = "No permission to download presentation."
       PermissionCheck.ejectUserForFailedPermission(meetingId, userId, reason, bus.outGW, liveMeeting)
+    } else if (parsedType.isEmpty) {
+      // Only the known file states are accepted.
+      PermissionCheck.ejectUserForFailedPermission(meetingId, userId, "Invalid presentation download request.", bus.outGW, liveMeeting)
     } else if (currentPres.isEmpty) {
       log.error(s"Presentation ${presId} not found in meeting ${meetingId}")
+    } else if (denial.isDefined) {
+      PermissionCheck.ejectUserForFailedPermission(meetingId, userId, denial.get, bus.outGW, liveMeeting)
     } else {
       val jobId: String = RandomStringGenerator.randomAlphanumericString(16);
       val allPages: Boolean = m.body.allPages
@@ -161,7 +165,8 @@ trait MakePresentationDownloadReqMsgHdlr extends RightsManagementTrait {
       val exportJob: ExportJob = new ExportJob(jobId, JobTypes.DOWNLOAD, currentPres.get.name, "annotated_slides", presId, presLocation, allPages, pagesRange, meetingId, "");
       val storeAnnotationPages: List[PresentationPageForExport] = getPresentationPagesForExport(pagesRange, pageCount, presId, currentPres, liveMeeting);
 
-      val isPresentationOriginalOrConverted = m.body.fileStateType == "Original" || m.body.fileStateType == "Converted"
+      val isPresentationOriginalOrConverted = parsedType.contains(PresentationDownloadPolicy.Original) ||
+        parsedType.contains(PresentationDownloadPolicy.Converted)
 
       if (!isPresentationOriginalOrConverted) {
         // Send Export Job to Redis
@@ -173,16 +178,18 @@ trait MakePresentationDownloadReqMsgHdlr extends RightsManagementTrait {
         bus.outGW.send(buildStoreAnnotationsInRedisSysMsg(annotations, liveMeeting))
       } else {
         // Return existing uploaded file directly
-        val convertedFileName = new URI(null, null, currentPres.get.filenameConverted, null).getRawPath
-        val originalFilename = new URI(null, null, currentPres.get.name, null).getRawPath
+        val convertedFileName = currentPres.get.filenameConverted
+        val originalFilename = currentPres.get.name
         val originalFileExt = originalFilename.split("\\.").last
         val convertedFileExt = if (convertedFileName != "") convertedFileName.split("\\.").last else ""
 
-        val convertedFileURI = if (convertedFileName != "") List("presentation", "download", meetingId,
-          s"${presId}?presFilename=${presId}.${convertedFileExt}&filename=$convertedFileName").mkString("", File.separator, "")
+        val convertedFileURI = if (convertedFileName != "") PresentationDownloadUrlBuilder.buildFileUri(
+          meetingId, presId, convertedFileExt, convertedFileName
+        )
         else ""
-        val originalFileURI = List("presentation", "download", meetingId,
-          s"${presId}?presFilename=${presId}.${originalFileExt}&filename=$originalFilename").mkString("", File.separator, "")
+        val originalFileURI = PresentationDownloadUrlBuilder.buildFileUri(
+          meetingId, presId, originalFileExt, originalFilename
+        )
 
         val event = buildNewPresFileAvailable("", originalFileURI, convertedFileURI, presId,
           m.body.fileStateType)
@@ -265,7 +272,7 @@ trait MakePresentationDownloadReqMsgHdlr extends RightsManagementTrait {
         "fileURI" -> m.body.annotatedFileURI,
         "filename" -> m.body.fileName
       )
-      ChatMessageDAO.insertSystemMsg(liveMeeting.props.meetingProp.intId, GroupChatApp.MAIN_PUBLIC_CHAT, "", GroupChatMessageType.PRESENTATION, presentationDownloadInfo, "")
+      ChatMessageDAO.insertSystemMsg(liveMeeting.props.meetingProp.intId, GroupChatApp.MAIN_PUBLIC_CHAT, "", "", GroupChatMessageType.PRESENTATION, presentationDownloadInfo, "")
     } else if (m.body.fileStateType == "Converted") {
       PresPresentationDAO.updateDownloadUri(m.body.presId, m.body.convertedFileURI)
     } else if (m.body.fileStateType == "Original") {

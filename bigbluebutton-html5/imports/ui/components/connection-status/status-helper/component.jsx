@@ -3,7 +3,7 @@ import { defineMessages, injectIntl } from 'react-intl';
 import { useReactiveVar } from '@apollo/client';
 import Styled from './styles';
 import Icon from '/imports/ui/components/connection-status/icon/component';
-import SettingsMenuContainer from '/imports/ui/components/settings/container';
+import VisuallyHidden from '/imports/ui/components/common/visually-hidden/styles';
 import connectionStatus from '/imports/ui/core/graphql/singletons/connectionStatus';
 import { getWorstStatus } from '../service';
 
@@ -16,16 +16,36 @@ const intlMessages = defineMessages({
     id: 'app.connection-status.settings',
     description: 'Connection settings label',
   },
+  levelLabel: {
+    id: 'app.connection-status.levelLabel',
+    description: 'Connection level label',
+  },
+  levelNormal: {
+    id: 'app.connection-status.level.normal',
+    description: 'Normal connection level',
+  },
+  levelWarning: {
+    id: 'app.connection-status.level.warning',
+    description: 'Warning connection level',
+  },
+  levelDanger: {
+    id: 'app.connection-status.level.danger',
+    description: 'Danger connection level',
+  },
+  levelCritical: {
+    id: 'app.connection-status.level.critical',
+    description: 'Critical connection level',
+  },
 });
 
+const levelMessages = {
+  normal: intlMessages.levelNormal,
+  warning: intlMessages.levelWarning,
+  danger: intlMessages.levelDanger,
+  critical: intlMessages.levelCritical,
+};
+
 class ConnectionStatusIcon extends PureComponent {
-  constructor(props) {
-    super(props);
-
-    this.state = { isSettingsMenuModalOpen: false };
-
-    this.setSettingsMenuModalIsOpen = this.setSettingsMenuModalIsOpen.bind(this);
-  }
   // eslint-disable-next-line
   renderIcon(level = 'normal') {
     return (
@@ -39,16 +59,10 @@ class ConnectionStatusIcon extends PureComponent {
   }
 
   openAdjustSettings() {
-    this.setSettingsMenuModalIsOpen(true);
-  }
-
-  setSettingsMenuModalIsOpen(value) {
-    const { closeModal } = this.props;
-
-    this.setState({ isSettingsMenuModalOpen: value });
-    if (!value) {
-      closeModal();
-    }
+    const {
+      setAdjustYourSettingsModalIsOpen,
+    } = this.props;
+    setAdjustYourSettingsModalIsOpen(true);
   }
 
   render() {
@@ -72,17 +86,20 @@ class ConnectionStatusIcon extends PureComponent {
         color = 'success';
     }
 
-    const { isSettingsMenuModalOpen } = this.state;
-
     return (
       <>
         <Styled.StatusIconWrapper color={color}>
           {this.renderIcon(currentStatus)}
+          <VisuallyHidden.VisuallyHidden data-test="connectionStatusLevel">
+            {intl.formatMessage(intlMessages.levelLabel, {
+              level: intl.formatMessage(levelMessages[currentStatus]),
+            })}
+          </VisuallyHidden.VisuallyHidden>
         </Styled.StatusIconWrapper>
         <Styled.Label>
           {intl.formatMessage(intlMessages.label)}
         </Styled.Label>
-        {(currentStatus === 'critical' || currentStatus === 'danger') || isSettingsMenuModalOpen
+        {(currentStatus === 'critical' || currentStatus === 'danger')
           ? (
             <div>
               <Styled.Settings
@@ -92,18 +109,6 @@ class ConnectionStatusIcon extends PureComponent {
               >
                 {intl.formatMessage(intlMessages.settings)}
               </Styled.Settings>
-              {isSettingsMenuModalOpen
-                ? (
-                  <SettingsMenuContainer
-                    selectedTab={2}
-                    {...{
-                      onRequestClose: () => this.setSettingsMenuModalIsOpen(false),
-                      priority: 'medium',
-                      setIsOpen: this.setSettingsMenuModalIsOpen,
-                      isOpen: isSettingsMenuModalOpen,
-                    }}
-                  />
-                ) : null}
             </div>
           )
           : (

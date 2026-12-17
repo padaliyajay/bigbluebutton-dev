@@ -7,6 +7,7 @@ import org.bigbluebutton.api.domain.{BreakoutRoomsParams, Group, LockSettingsPar
 import org.bigbluebutton.api.messaging.converters.messages._
 import org.bigbluebutton.api.messaging.messages.{ChatMessageFromApi, RegisterUserSessionToken}
 import org.bigbluebutton.api.service.ServiceUtils
+import org.bigbluebutton.api2.SystemConfiguration._
 import org.bigbluebutton.api2.bus._
 import org.bigbluebutton.api2.endpoint.redis.WebRedisSubscriberActor
 import org.bigbluebutton.common2.redis.MessageSender
@@ -26,8 +27,9 @@ class BbbWebApiGWApp(
     redisHost:                String,
     redisPort:                Int,
     redisPassword:            String,
-    redisExpireKey:           Int
-) extends IBbbWebApiGWApp with SystemConfiguration {
+    redisExpireKey:           Int,
+    val pageTokenSecret:      String = ""
+) extends IBbbWebApiGWApp {
 
   implicit val system = ActorSystem("bbb-web-common")
 
@@ -60,16 +62,8 @@ class BbbWebApiGWApp(
   jsonMsgToAkkaAppsBus.subscribe(messageSenderActorRef, toAkkaAppsJsonChannel)
 
   private val receivedJsonMsgBus = new JsonMsgFromAkkaAppsBus
-  private val oldMessageEventBus = new OldMessageEventBus
   private val msgFromAkkaAppsEventBus = new MsgFromAkkaAppsEventBus
   private val msgToAkkaAppsEventBus = new MsgToAkkaAppsEventBus
-
-  /**
-   * Not used for now as we will still user MeetingService for 2.0 (ralam july 4, 2017)
-   */
-  //private val meetingManagerActorRef = system.actorOf(
-  //  MeetingsManagerActor.props(msgToAkkaAppsEventBus), "meetingManagerActor")
-  //msgFromAkkaAppsEventBus.subscribe(meetingManagerActorRef, fromAkkaAppsChannel)
 
   private val oldMeetingMsgHdlrActor = system.actorOf(
     OldMeetingMsgHdlrActor.props(oldMessageReceivedGW), "oldMeetingMsgHdlrActor"
@@ -90,13 +84,10 @@ class BbbWebApiGWApp(
     WebRedisSubscriberActor.props(
       system,
       receivedJsonMsgBus,
-      oldMessageEventBus,
       incomingJsonMessageBus,
       redisConfig,
       channelsToSubscribe,
-      Nil,
-      fromAkkaAppsJsonChannel,
-      fromAkkaAppsOldJsonChannel
+      fromAkkaAppsJsonChannel
     ),
     "appsRedisSubscriberActor"
   )
@@ -106,12 +97,6 @@ class BbbWebApiGWApp(
   )
 
   receivedJsonMsgBus.subscribe(receivedJsonMsgHdlrActor, fromAkkaAppsJsonChannel)
-
-  private val oldMessageJsonReceiverActor = system.actorOf(
-    OldMessageJsonReceiverActor.props(oldMessageReceivedGW), "oldMessageJsonReceiverActor"
-  )
-
-  oldMessageEventBus.subscribe(oldMessageJsonReceiverActor, fromAkkaAppsOldJsonChannel)
 
 /*****
     * External APIs for Gateway
@@ -125,8 +110,11 @@ class BbbWebApiGWApp(
                     recorded: java.lang.Boolean, voiceBridge: String, duration: java.lang.Integer,
                     autoStartRecording:      java.lang.Boolean,
                     allowStartStopRecording: java.lang.Boolean,
+                    sharedNotesInitialContentJson: java.util.ArrayList[AnyRef],
+                    sharedNotesInitialContentMarkdown: java.lang.String,
                     recordFullDurationMedia: java.lang.Boolean,
                     webcamsOnlyForModerator: java.lang.Boolean,
+                    multiUserWhiteboardEnabled: java.lang.Boolean,
                     meetingCameraCap: java.lang.Integer,
                     userCameraCap:    java.lang.Integer,
                     maxPinnedCameras: java.lang.Integer,
@@ -156,6 +144,7 @@ class BbbWebApiGWApp(
                     endWhenNoModeratorDelayInMinutes:       java.lang.Integer,
                     muteOnStart:                            java.lang.Boolean,
                     allowModsToUnmuteUsers:                 java.lang.Boolean,
+                    requireUserConsentBeforeUnmuting:       java.lang.Boolean,
                     allowModsToEjectCameras:                java.lang.Boolean,
                     keepEvents:                             java.lang.Boolean,
                     breakoutParams:                         BreakoutRoomsParams,
@@ -169,6 +158,7 @@ class BbbWebApiGWApp(
                     groups:                                 java.util.ArrayList[Group],
                     disabledFeatures:                       java.util.ArrayList[String],
                     notifyRecordingIsOn:                    java.lang.Boolean,
+                    notifyRecordingAppend:                  String,
                     presentationUploadExternalDescription:  String,
                     presentationUploadExternalUrl:          String,
                     plugins:                                util.Map[String, AnyRef],
@@ -177,11 +167,21 @@ class BbbWebApiGWApp(
 
     val disabledFeaturesAsVector: Vector[String] = disabledFeatures.asScala.toVector
 
+    // When lockSettings is in disabledFeatures the feature is fully off. Neutralize every lock
+    // restriction here, at the single point where the meeting props are built, so the DB row the
+    // client reads (v_meeting_lockSettings) and the akka runtime permissions share one source of
+    // truth. Overriding only akka's in-memory permissions later would leave the DB row populated
+    // from the raw create params, keeping hasActiveLockSetting true and the lock controls live.
+    val lockSettingsDisabled: Boolean = disabledFeaturesAsVector.contains("lockSettings")
+
+    val sharedNotesInitialContentJsonVector: Vector[AnyRef] = sharedNotesInitialContentJson.asScala.toVector
     val meetingProp = MeetingProp(
       name = meetingName,
       extId = extMeetingId,
       intId = meetingId,
       meetingCameraCap = meetingCameraCap.intValue(),
+      sharedNotesInitialContentJson = sharedNotesInitialContentJsonVector,
+      sharedNotesInitialContentMarkdown = sharedNotesInitialContentMarkdown,
       maxPinnedCameras = maxPinnedCameras.intValue(),
       cameraBridge,
       screenShareBridge,
@@ -189,6 +189,7 @@ class BbbWebApiGWApp(
       isBreakout = isBreakout.booleanValue(),
       disabledFeaturesAsVector,
       notifyRecordingIsOn,
+      notifyRecordingAppend,
       presentationUploadExternalDescription,
       presentationUploadExternalUrl
     )
@@ -229,28 +230,48 @@ class BbbWebApiGWApp(
     val usersProp = UsersProp(
       maxUsers = maxUsers.intValue(),
       maxUserConcurrentAccesses = maxUserConcurrentAccesses,
-      webcamsOnlyForModerator = webcamsOnlyForModerator.booleanValue(),
+      webcamsOnlyForModerator = if (lockSettingsDisabled) false else webcamsOnlyForModerator.booleanValue(),
+      multiUserWhiteboardEnabled = multiUserWhiteboardEnabled,
       userCameraCap = userCameraCap.intValue(),
       guestPolicy = guestPolicy, meetingLayout = meetingLayout, allowModsToUnmuteUsers = allowModsToUnmuteUsers.booleanValue(),
-      allowModsToEjectCameras = allowModsToEjectCameras.booleanValue(),
+      requireUserConsentBeforeUnmuting = requireUserConsentBeforeUnmuting.booleanValue(), allowModsToEjectCameras = allowModsToEjectCameras.booleanValue(),
       authenticatedGuest = authenticatedGuest.booleanValue(),
       allowPromoteGuestToModerator = allowPromoteGuestToModerator.booleanValue(),
       waitingGuestUsersTimeout = waitingGuestUsersTimeout.longValue()
     )
     val metadataProp = MetadataProp(mapAsScalaMap(metadata).toMap)
 
-    val lockSettingsProps = LockSettingsProps(
-      disableCam = lockSettingsParams.disableCam.booleanValue(),
-      disableMic = lockSettingsParams.disableMic.booleanValue(),
-      disablePrivateChat = lockSettingsParams.disablePrivateChat.booleanValue(),
-      disablePublicChat = lockSettingsParams.disablePublicChat.booleanValue(),
-      disableNotes = lockSettingsParams.disableNotes.booleanValue(),
-      hideUserList = lockSettingsParams.hideUserList.booleanValue(),
-      lockOnJoin = lockSettingsParams.lockOnJoin.booleanValue(),
-      lockOnJoinConfigurable = lockSettingsParams.lockOnJoinConfigurable.booleanValue(),
-      hideViewersCursor = lockSettingsParams.hideViewersCursor.booleanValue(),
-      hideViewersAnnotation = lockSettingsParams.hideViewersAnnotation.booleanValue()
-    )
+    val lockSettingsProps = if (lockSettingsDisabled) {
+      // Feature disabled: every viewer lock restriction forced permissive and presenterPolicy
+      // reset to the default, so neither the stored row nor the runtime restrict viewers.
+      LockSettingsProps(
+        disableCam = false,
+        disableMic = false,
+        disablePrivateChat = false,
+        disablePublicChat = false,
+        disableNotes = false,
+        hideUserList = false,
+        lockOnJoin = false,
+        lockOnJoinConfigurable = lockSettingsParams.lockOnJoinConfigurable.booleanValue(),
+        hideViewersCursor = false,
+        hideViewersAnnotation = false,
+        presenterPolicy = "requireApproval"
+      )
+    } else {
+      LockSettingsProps(
+        disableCam = lockSettingsParams.disableCam.booleanValue(),
+        disableMic = lockSettingsParams.disableMic.booleanValue(),
+        disablePrivateChat = lockSettingsParams.disablePrivateChat.booleanValue(),
+        disablePublicChat = lockSettingsParams.disablePublicChat.booleanValue(),
+        disableNotes = lockSettingsParams.disableNotes.booleanValue(),
+        hideUserList = lockSettingsParams.hideUserList.booleanValue(),
+        lockOnJoin = lockSettingsParams.lockOnJoin.booleanValue(),
+        lockOnJoinConfigurable = lockSettingsParams.lockOnJoinConfigurable.booleanValue(),
+        hideViewersCursor = lockSettingsParams.hideViewersCursor.booleanValue(),
+        hideViewersAnnotation = lockSettingsParams.hideViewersAnnotation.booleanValue(),
+        presenterPolicy = lockSettingsParams.presenterPolicy
+      )
+    }
 
     val systemProps = SystemProps(
       loginUrl match {
@@ -290,8 +311,6 @@ class BbbWebApiGWApp(
       overrideClientSettings,
     )
 
-    //meetingManagerActorRef ! new CreateMeetingMsg(defaultProps)
-
     val event = MsgBuilder.buildCreateMeetingRequestToAkkaApps(defaultProps)
     msgToAkkaAppsEventBus.publish(MsgToAkkaApps(toAkkaAppsChannel, event))
 
@@ -301,11 +320,8 @@ class BbbWebApiGWApp(
                    role: String, extUserId: String, authToken: String, sessionToken: String,
                    avatarURL: String, webcamBackgroundURL: String, bot: java.lang.Boolean, guest: java.lang.Boolean,
                    authed: java.lang.Boolean, guestStatus: String, excludeFromDashboard: java.lang.Boolean,
-                   enforceLayout: String, logoutUrl: String, userMetadata: java.util.Map[String, String]): Unit = {
-
-    //    meetingManagerActorRef ! new RegisterUser(meetingId = meetingId, intUserId = intUserId, name = name,
-    //      role = role, extUserId = extUserId, authToken = authToken, avatarURL = avatarURL,
-    //     guest = guest, authed = authed)
+                   enforceLayout: String, logoutUrl: String, joinRequestMetadata: java.util.Map[String, String],
+                   userMetadata: java.util.Map[String, String]): Unit = {
 
     // Check whether the logout Url is either empty or a valid url.
     require(logoutUrl.isEmpty || ServiceUtils.getValidationService().isValidURL(logoutUrl), "Invalid logout URL provided")
@@ -314,7 +330,7 @@ class BbbWebApiGWApp(
       role = role, extUserId = extUserId, authToken = authToken, sessionToken = sessionToken,
       avatarURL = avatarURL, webcamBackgroundURL = webcamBackgroundURL, bot = bot.booleanValue(), guest = guest.booleanValue(),
       authed = authed.booleanValue(), guestStatus = guestStatus, excludeFromDashboard = excludeFromDashboard,
-      enforceLayout = enforceLayout, logoutUrl = logoutUrl, userMetadata = (userMetadata).asScala.toMap)
+      enforceLayout = enforceLayout, logoutUrl = logoutUrl, joinRequestMetadata = (joinRequestMetadata).asScala.toMap, userMetadata = (userMetadata).asScala.toMap)
 
     val event = MsgBuilder.buildRegisterUserRequestToAkkaApps(regUser)
     msgToAkkaAppsEventBus.publish(MsgToAkkaApps(toAkkaAppsChannel, event))
@@ -376,7 +392,7 @@ class BbbWebApiGWApp(
       msgToAkkaAppsEventBus.publish(MsgToAkkaApps(toAkkaAppsChannel, event))
 
       // Send new event with page urls
-      val newEvent = MsgBuilder.buildPresentationPageConvertedSysMsg(msg.asInstanceOf[DocPageGeneratedProgress])
+      val newEvent = MsgBuilder.buildPresentationPageConvertedSysMsg(msg.asInstanceOf[DocPageGeneratedProgress], pageTokenSecret)
       msgToAkkaAppsEventBus.publish(MsgToAkkaApps(toAkkaAppsChannel, newEvent))
     } else if (msg.isInstanceOf[DocConversionProgress]) {
       val event = MsgBuilder.buildPresentationConversionUpdateSysPubMsg(msg.asInstanceOf[DocConversionProgress])
@@ -384,8 +400,14 @@ class BbbWebApiGWApp(
     } else if (msg.isInstanceOf[OfficeToPdfConversionFailed]) {
       val event = MsgBuilder.buildOfficeToPdfConversionFailedMsg(msg.asInstanceOf[OfficeToPdfConversionFailed])
       msgToAkkaAppsEventBus.publish(MsgToAkkaApps(toAkkaAppsChannel, event))
+    } else if (msg.isInstanceOf[ConversionRateLimitExceeded]) {
+      val event = MsgBuilder.buildPresentationConversionRateLimitedMsg(msg.asInstanceOf[ConversionRateLimitExceeded])
+      msgToAkkaAppsEventBus.publish(MsgToAkkaApps(toAkkaAppsChannel, event))
+    } else if (msg.isInstanceOf[PresentationUploadFailed]) {
+      val event = MsgBuilder.buildPresentationUploadFailedMsg(msg.asInstanceOf[PresentationUploadFailed])
+      msgToAkkaAppsEventBus.publish(MsgToAkkaApps(toAkkaAppsChannel, event))
     } else if (msg.isInstanceOf[DocPageCompletedProgress]) {
-      val event = MsgBuilder.buildPresentationConversionCompletedSysPubMsg(msg.asInstanceOf[DocPageCompletedProgress])
+      val event = MsgBuilder.buildPresentationConversionCompletedSysPubMsg(msg.asInstanceOf[DocPageCompletedProgress], pageTokenSecret)
       msgToAkkaAppsEventBus.publish(MsgToAkkaApps(toAkkaAppsChannel, event))
 
       // Send new event with page urls
@@ -421,6 +443,9 @@ class BbbWebApiGWApp(
       msgToAkkaAppsEventBus.publish(MsgToAkkaApps(toAkkaAppsChannel, event))
     } else if (msg.isInstanceOf[UploadFileScanFailedMessage]) {
       val event = MsgBuilder.buildPresentationUploadedFileScanFailedErrorSysPubMsg(msg.asInstanceOf[UploadFileScanFailedMessage])
+      msgToAkkaAppsEventBus.publish(MsgToAkkaApps(toAkkaAppsChannel, event))
+    } else if (msg.isInstanceOf[DocConversionStarted]) {
+      val event = MsgBuilder.buildPresentationConversionStartedSysPubMsg(msg.asInstanceOf[DocConversionStarted])
       msgToAkkaAppsEventBus.publish(MsgToAkkaApps(toAkkaAppsChannel, event))
     }
   }

@@ -15,19 +15,23 @@ import {
 
 import Service from './service';
 import AudioModalContainer from './audio-modal/container';
+import useAudioManagerStateSync from './hooks/useAudioManagerStateSync';
 import useToggleVoice from './audio-graphql/hooks/useToggleVoice';
 import usePreviousValue from '/imports/ui/hooks/usePreviousValue';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
 import { toggleMuteMicrophone } from '/imports/ui/components/audio/audio-graphql/audio-controls/input-stream-live-selector/service';
+import { getAudioConstraints } from '/imports/api/audio/client/bridge/service';
 import useSettings from '../../services/settings/hooks/useSettings';
 import { SETTINGS } from '../../services/settings/enums';
 import { useStorageKey } from '../../services/storage/hooks';
 import useMeeting from '../../core/hooks/useMeeting';
 import useWhoIsUnmuted from '../../core/hooks/useWhoIsUnmuted';
+import Auth from '/imports/ui/services/auth';
 import AudioService, {
   CLIENT_DID_USER_SELECT_MICROPHONE_KEY,
   CLIENT_DID_USER_SELECT_LISTEN_ONLY_KEY,
 } from '/imports/ui/components/audio/service';
+import { useModalRegistration } from '../../core/singletons/modalController';
 
 const intlMessages = defineMessages({
   joinedAudio: {
@@ -66,19 +70,24 @@ const intlMessages = defineMessages({
     id: 'app.audioManager.mediaError',
     description: 'Media error message',
   },
-  BrowserNotSupported: {
-    id: 'app.audioNotification.audioFailedError1003',
-    description: 'browser not supported error message',
-  },
   reconectingAsListener: {
     id: 'app.audioNotificaion.reconnectingAsListenOnly',
     description: 'ice negotiation error message',
+  },
+  deviceChangeFailed: {
+    id: 'app.audioNotification.deviceChangeFailed',
+    description: 'Device change failed',
   },
 });
 
 let didMountAutoJoin = false;
 
+// INVALID_ERRORS are error codes that are considered invalid or defunct.
+// The audio error list was originally contiguous, but they may be removed
+// over time.
+const INVALID_ERRORS = new Set([1003]);
 const webRtcError = range(1001, 1011)
+  .filter((code) => !INVALID_ERRORS.has(code))
   .reduce((acc, value) => ({
     ...acc,
     [value]: { id: `app.audioNotification.audioFailedError${value}` },
@@ -97,19 +106,16 @@ const messages = {
     REQUEST_TIMEOUT: intlMessages.requestTimeout,
     INVALID_TARGET: intlMessages.invalidTarget,
     MEDIA_ERROR: intlMessages.mediaError,
-    WEBRTC_NOT_SUPPORTED: intlMessages.BrowserNotSupported,
+    DEVICE_CHANGE_FAILED: intlMessages.deviceChangeFailed,
     ...webRtcError,
   },
 };
 
 const AudioContainer = (props) => {
   const {
-    isAudioModalOpen,
-    setAudioModalIsOpen,
-    setVideoPreviewModalIsOpen,
-    isVideoPreviewModalOpen,
     intl,
     userLocks,
+    currentUserHasVoice,
   } = props;
 
   const APP_CONFIG = window.meetingClientSettings.public.app;
@@ -124,7 +130,19 @@ const AudioContainer = (props) => {
   const toggleVoice = useToggleVoice();
   const userSelectedMicrophone = !!useStorageKey(CLIENT_DID_USER_SELECT_MICROPHONE_KEY, 'session');
   const userSelectedListenOnly = !!useStorageKey(CLIENT_DID_USER_SELECT_LISTEN_ONLY_KEY, 'session');
+  const storageMuteState = useStorageKey(Service.getStorageMuteStateKey(), 'session');
   const { microphoneConstraints } = useSettings(SETTINGS.APPLICATION);
+  const { processingMode } = useSettings(SETTINGS.AUDIO);
+
+  const videoPreviewModal = useModalRegistration({
+    id: 'videoPreviewModal',
+    priority: 'medium',
+  });
+
+  const audioModal = useModalRegistration({
+    id: 'audioModal',
+    priority: 'high',
+  });
 
   const meetingIsBreakout = useMeetingIsBreakout();
   const { data: meeting } = useMeeting((m) => ({
@@ -133,7 +151,9 @@ const AudioContainer = (props) => {
       voiceConf: m?.voiceSettings?.voiceConf,
       muteOnStart: m?.voiceSettings?.muteOnStart,
     },
+    lockSettings: m.lockSettings,
   }));
+  const lockSettingsLoaded = meeting?.lockSettings !== undefined;
 
   const { data: currentUser } = useCurrentUser((u) => ({
     userId: u.userId,
@@ -155,11 +175,11 @@ const AudioContainer = (props) => {
     fullAudioBridge: meeting?.audioBridge ?? defaultFullAudioBridge,
     listenOnlyBridge: meeting?.audioBridge ?? defaultListenOnlyBridge,
   };
-  const openAudioModal = () => setAudioModalIsOpen(true);
+  const openAudioModal = () => audioModal.open();
 
   const openVideoPreviewModal = () => {
     if (userWebcam) return;
-    setVideoPreviewModalIsOpen(true);
+    videoPreviewModal.open();
   };
 
   const init = async () => {
@@ -181,14 +201,18 @@ const AudioContainer = (props) => {
     }
     Session.setItem('audioModalIsOpen', true);
     if (enableVideo && autoShareWebcam) {
-      openAudioModal();
+      if (!currentUserHasVoice) {
+        openAudioModal();
+      }
       openVideoPreviewModal();
       didMountAutoJoin = true;
     } else if (!(
       userSelectedMicrophone
       && userSelectedListenOnly
       && meetingIsBreakout)) {
-      openAudioModal();
+      if (!currentUserHasVoice) {
+        openAudioModal();
+      }
       didMountAutoJoin = true;
     }
     return Promise.resolve(true);
@@ -197,19 +221,30 @@ const AudioContainer = (props) => {
   const { hasBreakoutRooms: hadBreakoutRooms } = prevProps || {};
   const userIsReturningFromBreakoutRoom = hadBreakoutRooms && !hasBreakoutRooms;
 
-  const { data: unmutedUsers } = useWhoIsUnmuted();
-  const currentUserMuted = currentUser?.userId && !unmutedUsers[currentUser.userId];
+  const { data: currentUserUnmuted } = useWhoIsUnmuted(Auth.userID);
+  const currentUserMuted = currentUser?.userId && !currentUserUnmuted;
+
+  // Sync AudioManager muted/talking states when using LiveKit audio state.
+  useAudioManagerStateSync();
 
   const joinAudio = useCallback(() => {
     if (Service.isConnected()) return;
 
     if (userSelectedMicrophone) {
-      joinMicrophone({ skipEchoTest: true, muted: meeting?.voiceSettings?.muteOnStart });
+      joinMicrophone({
+        skipEchoTest: true,
+        muted: storageMuteState ?? meeting?.voiceSettings?.muteOnStart,
+      });
       return;
     }
 
     if (userSelectedListenOnly) joinListenOnly();
-  }, [userSelectedMicrophone, userSelectedListenOnly, meeting?.voiceSettings?.muteOnStart]);
+  }, [
+    userSelectedMicrophone,
+    userSelectedListenOnly,
+    meeting?.voiceSettings?.muteOnStart,
+    storageMuteState,
+  ]);
 
   useEffect(() => {
     // Data is not loaded yet.
@@ -217,12 +252,14 @@ const AudioContainer = (props) => {
     // So, postpone the decision.
     if (meetingIsBreakout === undefined) return;
 
+    if (!lockSettingsLoaded) return;
     init().then(() => {
-      if (meetingIsBreakout && !Service.isUsingAudio()) {
+      // Skip auto join audio if user has already joined in another tab (currentUserHasVoice)
+      if (meetingIsBreakout && !Service.isUsingAudio() && !currentUserHasVoice) {
         joinAudio();
       }
     });
-  }, [meetingIsBreakout]);
+  }, [meetingIsBreakout, lockSettingsLoaded]);
 
   useEffect(() => {
     if (userIsReturningFromBreakoutRoom) {
@@ -245,11 +282,15 @@ const AudioContainer = (props) => {
     }
   }, [currentUser?.userId, toggleVoice]);
 
+  // processingMode is the record of the user's filter choice; the constraints
+  // are derived from it by getAudioConstraints(). microphoneConstraints stays
+  // in the dependency list because a pre-4.0 record, which has no mode of its
+  // own, is still the value that ladder resolves to.
   useEffect(() => {
     if (Service.isConnected() && !Service.isListenOnly()) {
-      Service.updateAudioConstraints(microphoneConstraints);
+      Service.updateAudioConstraints(getAudioConstraints());
     }
-  }, [microphoneConstraints]);
+  }, [processingMode, microphoneConstraints]);
 
   useEffect(() => {
     if (Service.isConnected() && !Service.isListenOnly()) {
@@ -265,24 +306,24 @@ const AudioContainer = (props) => {
 
   return (
     <>
-      {isAudioModalOpen && !isVideoPreviewModalOpen ? (
+      {audioModal.isOpen ? (
         <AudioModalContainer
           {...{
-            priority: 'medium',
-            setIsOpen: setAudioModalIsOpen,
-            isOpen: isAudioModalOpen && !isVideoPreviewModalOpen,
+            priority: 'high',
+            setIsOpen: audioModal.isOpen ? audioModal.close : audioModal.open,
+            isOpen: audioModal.isOpen,
           }}
         />
       ) : null}
-      {isVideoPreviewModalOpen ? (
+      {videoPreviewModal.isOpen ? (
         <VideoPreviewContainer
           {...{
             callbackToClose: () => {
-              setVideoPreviewModalIsOpen(false);
+              videoPreviewModal.close();
             },
             priority: 'medium',
-            setIsOpen: setVideoPreviewModalIsOpen,
-            isOpen: isVideoPreviewModalOpen,
+            setIsOpen: videoPreviewModal.isOpen ? videoPreviewModal.close : videoPreviewModal.open,
+            isOpen: videoPreviewModal.isOpen,
           }}
         />
       ) : null}
@@ -293,14 +334,11 @@ const AudioContainer = (props) => {
 export default lockContextContainer(injectIntl(AudioContainer));
 
 AudioContainer.propTypes = {
-  isAudioModalOpen: PropTypes.bool.isRequired,
-  setAudioModalIsOpen: PropTypes.func.isRequired,
-  setVideoPreviewModalIsOpen: PropTypes.func.isRequired,
-  isVideoPreviewModalOpen: PropTypes.bool.isRequired,
   intl: PropTypes.shape({
     formatMessage: PropTypes.func.isRequired,
   }).isRequired,
   userLocks: PropTypes.shape({
     userMic: PropTypes.bool.isRequired,
   }).isRequired,
+  currentUserHasVoice: PropTypes.bool,
 };

@@ -88,6 +88,12 @@ const propTypes = {
    */
   loading: PropTypes.bool,
 
+  /*
+  * Defines a custom hover color
+  * @defaultValue undefined
+  */
+  hovercolor: PropTypes.string,
+  
   /**
    * Defines a data-test attribute for testing purposes
    * @type {string}
@@ -123,6 +129,7 @@ export default class Button extends BaseButton {
     delete remainingProps.block;
     delete remainingProps.hideLabel;
     delete remainingProps.tooltipLabel;
+    delete remainingProps.hoverColor;
 
     return remainingProps;
   }
@@ -179,6 +186,7 @@ export default class Button extends BaseButton {
       circle,
       block,
       loading,
+      hoverColor,
       dataTest,
       ...otherProps
     } = this.props;
@@ -192,9 +200,10 @@ export default class Button extends BaseButton {
         ghost={ghost}
         circle={circle}
         block={block}
-        className={className}
+        className={cx('bbb-button', `bbb-button--${color}`, className)}
         iconRight={iconRight}
         loading={loading}
+        hoverColor={hoverColor}
         data-test={dataTest}
         {...remainingProps}
       >
@@ -215,6 +224,7 @@ export default class Button extends BaseButton {
       circle,
       block,
       loading,
+      hoverColor,
       dataTest,
       ...otherProps
     } = this.props;
@@ -226,7 +236,14 @@ export default class Button extends BaseButton {
     return (
       <Styled.ButtonWrapper
         size={size}
-        className={cx(size, 'buttonWrapper', className)}
+        className={cx(
+          size,
+          'buttonWrapper',
+          'bbb-button',
+          'bbb-button--circle',
+          `bbb-button--${color}`,
+          className,
+        )}
         color={color}
         ghost={ghost}
         circle={circle}
@@ -239,11 +256,13 @@ export default class Button extends BaseButton {
         {this.renderButtonEmojiSibling()}
         {!iconRight ? null : this.renderLabel()}
         <Styled.ButtonSpan
+          className="bbb-button__icon"
           size={size}
           color={color}
           ghost={ghost}
           circle={circle}
           block={block}
+          hoverColor={hoverColor}
         >
           {this.renderIcon()}
         </Styled.ButtonSpan>

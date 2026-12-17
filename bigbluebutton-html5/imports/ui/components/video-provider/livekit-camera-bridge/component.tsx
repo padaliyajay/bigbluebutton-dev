@@ -1,7 +1,13 @@
-import React, { useEffect, useRef, useCallback } from 'react';
+import React, {
+  useEffect,
+  useRef,
+  useCallback,
+} from 'react';
 import { defineMessages, useIntl } from 'react-intl';
+import { toast } from 'react-toastify';
 import {
   type LocalTrack,
+  type RemoteParticipant,
   type RemoteTrack,
   type RemoteTrackPublication,
   type LocalTrackPublication,
@@ -10,20 +16,25 @@ import {
   Track,
 } from 'livekit-client';
 import { useConnectionState, useTracks } from '@livekit/components-react';
-import { debounce } from '/imports/utils/debounce';
 import VideoService from '/imports/ui/components/video-provider/service';
+import { getCameraPublishOptions } from './service';
 import VideoListContainer from '/imports/ui/components/video-provider/video-list/container';
 import logger from '/imports/startup/client/logger';
 import { notifyStreamStateChange } from '/imports/ui/services/bbb-webrtc-sfu/stream-state-service';
 import BBBVideoStream from '/imports/ui/services/webrtc-base/bbb-video-stream';
-import { VideoItem } from '/imports/ui/components/video-provider/types';
+import { GridItem, VideoItem } from '/imports/ui/components/video-provider/types';
 import { Output } from '/imports/ui/components/layout/layoutTypes';
 import { VIDEO_TYPES } from '/imports/ui/components/video-provider/enums';
 import {
   lkIsCameraSource,
-  liveKitRoom,
+  liveKitRoomRegistry,
 } from '/imports/ui/services/livekit';
 import useMeetingSettings from '/imports/ui/core/local-states/useMeetingSettings';
+import { notify } from '/imports/ui/services/notification';
+import {
+  expectStreamStop,
+  consumeExpectedStreamStop,
+} from '/imports/ui/components/video-provider/state';
 
 const intlClientErrors = defineMessages({
   permissionError: {
@@ -42,7 +53,19 @@ const intlClientErrors = defineMessages({
     id: 'app.video.inactiveError',
     description: 'Camera stopped unexpectedly',
   },
+  mediaTimedOutError: {
+    id: 'app.video.mediaTimedOutError',
+    description: 'Camera stream was interrupted',
+  },
 });
+
+const CAMERA_STOPPED_TOAST_ID = 'livekit-camera-stopped';
+// Cameras that appear within this window subscribe in one batch, so the server
+// renegotiates once for them; renders cannot hold a connect past the cap.
+const CONNECT_COALESCE_MS = 150;
+const CONNECT_MAX_WAIT_MS = 1000;
+// A pending subscribe request is re-sent only after this long, in case it was lost.
+const SUBSCRIBE_RETRY_MS = 5000;
 
 const intlSFUErrors = defineMessages({
   2000: {
@@ -65,12 +88,14 @@ interface LiveKitCameraBridgeProps {
   currentVideoPageIndex: number;
   streams: VideoItem[];
   playStart: (cameraId: string) => void;
-  exitVideo: () => void;
+  exitVideo: (expected?: boolean) => void;
   lockUser: () => void;
-  stopVideo: (cameraId?: string) => void;
+  stopVideo: (cameraId?: string, expected?: boolean) => void;
+  overflowCount: number;
+  overflowUsers: GridItem[];
 }
 
-interface StreamRefs {
+interface LiveKitCameraBridgeRefs {
   connectingStreams: Record<string, boolean>;
   remoteTracks: Record<string, RemoteTrack<Track.Kind>>;
   localTracks: Record<string, LocalTrack<Track.Kind>>;
@@ -96,21 +121,26 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
   exitVideo,
   lockUser,
   stopVideo,
+  overflowCount,
+  overflowUsers,
 }) => {
   const intl = useIntl();
-  const connectionState = useConnectionState(liveKitRoom);
+  const room = liveKitRoomRegistry.getPrimary();
+  const connectionState = useConnectionState(room);
   const cameraTracks = useTracks([Track.Source.Camera], {
-    room: liveKitRoom,
+    room,
     onlySubscribed: false,
     updateOnlyOn: [
       RoomEvent.TrackPublished, RoomEvent.TrackUnpublished,
       RoomEvent.TrackSubscribed, RoomEvent.TrackUnsubscribed,
       RoomEvent.TrackSubscriptionStatusChanged, RoomEvent.TrackSubscriptionPermissionChanged,
       RoomEvent.TrackSubscriptionFailed,
+      RoomEvent.ConnectionStateChanged,
     ],
   });
   const [meetingSettings] = useMeetingSettings();
-  const streamRefs = useRef<StreamRefs>({
+  const watchedRemoteTracks = useRef(new WeakSet<MediaStreamTrack>());
+  const bridgeRefs = useRef<LiveKitCameraBridgeRefs>({
     remoteTracks: {},
     localTracks: {},
     connectingStreams: {},
@@ -119,7 +149,16 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
     publications: new Map(),
     subscriptions: new Map(),
   });
-  const withSelectiveSubscription = meetingSettings.public.media?.livekit?.selectiveSubscription || false;
+  // This is a hacky way to break circular deps between some effects and callbacks - prlanzarin
+  const streamsRef = useRef(streams);
+  streamsRef.current = streams;
+
+  const withSelectiveSubscription = meetingSettings.public.media?.livekit?.selectiveSubscription?.enabled ?? true;
+
+  // Streams whose failures were already surfaced to the end user. Avoids trailing toasts.
+  const announcedFailures = useRef(new Set<string>());
+  // When each pending camera subscription was last requested, by track sid.
+  const subscribeRequestedAt = useRef(new Map<string, number>());
 
   const handleStreamFailure = useCallback((error: Error, stream: string, isLocal: boolean) => {
     const { name: errorName, message: errorMessage } = error;
@@ -139,16 +178,21 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
     }, `LiveKit: camera failure ${errorName} - ${errorMessage}`);
 
     if (isLocal) {
+      if (errorLocale) announcedFailures.current.add(stream);
+
       stopStream(stream, false);
+
       if (errorLocale) VideoService.notify(intl.formatMessage(errorLocale));
     } else {
-      const stillExists = streams.some((item) => item.type === VIDEO_TYPES.STREAM && item.stream === stream);
+      const stillExists = streamsRef.current.some(
+        (item) => item.type === VIDEO_TYPES.STREAM && item.stream === stream,
+      );
       stopStream(stream, stillExists);
     }
-  }, [intl, streams]);
+  }, [intl]);
 
   const handleLocalStreamInactive = useCallback((stream: string) => {
-    const track = streamRefs.current.localTracks[stream];
+    const track = bridgeRefs.current.localTracks[stream];
     const isLocal = VideoService.isLocalStream(stream);
 
     if (track == null || !isLocal) return;
@@ -169,7 +213,12 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
       extraInfo: { role, cameraId: stream, restarting },
     }, `LiveKit: camera stop requested. Role ${role}, restarting ${restarting}`);
 
-    if (isLocal) stopVideo(stream);
+    if (isLocal) {
+      if (restarting) expectStreamStop(stream);
+
+      stopVideo(stream, restarting);
+    }
+
     destroyStream(stream);
   }, [stopVideo]);
 
@@ -177,7 +226,7 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
     stream: string,
     publication: RemoteTrackPublication,
   ) => {
-    const track = streamRefs.current.remoteTracks[stream];
+    const track = bridgeRefs.current.remoteTracks[stream];
 
     if (track) track.detach();
     if (publication?.isSubscribed && withSelectiveSubscription) {
@@ -186,8 +235,8 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
   };
 
   const destroyStream = (stream: string) => {
-    const localStream = streamRefs.current.localVideoStreams[stream];
-    const publication = streamRefs.current.publications.get(stream);
+    const localStream = bridgeRefs.current.localVideoStreams[stream];
+    const publication = bridgeRefs.current.publications.get(stream);
     const isLocal = VideoService.isLocalStream(stream);
 
     if (localStream) {
@@ -199,14 +248,32 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
     }
 
     if (isLocal) {
-      const track = streamRefs.current.localTracks[stream];
-      const { videoTrackPublications } = liveKitRoom.localParticipant;
+      const wasPublished = !!bridgeRefs.current.localTracks[stream];
+      const alreadyAnnounced = announcedFailures.current.delete(stream);
 
-      if (!videoTrackPublications || !track) return;
+      // Bubble up the unexpect camera stop to the end user
+      if (wasPublished && !alreadyAnnounced && !consumeExpectedStreamStop(stream)) {
+        logger.warn({
+          logCode: 'livekit_camera_stopped_unexpectedly',
+          extraInfo: { cameraId: stream },
+        }, 'LiveKit: camera stopped without the user asking');
+        notify(
+          intl.formatMessage(intlClientErrors.mediaTimedOutError),
+          'error',
+          'video',
+          { autoClose: false, toastId: CAMERA_STOPPED_TOAST_ID },
+        );
+      }
+
+      const track = bridgeRefs.current.localTracks[stream];
+      const localRoom = liveKitRoomRegistry.getPrimary();
+      const { videoTrackPublications } = localRoom?.localParticipant ?? {};
+
+      if (!videoTrackPublications || !track || !localRoom) return;
 
       videoTrackPublications.forEach((publication: LocalTrackPublication) => {
         if (lkIsCameraSource(publication) && publication.track && track.sid === publication.track.sid) {
-          liveKitRoom.localParticipant.unpublishTrack(publication.track)
+          localRoom.localParticipant.unpublishTrack(publication.track)
             .then(() => {
               logger.debug({
                 logCode: 'livekit_camera_unpublished',
@@ -229,34 +296,34 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
                 },
               }, `LiveKit: failed to unpublish track: ${error.message}`);
             }).finally(() => {
-              streamRefs.current.publications.delete(publication.trackName);
+              bridgeRefs.current.publications.delete(publication.trackName);
             });
         }
       });
-      delete streamRefs.current.localTracks[stream];
-      delete streamRefs.current.localVideoStreams[stream];
+      delete bridgeRefs.current.localTracks[stream];
+      delete bridgeRefs.current.localVideoStreams[stream];
     } else if (publication) {
       unsubscribeFromRemotePub(stream, publication as RemoteTrackPublication);
     }
   };
 
   const attachLiveKitStream = (stream: string) => {
-    const videoElement = streamRefs.current.videoTags[stream];
+    const videoElement = bridgeRefs.current.videoTags[stream];
     const isLocal = VideoService.isLocalStream(stream);
 
     if (!videoElement) return;
 
     if (isLocal) {
-      const localStream = streamRefs.current.localVideoStreams[stream];
+      const localStream = bridgeRefs.current.localVideoStreams[stream];
 
-      if (localStream) {
+      if (localStream?.mediaStream) {
         videoElement.pause();
         videoElement.srcObject = localStream.mediaStream;
         videoElement.load();
         notifyStreamStateChange(stream, 'completed');
       }
     } else {
-      const track = streamRefs.current.remoteTracks[stream];
+      const track = bridgeRefs.current.remoteTracks[stream];
 
       if (track?.attach) {
         track.attach(videoElement);
@@ -265,8 +332,25 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
     }
   };
 
+  const findRemoteCameraPublication = (stream: string): RemoteTrackPublication | undefined => {
+    let found: RemoteTrackPublication | undefined;
+
+    liveKitRoomRegistry.getPrimary()?.remoteParticipants.forEach((participant: RemoteParticipant) => {
+      participant.videoTrackPublications.forEach((publication: RemoteTrackPublication) => {
+        if (!found && lkIsCameraSource(publication) && publication.trackName === stream) found = publication;
+      });
+    });
+
+    return found;
+  };
+
   const subscribeToRemotePub = (stream: string) => {
-    const publication = streamRefs.current.publications.get(stream) as RemoteTrackPublication;
+    // Pull the remote publish fresh to avoid staleness during reconnects
+    const remotePub = findRemoteCameraPublication(stream);
+    const publication = remotePub
+      ?? (bridgeRefs.current.publications.get(stream) as RemoteTrackPublication | undefined);
+
+    if (remotePub) bridgeRefs.current.publications.set(stream, remotePub);
 
     // If a publication is not present yet, it will be added when we receive
     // the publish event from the server and this function will be called again
@@ -278,41 +362,57 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
       }
 
       if (withSelectiveSubscription) {
-        publication.setSubscribed(true);
+        const requestedAt = subscribeRequestedAt.current.get(publication.trackSid);
+        const now = Date.now();
+
+        if (!publication.isDesired || requestedAt === undefined || now - requestedAt > SUBSCRIBE_RETRY_MS) {
+          subscribeRequestedAt.current.set(publication.trackSid, now);
+          publication.setSubscribed(true);
+        }
       }
     }
   };
 
   const startStream = useCallback(async (stream: string, isLocal: boolean) => {
-    if (streamRefs.current.localTracks[stream] || streamRefs.current.connectingStreams[stream]) return;
-
-    const LIVEKIT_SETTINGS = meetingSettings.public.media.livekit?.camera;
-    const source = Track.Source.Camera;
-    const defaultPubOptions = LIVEKIT_SETTINGS?.publishOptions || {
-      dtx: true,
-      videoCodec: 'vp8',
-    };
-    const publishOptions = {
-      ...defaultPubOptions,
-      source,
-      name: stream,
-    };
+    if (bridgeRefs.current.localTracks[stream] || bridgeRefs.current.connectingStreams[stream]) return;
 
     if (!isLocal) {
       subscribeToRemotePub(stream);
       return;
     }
 
-    streamRefs.current.connectingStreams[stream] = true;
+    bridgeRefs.current.connectingStreams[stream] = true;
 
     try {
       const localBBBStream = VideoService.getPreloadedStream();
-      streamRefs.current.localVideoStreams[stream] = localBBBStream;
+
+      if (!localBBBStream) throw new Error('LiveKit: no preloaded camera stream to publish');
+
+      bridgeRefs.current.localVideoStreams[stream] = localBBBStream;
       const { mediaStream } = localBBBStream;
+      const publishRoom = liveKitRoomRegistry.getPrimary();
+
+      if (!publishRoom) throw new Error('LiveKit room not available');
+
+      const LIVEKIT_SETTINGS = meetingSettings.public.media.livekit?.camera;
+      const basePubOptions = {
+        dtx: true,
+        videoCodec: 'vp8' as const,
+        degradationPreference: publishRoom.options.publishDefaults?.degradationPreference ?? 'balanced',
+        ...LIVEKIT_SETTINGS?.publishOptions,
+      };
+      const simulcastOptions = getCameraPublishOptions(mediaStream);
+      const publishOptions = {
+        ...basePubOptions,
+        ...simulcastOptions,
+        source: Track.Source.Camera,
+        name: stream,
+      };
+
       const publishers: Promise<LocalTrackPublication>[] = mediaStream
         .getTracks()
         .map((track: MediaStreamTrack) => {
-          return liveKitRoom.localParticipant.publishTrack(track, publishOptions).then((publication) => {
+          return publishRoom.localParticipant.publishTrack(track, publishOptions).then((publication) => {
             if (!publication || !publication.track) {
               throw new Error('Failed to publish track: publication or track is missing');
             }
@@ -336,7 +436,10 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
         throw new Error('Failed to publish track: publication or track is missing');
       }
 
-      streamRefs.current.localTracks[stream] = publication.track;
+      bridgeRefs.current.localTracks[stream] = publication.track;
+      consumeExpectedStreamStop(stream);
+      announcedFailures.current.delete(stream);
+      toast.dismiss(CAMERA_STOPPED_TOAST_ID);
       localBBBStream.on('streamSwapped', ({ newStream }: { oldStream: MediaStream, newStream: MediaStream }) => {
         if (newStream) replaceVideoTracks(stream, newStream);
       });
@@ -349,9 +452,39 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
     } catch (error) {
       handleStreamFailure(error as Error, stream, isLocal);
     } finally {
-      streamRefs.current.connectingStreams[stream] = false;
+      bridgeRefs.current.connectingStreams[stream] = false;
     }
   }, [handleLocalStreamInactive, handleStreamFailure, playStart]);
+
+  const watchRemoteTrackEnd = (mediaStreamTrack: MediaStreamTrack) => {
+    if (mediaStreamTrack == null) return;
+    if (watchedRemoteTracks.current.has(mediaStreamTrack)) return;
+
+    watchedRemoteTracks.current.add(mediaStreamTrack);
+
+    const onEnded = () => {
+      const carried = Object.entries(bridgeRefs.current.remoteTracks)
+        .find(([, track]) => track.mediaStreamTrack === mediaStreamTrack);
+
+      if (!carried) return;
+
+      const [stream, track] = carried;
+      logger.debug({
+        logCode: 'livekit_camera_track_ended',
+        extraInfo: { cameraId: stream, trackSid: track.sid },
+      }, `LiveKit: camera track ended - ${track.sid}`);
+
+      // Failed makes the camera container render the placeholder instead
+      notifyStreamStateChange(stream, 'failed');
+    };
+
+    if (mediaStreamTrack.readyState === 'ended') {
+      onEnded();
+      return;
+    }
+
+    mediaStreamTrack.addEventListener('ended', onEnded, { once: true });
+  };
 
   const handleTrackSubscribed = (
     track: RemoteTrack,
@@ -361,13 +494,15 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
 
     if (!lkIsCameraSource(track)) return;
 
-    streamRefs.current.subscriptions.set(trackSid, { track, publication });
+    bridgeRefs.current.subscriptions.set(trackSid, { track, publication });
+    subscribeRequestedAt.current.delete(trackSid);
 
     if (track?.kind === 'video' && publication) {
       const stream = publication.trackName;
-      streamRefs.current.remoteTracks[stream] = track;
+      bridgeRefs.current.remoteTracks[stream] = track;
       attachLiveKitStream(stream);
-      logger.debug({
+      watchRemoteTrackEnd(track?.mediaStreamTrack);
+      logger.info({
         logCode: 'livekit_camera_subscribed',
         extraInfo: {
           cameraId: stream,
@@ -386,10 +521,10 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
 
     if (!lkIsCameraSource(track)) return;
 
-    streamRefs.current.subscriptions.delete(trackSid);
+    bridgeRefs.current.subscriptions.delete(trackSid);
     const stream = publication?.trackName;
 
-    logger.debug({
+    logger.info({
       logCode: 'livekit_camera_unsubscribed',
       extraInfo: {
         cameraId: stream,
@@ -398,51 +533,53 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
       },
     }, `LiveKit: camera unsubscribed - ${trackSid}`);
 
-    delete streamRefs.current.remoteTracks[stream];
+    // Failed makes the camera container render the placeholder instead
+    notifyStreamStateChange(stream, 'failed');
+
+    delete bridgeRefs.current.remoteTracks[stream];
   };
 
   const handleTrackPublished = useCallback((publication: RemoteTrackPublication) => {
-    const { trackName } = publication;
+    const { trackName, trackSid } = publication;
 
-    if (!lkIsCameraSource(publication) || streamRefs.current.publications.has(trackName)) return;
+    if (!lkIsCameraSource(publication)) return;
+    // A republished stream carries a new sid; let it replace the cached entry.
+    if (bridgeRefs.current.publications.get(trackName)?.trackSid === trackSid) return;
 
-    streamRefs.current.publications.set(trackName, publication);
-    if (publication.track) streamRefs.current.remoteTracks[trackName] = publication.track;
+    bridgeRefs.current.publications.set(trackName, publication);
+
+    if (publication.track) bridgeRefs.current.remoteTracks[trackName] = publication.track;
 
     const isLocal = VideoService.isLocalStream(trackName);
     // If the track is remote, should be subscribed to and is not already,
     // subscribe to it
     if (!isLocal
       && !publication.isSubscribed
-      && streams.some((item) => item.type === VIDEO_TYPES.STREAM && item.stream === trackName)) {
+      && streamsRef.current.some(
+        (item) => item.type === VIDEO_TYPES.STREAM && item.stream === trackName,
+      )) {
       subscribeToRemotePub(trackName);
     }
-  }, [streams]);
+  }, []);
 
   const handleTrackUnpublished = (publication: RemoteTrackPublication) => {
     const { trackSid, trackName } = publication;
 
     if (!lkIsCameraSource(publication)) return;
 
-    streamRefs.current.publications.delete(trackName);
-    streamRefs.current.subscriptions.delete(trackSid);
+    bridgeRefs.current.publications.delete(trackName);
+    bridgeRefs.current.subscriptions.delete(trackSid);
+    subscribeRequestedAt.current.delete(trackSid);
   };
 
-  useEffect(() => {
-    liveKitRoom.on(RoomEvent.TrackPublished, handleTrackPublished);
+  const syncLiveKitRefs = useCallback((clearRefs = true) => {
+    if (clearRefs) {
+      bridgeRefs.current.publications.clear();
+      bridgeRefs.current.subscriptions.clear();
+    }
 
-    return () => {
-      liveKitRoom.off(RoomEvent.TrackPublished, handleTrackPublished);
-    };
-  }, [handleTrackPublished]);
-
-  useEffect(() => {
-    window.addEventListener('beforeunload', exitVideo);
-    liveKitRoom.on(RoomEvent.TrackUnpublished, handleTrackUnpublished);
-    liveKitRoom.on(RoomEvent.TrackSubscribed, handleTrackSubscribed);
-    liveKitRoom.on(RoomEvent.TrackUnsubscribed, handleTrackUnsubscribed);
-    liveKitRoom.remoteParticipants.forEach((participant) => {
-      participant.trackPublications.forEach((publication) => {
+    liveKitRoomRegistry.getPrimary()?.remoteParticipants.forEach((participant: RemoteParticipant) => {
+      participant.trackPublications.forEach((publication: RemoteTrackPublication) => {
         if (lkIsCameraSource(publication)) {
           handleTrackPublished(publication);
 
@@ -452,22 +589,55 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
         }
       });
     });
+  }, [handleTrackPublished]);
+
+  useEffect(() => {
+    if (connectionState === ConnectionState.Connected) {
+      // On reconnection, clear refs to start fresh as old refs
+      // might be stale and won't work for subscriptions anymore
+      const isReconnection = bridgeRefs.current.publications.size > 0
+        || bridgeRefs.current.subscriptions.size > 0;
+      syncLiveKitRefs(isReconnection);
+    }
+  }, [connectionState, syncLiveKitRefs]);
+
+  useEffect(() => {
+    const evtRoom = liveKitRoomRegistry.getPrimary();
+
+    if (!evtRoom) return undefined;
+
+    evtRoom.on(RoomEvent.TrackPublished, handleTrackPublished);
 
     return () => {
-      liveKitRoom.off(RoomEvent.TrackUnpublished, handleTrackUnpublished);
-      liveKitRoom.off(RoomEvent.TrackSubscribed, handleTrackSubscribed);
-      liveKitRoom.off(RoomEvent.TrackUnsubscribed, handleTrackUnsubscribed);
-      window.removeEventListener('beforeunload', exitVideo);
+      evtRoom.off(RoomEvent.TrackPublished, handleTrackPublished);
+    };
+  }, [handleTrackPublished]);
+
+  useEffect(() => {
+    const evtRoom = liveKitRoomRegistry.getPrimary();
+    const handleBeforeUnload = () => exitVideo();
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    evtRoom?.on(RoomEvent.TrackUnpublished, handleTrackUnpublished);
+    evtRoom?.on(RoomEvent.TrackSubscribed, handleTrackSubscribed);
+    evtRoom?.on(RoomEvent.TrackUnsubscribed, handleTrackUnsubscribed);
+
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      evtRoom?.off(RoomEvent.TrackUnpublished, handleTrackUnpublished);
+      evtRoom?.off(RoomEvent.TrackSubscribed, handleTrackSubscribed);
+      evtRoom?.off(RoomEvent.TrackUnsubscribed, handleTrackUnsubscribed);
+
       VideoService.updatePeerDictionaryReference({});
-      exitVideo();
-      Object.keys(streamRefs.current.localTracks).forEach((stream) => {
+      exitVideo(false);
+      Object.keys(bridgeRefs.current.localTracks).forEach((stream) => {
         stopStream(stream, false);
       });
-      Object.keys(streamRefs.current.remoteTracks).forEach((stream) => {
+      Object.keys(bridgeRefs.current.remoteTracks).forEach((stream) => {
         stopStream(stream, false);
       });
-      streamRefs.current.publications.clear();
-      streamRefs.current.subscriptions.clear();
+      bridgeRefs.current.publications.clear();
+      bridgeRefs.current.subscriptions.clear();
     };
   }, []);
 
@@ -482,37 +652,67 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
     streamsToDisconnect.forEach(destroyStream);
   };
 
-  const debouncedConnectStreams = useCallback(
-    debounce(
-      connectStreams,
-      VideoService.getPageChangeDebounceTime(),
-      { leading: false, trailing: true },
-    ),
-    [connectStreams],
-  );
+  // Connects run from one timer. A page change waits the page change delay,
+  // restarted by further page changes, so quick paging does not subscribe to the
+  // pages flipped past; nothing else postpones it. Other passes wait the
+  // coalescing window. The flush connects the streams current when it fires.
+  const connectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const connectTimerForPageChange = useRef(false);
+  const connectDeadline = useRef(0);
+  const lastPageIndex = useRef(currentVideoPageIndex);
+  const connectStreamsRef = useRef(connectStreams);
+  connectStreamsRef.current = connectStreams;
 
-  const updateStreams = useCallback((streamsList: VideoItem[], shouldDebounce = false) => {
-    const connectedStreamIds = [
-      ...Object.keys(streamRefs.current.localTracks),
-      ...Object.keys(streamRefs.current.remoteTracks),
-    ];
+  const getConnectedStreamIds = () => [
+    ...Object.keys(bridgeRefs.current.localTracks),
+    ...Object.keys(bridgeRefs.current.remoteTracks),
+  ];
+
+  const flushConnects = () => {
+    connectTimer.current = null;
+    connectTimerForPageChange.current = false;
+    const [pendingStreams] = VideoService.getStreamsToConnectAndDisconnect(
+      streamsRef.current,
+      getConnectedStreamIds(),
+    );
+    connectStreamsRef.current(pendingStreams);
+  };
+
+  const updateStreams = useCallback((streamsList: VideoItem[], pageChanged = false) => {
     const [
       streamsToConnect,
       streamsToDisconnect,
-    ] = VideoService.getStreamsToConnectAndDisconnect(streamsList, connectedStreamIds);
+    ] = VideoService.getStreamsToConnectAndDisconnect(streamsList, getConnectedStreamIds());
 
-    if (shouldDebounce) {
-      debouncedConnectStreams(streamsToConnect);
-    } else {
-      connectStreams(streamsToConnect);
+    if (pageChanged) {
+      if (connectTimer.current) clearTimeout(connectTimer.current);
+      connectTimerForPageChange.current = true;
+      connectTimer.current = setTimeout(flushConnects, VideoService.getPageChangeDebounceTime());
+    } else if (streamsToConnect.length > 0 && !connectTimerForPageChange.current) {
+      const now = Date.now();
+
+      if (connectTimer.current) {
+        clearTimeout(connectTimer.current);
+      } else {
+        connectDeadline.current = now + CONNECT_MAX_WAIT_MS;
+      }
+
+      connectTimer.current = setTimeout(
+        flushConnects,
+        Math.max(0, Math.min(CONNECT_COALESCE_MS, connectDeadline.current - now)),
+      );
     }
 
     destroyStreams(streamsToDisconnect);
-  }, [connectStreams, debouncedConnectStreams]);
+  }, [connectStreams]);
+
+  useEffect(() => () => {
+    if (connectTimer.current) clearTimeout(connectTimer.current);
+  }, []);
 
   const replaceVideoTracks = (streamId: string, mediaStream: MediaStream) => {
-    const track = streamRefs.current.localTracks[streamId];
-    const videoElement = streamRefs.current.videoTags[streamId];
+    const track = bridgeRefs.current.localTracks[streamId];
+    const videoElement = bridgeRefs.current.videoTags[streamId];
 
     if (track && track.replaceTrack && videoElement) {
       const newTracks = mediaStream.getVideoTracks();
@@ -532,19 +732,21 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
     }
   };
 
-  const createVideoTag = (stream: string, video: HTMLVideoElement) => {
+  // Downstream prop - useCallback to make it stable
+  const createVideoTag = useCallback((stream: string, video: HTMLVideoElement) => {
     const isLocal = VideoService.isLocalStream(stream);
     const track = isLocal
-      ? streamRefs.current.localTracks[stream]
-      : streamRefs.current.remoteTracks[stream];
+      ? bridgeRefs.current.localTracks[stream]
+      : bridgeRefs.current.remoteTracks[stream];
 
-    streamRefs.current.videoTags[stream] = video;
+    bridgeRefs.current.videoTags[stream] = video;
 
     if (track) attachLiveKitStream(stream);
-  };
+  }, []);
 
-  const destroyVideoTag = (stream: string) => {
-    const videoElement = streamRefs.current.videoTags[stream];
+  // Downstream prop - useCallback to make it stable
+  const destroyVideoTag = useCallback((stream: string) => {
+    const videoElement = bridgeRefs.current.videoTags[stream];
 
     if (videoElement == null) return;
 
@@ -553,8 +755,8 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
       videoElement.srcObject = null;
     }
 
-    delete streamRefs.current.videoTags[stream];
-  };
+    delete bridgeRefs.current.videoTags[stream];
+  }, []);
 
   const startVirtualBackgroundByDrop = useCallback(async (
     stream: string,
@@ -563,7 +765,7 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
     data: string,
   ) => {
     try {
-      const bbbVideoStream = streamRefs.current.localVideoStreams[stream];
+      const bbbVideoStream = bridgeRefs.current.localVideoStreams[stream];
       await VideoService.startVirtualBackground(bbbVideoStream, backgroundType, name, data);
     } catch (error) {
       const errorLocale = intlClientErrors.virtualBgGenericError;
@@ -573,11 +775,11 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
 
   useEffect(() => {
     const isLiveKitConnected = connectionState === ConnectionState.Connected;
+    const pageChanged = currentVideoPageIndex !== lastPageIndex.current;
+    lastPageIndex.current = currentVideoPageIndex;
 
     if (isClientConnected && isLiveKitConnected) {
-      const shouldDebounce = VideoService.isPaginationEnabled()
-        && currentVideoPageIndex !== undefined;
-      updateStreams(streams, shouldDebounce);
+      updateStreams(streams, pageChanged && VideoService.isPaginationEnabled());
     }
   }, [
     connectionState,
@@ -585,7 +787,11 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
     streams,
     currentVideoPageIndex,
     updateStreams,
+    // cameraTracks is used to trigger a re-render when the camera tracks change,
+    // even if not used explicitly. Not ideal, but it works (_for now_) - prlanzarin
     cameraTracks,
+    overflowCount,
+    overflowUsers,
   ]);
 
   useEffect(() => {
@@ -604,6 +810,8 @@ const LiveKitCameraBridge: React.FC<LiveKitCameraBridgeProps> = ({
       onVideoItemMount={createVideoTag}
       onVideoItemUnmount={destroyVideoTag}
       onVirtualBgDrop={startVirtualBackgroundByDrop}
+      overflowCount={overflowCount}
+      overflowUsers={overflowUsers}
     />
   );
 };

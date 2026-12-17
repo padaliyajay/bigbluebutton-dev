@@ -40,17 +40,42 @@ public class SlidesGenerationProgressNotifier {
   }
 
   public void sendUploadFileTooLargeMessage(PresentationUploadToken pres, int uploadedFileSize, int maxUploadFileSize) {
-    UploadFileTooLargeMessage progress = new UploadFileTooLargeMessage(
+    sendUploadFileTooLargeMessage(
             pres.presentationId,
             pres.podId,
             pres.meetingId,
             pres.filename,
             pres.authzToken,
+            uploadedFileSize,
+            maxUploadFileSize);
+  }
+
+  public void sendUploadFileTooLargeMessage(String presentationId, String podId, String meetingId,
+                                            String filename, String authzToken,
+                                            int uploadedFileSize, int maxUploadFileSize) {
+    UploadFileTooLargeMessage progress = new UploadFileTooLargeMessage(
+            presentationId,
+            podId,
+            meetingId,
+            filename,
+            authzToken,
             ConversionMessageConstants.FILE_TOO_LARGE,
             uploadedFileSize,
             maxUploadFileSize);
     messagingService.sendDocConversionMsg(progress);
   }
+
+  public void sendUploadFailedMessage(PresentationUploadToken pres, String errorDetail) {
+    PresentationUploadFailed message = new PresentationUploadFailed(
+            pres.podId,
+            pres.meetingId,
+            pres.presentationId,
+            pres.filename,
+            ConversionMessageConstants.PRESENTATION_UPLOAD_FAILED_KEY,
+            errorDetail);
+    messagingService.sendDocConversionMsg(message);
+  }
+
   public void sendInvalidMimeTypeMessage(UploadedPresentation pres, String fileMime, String fileExtension) {
     DocInvalidMimeType invalidMimeType = new DocInvalidMimeType(
             pres.getPodId(),
@@ -100,6 +125,18 @@ public class SlidesGenerationProgressNotifier {
     messagingService.sendDocConversionMsg(message);
   }
 
+  public void sendConversionRateLimited(UploadedPresentation pres) {
+    ConversionRateLimitExceeded message = new ConversionRateLimitExceeded(
+            pres.getPodId(),
+            pres.getMeetingId(),
+            pres.getId(),
+            pres.getName(),
+            ConversionMessageConstants.CONVERSION_RATE_LIMIT_EXCEEDED_KEY,
+            "Per-meeting presentation conversion rate limit exceeded"
+    );
+    messagingService.sendDocConversionMsg(message);
+  }
+
   public void sendConversionUpdateMessage(int slidesCompleted, UploadedPresentation pres, int pageGenerated) {
     log.info("Sending conversion update message for page {} of presentation [{}] in meeting [{}]", pageGenerated, pres.getId(), pres.getMeetingId());
     DocPageGeneratedProgress progress = new DocPageGeneratedProgress(pres.getPodId(),
@@ -115,6 +152,7 @@ public class SlidesGenerationProgressNotifier {
             pres.getNumberOfPages(),
             slidesCompleted,
             generateBasePresUrl(pres),
+            pres.getUploadedFile().getParent(),
             pageGenerated,
             (pageGenerated == 1));
     messagingService.sendDocConversionMsg(progress);

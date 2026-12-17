@@ -1,7 +1,6 @@
-import React from 'react';
-import ReactMarkdown from 'react-markdown';
+import React, { useMemo } from 'react';
 import Styled from './styles';
-import { messageToMarkdown } from '/imports/ui/components/chat/chat-graphql/service';
+import { isJumbomoji } from './jumbomoji';
 
 interface ChatMessageTextContentProps {
   text: string;
@@ -11,18 +10,14 @@ const ChatMessageTextContent: React.FC<ChatMessageTextContentProps> = ({
   text,
   dataTest = 'messageContent',
 }) => {
-  const { allowedElements } = window.meetingClientSettings.public.chat;
-
+  const jumbomoji = useMemo(() => isJumbomoji(text), [text]);
   return (
-    <Styled.ChatMessage data-test={dataTest}>
-      <ReactMarkdown
-        linkTarget="_blank"
-        allowedElements={allowedElements}
-        unwrapDisallowed
-      >
-        {messageToMarkdown(text)}
-      </ReactMarkdown>
-    </Styled.ChatMessage>
+    <Styled.ChatMessage
+      // eslint-disable-next-line react/no-danger
+      dangerouslySetInnerHTML={{ __html: text }}
+      data-test={dataTest}
+      $jumbomoji={jumbomoji}
+    />
   );
 };
 export default ChatMessageTextContent;

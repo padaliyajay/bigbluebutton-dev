@@ -2,36 +2,34 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import {
   useMutation,
 } from '@apollo/client';
-import Header from '/imports/ui/components/common/control-header/component';
 import Styled from './styles';
-import GET_TIMER, { GetTimerResponse, TimerData } from '../../../core/graphql/queries/timer';
-import logger from '/imports/startup/client/logger';
 import { layoutDispatch } from '../../layout/context';
 import { ACTIONS, PANELS } from '../../layout/enums';
 import {
+  TIMER_ACTIVATE,
+  TIMER_DEACTIVATE,
   TIMER_RESET,
   TIMER_SET_SONG_TRACK,
-  TIMER_SET_TIME,
   TIMER_START,
   TIMER_STOP,
   TIMER_SWITCH_MODE,
 } from '../mutations';
-import useTimeSync from '/imports/ui/core/local-states/useTimeSync';
-import humanizeSeconds from '/imports/utils/humanizeSeconds';
-import useDeduplicatedSubscription from '/imports/ui/core/hooks/useDeduplicatedSubscription';
-import connectionStatus from '/imports/ui/core/graphql/singletons/connectionStatus';
+import useTimer from '/imports/ui/core/hooks/useTimer';
+import { TimerData } from '/imports/ui/core/graphql/queries/timer';
+import logger from '/imports/startup/client/logger';
+import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
+import Auth from '/imports/ui/services/auth';
+import PanelHeader from '/imports/ui/components/common/panel-header/component';
+import usePanelClose from '/imports/ui/components/common/panel-header/usePanelClose';
+import TimerTimeSection from './timer-time-section/component';
 
-const MAX_HOURS = 23;
-const MILLI_IN_HOUR = 3600000;
 const MILLI_IN_MINUTE = 60000;
-const MILLI_IN_SECOND = 1000;
 
 const TRACKS = [
   'noTrack',
@@ -41,10 +39,6 @@ const TRACKS = [
 ];
 
 const intlMessages = defineMessages({
-  hideTimerLabel: {
-    id: 'app.timer.hideTimerLabel',
-    description: 'Label for hiding timer button',
-  },
   title: {
     id: 'app.timer.title',
     description: 'Title for timer',
@@ -68,6 +62,10 @@ const intlMessages = defineMessages({
   reset: {
     id: 'app.timer.button.reset',
     description: 'Timer reset button',
+  },
+  deactivate: {
+    id: 'app.timer.button.deactivate',
+    description: 'Timer deactivate button',
   },
   hours: {
     id: 'app.timer.hours',
@@ -103,91 +101,51 @@ const intlMessages = defineMessages({
   },
 });
 
-interface TimerPanelProps extends Omit<TimerData, 'elapsed'> {
-  timePassed: number;
+interface TimerPanelProps extends Omit<TimerData, 'active' | 'elapsed' | 'startedAt' | 'startedOn'| 'accumulated' | 'timePassed'> {
+  isPaused: boolean;
 }
 
-const TimerPanel: React.FC<TimerPanelProps> = ({
+const TimerPanelComponent: React.FC<TimerPanelProps> = ({
   stopwatch,
   songTrack,
   time,
   running,
-  timePassed,
-  startedOn,
-  active,
+  isPaused,
 }) => {
   const [timerReset] = useMutation(TIMER_RESET);
   const [timerStart] = useMutation(TIMER_START);
   const [timerStop] = useMutation(TIMER_STOP);
   const [timerSwitchMode] = useMutation(TIMER_SWITCH_MODE);
   const [timerSetSongTrack] = useMutation(TIMER_SET_SONG_TRACK);
-  const [timerSetTime] = useMutation(TIMER_SET_TIME);
+  const [timerDeactivate] = useMutation(TIMER_DEACTIVATE);
 
   const intl = useIntl();
   const layoutContextDispatch = layoutDispatch();
 
-  const [runningTime, setRunningTime] = useState<number>(0);
-  const intervalRef = useRef<ReturnType<typeof setInterval>>();
+  const [lastSelectedTrack, setLastSelectedTrack] = useState<string | null>(null);
 
-  const headerMessage = useMemo(() => {
-    return stopwatch ? intlMessages.stopwatch : intlMessages.timer;
-  }, [stopwatch]);
+  useEffect(() => {
+    if (songTrack && songTrack !== 'noTrack') {
+      setLastSelectedTrack(songTrack);
+    }
+  }, [songTrack]);
 
-  const switchTimer = (stopwatch: boolean) => {
-    timerSwitchMode({ variables: { stopwatch } });
+  const switchTimer = (isStopwatch: boolean) => {
+    timerSwitchMode({ variables: { stopwatch: isStopwatch } });
   };
 
   const setTrack = (track: string) => {
     timerSetSongTrack({ variables: { track } });
   };
 
-  const setTime = (time: number) => {
-    timerSetTime({ variables: { time } });
-    timerStop();
-    timerReset();
+  const handleMusicSwitchChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const isEnabled = event.target.checked;
+    if (isEnabled) {
+      setTrack(lastSelectedTrack || 'track1');
+    } else {
+      setTrack('noTrack');
+    }
   };
-
-  const setHours = useCallback((hours: number, time: number) => {
-    if (!Number.isNaN(hours) && hours >= 0 && hours <= MAX_HOURS) {
-      const currentHours = Math.floor(time / MILLI_IN_HOUR);
-
-      const diff = (hours - currentHours) * MILLI_IN_HOUR;
-      setTime(time + diff);
-    } else {
-      logger.warn('Invalid time');
-    }
-  }, []);
-
-  const setMinutes = useCallback((minutes: number, time: number) => {
-    if (!Number.isNaN(minutes) && minutes >= 0 && minutes <= 59) {
-      const currentHours = Math.floor(time / MILLI_IN_HOUR);
-      const mHours = currentHours * MILLI_IN_HOUR;
-
-      const currentMinutes = Math.floor((time - mHours) / MILLI_IN_MINUTE);
-
-      const diff = (minutes - currentMinutes) * MILLI_IN_MINUTE;
-      setTime(time + diff);
-    } else {
-      logger.warn('Invalid time');
-    }
-  }, []);
-
-  const setSeconds = useCallback((seconds: number, time: number) => {
-    if (!Number.isNaN(seconds) && seconds >= 0 && seconds <= 59) {
-      const currentHours = Math.floor(time / MILLI_IN_HOUR);
-      const mHours = currentHours * MILLI_IN_HOUR;
-
-      const currentMinutes = Math.floor((time - mHours) / MILLI_IN_MINUTE);
-      const mMinutes = currentMinutes * MILLI_IN_MINUTE;
-
-      const currentSeconds = Math.floor((time - mHours - mMinutes) / MILLI_IN_SECOND);
-
-      const diff = (seconds - currentSeconds) * MILLI_IN_SECOND;
-      setTime(time + diff);
-    } else {
-      logger.warn('Invalid time');
-    }
-  }, []);
 
   const closePanel = useCallback(() => {
     layoutContextDispatch({
@@ -200,283 +158,255 @@ const TimerPanel: React.FC<TimerPanelProps> = ({
     });
   }, []);
 
-  useEffect(() => {
-    setRunningTime(timePassed);
-  }, []);
+  const handleDeactivate = useCallback(() => {
+    timerDeactivate();
+    closePanel();
+  }, [timerDeactivate, closePanel]);
 
-  // if startedOn is 0, means the time was reset
-  useEffect(() => {
-    if (startedOn === 0) {
-      setRunningTime(timePassed);
-    }
-  }, [startedOn]);
+  const handleReset = useCallback(() => {
+    timerStop();
+    timerReset();
+  }, [timerStop, timerReset]);
 
-  // updates the timer every second locally
-  useEffect(() => {
-    if (running) {
-      setRunningTime(timePassed < 0 ? 0 : timePassed);
-      intervalRef.current = setInterval(() => {
-        setRunningTime((prev) => {
-          const calcTime = (Math.round(prev / 1000) * 1000);
-          if (stopwatch) {
-            return (calcTime < 0 ? 0 : calcTime) + 1000;
-          }
-          const t = (calcTime) - 1000;
-          return t < 0 ? 0 : t;
-        });
-      }, 1000);
-    } else if (!running) {
-      clearInterval(intervalRef.current);
-    }
-  }, [running]);
-
-  // sync local time with server time
-  useEffect(() => {
-    if (!running) return;
-
-    const time = timePassed >= 0 ? timePassed : 0;
-
-    setRunningTime((prev) => {
-      if (time) return timePassed;
-      return prev;
-    });
-  }, [timePassed, stopwatch, startedOn]);
-
-  useEffect(() => {
-    if (!active) {
-      closePanel();
-    }
-  }, [active]);
-
-  const timerControls = useMemo(() => {
-    const timeFormatedString = humanizeSeconds(Math.floor(time / 1000));
-    const timeSplit = timeFormatedString.split(':');
-    const hours = timeSplit.length > 2 ? parseInt(timeSplit[0], 10) : 0;
-    const minutes = timeSplit.length > 2 ? parseInt(timeSplit[1], 10) : parseInt(timeSplit[0], 10);
-    const seconds = timeSplit.length > 2 ? parseInt(timeSplit[2], 10) : parseInt(timeSplit[1], 10);
-
-    const label = running ? intlMessages.stop : intlMessages.start;
-    const color = running ? 'danger' : 'primary';
-
-    const TIMER_CONFIG = window.meetingClientSettings.public.timer;
+  const timerMusicOptions = useMemo(() => {
+    const timerConfig = window.meetingClientSettings.public.timer;
+    if (!timerConfig.music.enabled) return null;
 
     return (
-      <div>
-        {
-          !stopwatch ? (
-            <Styled.StopwatchTime>
-              <Styled.StopwatchTimeInput>
-                <Styled.TimerInput
-                  type="number"
-                  disabled={stopwatch}
-                  defaultValue={hours}
-                  maxLength={2}
-                  max={MAX_HOURS}
-                  min="0"
-                  onChange={(event) => {
-                    setHours(parseInt(event.target.value || '00', 10), time);
-                  }}
-                  data-test="hoursInput"
-                />
-                <Styled.StopwatchTimeInputLabel>
-                  {intl.formatMessage(intlMessages.hours)}
-                </Styled.StopwatchTimeInputLabel>
-              </Styled.StopwatchTimeInput>
-              <Styled.StopwatchTimeColon>:</Styled.StopwatchTimeColon>
-              <Styled.StopwatchTimeInput>
-                <Styled.TimerInput
-                  type="number"
-                  disabled={stopwatch}
-                  defaultValue={minutes}
-                  maxLength={2}
-                  max="59"
-                  min="0"
-                  onChange={(event) => {
-                    setMinutes(parseInt(event.target.value || '00', 10), time);
-                  }}
-                  data-test="minutesInput"
-                />
-                <Styled.StopwatchTimeInputLabel>
-                  {intl.formatMessage(intlMessages.minutes)}
-                </Styled.StopwatchTimeInputLabel>
-              </Styled.StopwatchTimeInput>
-              <Styled.StopwatchTimeColon>:</Styled.StopwatchTimeColon>
-              <Styled.StopwatchTimeInput>
-                <Styled.TimerInput
-                  type="number"
-                  disabled={stopwatch}
-                  defaultValue={seconds}
-                  maxLength={2}
-                  max="59"
-                  min="0"
-                  onChange={(event) => {
-                    setSeconds(parseInt(event.target.value || '00', 10), time);
-                  }}
-                  data-test="secondsInput"
-                />
-                <Styled.StopwatchTimeInputLabel>
-                  {intl.formatMessage(intlMessages.seconds)}
-                </Styled.StopwatchTimeInputLabel>
-              </Styled.StopwatchTimeInput>
-            </Styled.StopwatchTime>
-          ) : null
-        }
-        {TIMER_CONFIG.music.enabled && !stopwatch
-          ? (
-            <Styled.TimerSongsWrapper>
-              <Styled.TimerSongsTitle
-                stopwatch={stopwatch}
-              >
-                {intl.formatMessage(intlMessages.songs)}
-              </Styled.TimerSongsTitle>
-              <Styled.TimerTracks>
-                {TRACKS.map((track) => (
-                  <Styled.TimerTrackItem
-                    key={track}
-                  >
-                    <label htmlFor={track}>
-                      <input
-                        type="radio"
-                        name="track"
-                        id={track}
-                        value={track}
-                        checked={songTrack === track}
-                        onChange={(event) => {
-                          setTrack(event.target.value);
-                        }}
-                        disabled={stopwatch}
-                      />
-                      {intl.formatMessage(intlMessages[track as keyof typeof intlMessages])}
-                    </label>
-                  </Styled.TimerTrackItem>
-                ))}
-              </Styled.TimerTracks>
-            </Styled.TimerSongsWrapper>
-          ) : null}
-        <Styled.TimerControls>
-          <Styled.TimerControlButton
-            color={color}
-            label={intl.formatMessage(label)}
-            onClick={() => {
-              if (running) {
-                timerStop();
-              } else {
-                timerStart();
-              }
-            }}
-            data-test="startStopTimer"
-          />
-          <Styled.TimerControlButton
-            color="secondary"
-            label={intl.formatMessage(intlMessages.reset)}
-            onClick={() => {
-              timerStop();
-              timerReset();
-            }}
-            data-test="resetTimerStopWatch"
-          />
-        </Styled.TimerControls>
-      </div>
+      <Styled.TimerSongsWrapper>
+        <Styled.MusicSwitchLabel
+          control={(
+            <Styled.MaterialSwitch
+              checked={(songTrack !== 'noTrack') && !stopwatch}
+              onChange={handleMusicSwitchChange}
+              disabled={running || stopwatch}
+            />
+          )}
+          label={intl.formatMessage(intlMessages.songs)}
+        />
+        {(songTrack !== 'noTrack' && !stopwatch) && (
+          <Styled.TimerTracks>
+            {TRACKS.map((track) => {
+              if (track === 'noTrack') return null;
+              return (
+                <Styled.TimerTrackItem key={track} isSelected={songTrack === track}>
+                  <label htmlFor={track}>
+                    <input
+                      type="radio"
+                      name="track"
+                      id={track}
+                      value={track}
+                      checked={songTrack === track}
+                      onChange={(event) => setTrack(event.target.value)}
+                      disabled={running || stopwatch}
+                    />
+                    {intl.formatMessage(intlMessages[track as keyof typeof intlMessages])}
+                  </label>
+                </Styled.TimerTrackItem>
+              );
+            })}
+          </Styled.TimerTracks>
+        )}
+      </Styled.TimerSongsWrapper>
     );
-  }, [songTrack, stopwatch, time, running]);
+  }, [songTrack, stopwatch, running, handleMusicSwitchChange, intl]);
+
+  const deactivateButton = (
+    <Styled.ActionButton
+      variant="secondary"
+      className="bbb-action-button bbb-action-button--secondary"
+      label={intl.formatMessage(intlMessages.deactivate)}
+      onClick={handleDeactivate}
+      dataTest="deactivateTimer"
+    />
+  );
+
+  let controlButtons;
+  if (running) {
+    controlButtons = (
+      <Styled.ButtonRow>
+        <Styled.ActionButton
+          variant="secondary"
+          className="bbb-action-button bbb-action-button--secondary"
+          label={intl.formatMessage(intlMessages.reset)}
+          onClick={handleReset}
+          dataTest="resetTimerStopWatch"
+        />
+        <Styled.ActionButton
+          variant="primary"
+          color="danger"
+          className="bbb-action-button bbb-action-button--danger"
+          label={intl.formatMessage(intlMessages.stop)}
+          onClick={() => timerStop()}
+          dataTest="startStopTimer"
+        />
+      </Styled.ButtonRow>
+    );
+  } else if (isPaused) {
+    controlButtons = (
+      <Styled.ButtonRow>
+        <Styled.ActionButton
+          variant="secondary"
+          className="bbb-action-button bbb-action-button--secondary"
+          label={intl.formatMessage(intlMessages.reset)}
+          onClick={handleReset}
+          dataTest="resetTimerStopWatch"
+        />
+        <Styled.ActionButton
+          variant="primary"
+          className="bbb-action-button bbb-action-button--primary"
+          label={intl.formatMessage(intlMessages.start)}
+          onClick={() => timerStart()}
+          dataTest="startStopTimer"
+        />
+      </Styled.ButtonRow>
+    );
+  } else {
+    controlButtons = (
+      <Styled.ButtonRow>
+        {deactivateButton}
+        <Styled.ActionButton
+          variant="primary"
+          className="bbb-action-button bbb-action-button--primary"
+          label={intl.formatMessage(intlMessages.start)}
+          onClick={() => timerStart()}
+          dataTest="startStopTimer"
+        />
+      </Styled.ButtonRow>
+    );
+  }
 
   return (
-    <Styled.TimerSidebarContent
-      data-test={`${stopwatch ? 'stopwatch' : 'timer'}Container`}
-    >
-      {/* @ts-ignore - JS code */}
-      <Header
-        leftButtonProps={{
-          onClick: closePanel,
-          'aria-label': intl.formatMessage(intlMessages.hideTimerLabel),
-          label: intl.formatMessage(headerMessage),
-        }}
-        data-test="timerHeader"
+    <>
+      <PanelHeader
+        panelId={PANELS.TIMER}
+        title={intl.formatMessage(intlMessages.title)}
+        dataTest="timerHeader"
+        closeButtonDataTest="closeTimer"
       />
-      <Styled.TimerContent>
-        <Styled.TimerCurrent
-          aria-hidden
-          data-test="timerCurrent"
-        >
-          {humanizeSeconds(Math.floor(runningTime / 1000))}
-        </Styled.TimerCurrent>
-        <Styled.TimerType>
-          <Styled.TimerSwitchButton
-            label={intl.formatMessage(intlMessages.stopwatch)}
-            onClick={() => {
-              timerStop();
-              switchTimer(true);
-            }}
-            disabled={stopwatch}
-            color={stopwatch ? 'primary' : 'secondary'}
-            data-test="stopwatchButton"
+      <Styled.Separator />
+      <Styled.TimerScrollableContent id="timer-scroll-box">
+        <Styled.TimerContent>
+          <Styled.TimerType>
+            <Styled.TimerSwitchButton
+              label={intl.formatMessage(intlMessages.timer)}
+              onClick={() => {
+                timerStop();
+                switchTimer(false);
+              }}
+              disabled={!stopwatch || running}
+              color={!stopwatch ? 'primary' : 'secondary'}
+              data-test="timerButton"
+            />
+            <Styled.TimerSwitchButton
+              label={intl.formatMessage(intlMessages.stopwatch)}
+              onClick={() => {
+                timerStop();
+                timerReset();
+                switchTimer(true);
+              }}
+              disabled={stopwatch || running}
+              color={stopwatch ? 'primary' : 'secondary'}
+              data-test="stopwatchButton"
+            />
+          </Styled.TimerType>
+
+          <TimerTimeSection
+            stopwatch={stopwatch}
+            running={running}
+            time={time}
+            isPaused={isPaused}
           />
-          <Styled.TimerSwitchButton
-            label={intl.formatMessage(intlMessages.timer)}
-            onClick={() => {
-              timerStop();
-              switchTimer(false);
-            }}
-            disabled={!stopwatch}
-            color={!stopwatch ? 'primary' : 'secondary'}
-            data-test="timerButton"
-          />
-        </Styled.TimerType>
-        {timerControls}
-      </Styled.TimerContent>
-    </Styled.TimerSidebarContent>
+
+          {!stopwatch && timerMusicOptions}
+
+          <Styled.FooterSeparator />
+          <Styled.ControlsContainer>
+            {controlButtons}
+            {(running || isPaused) && (
+              <Styled.ButtonRow>
+                {deactivateButton}
+              </Styled.ButtonRow>
+            )}
+          </Styled.ControlsContainer>
+        </Styled.TimerContent>
+      </Styled.TimerScrollableContent>
+    </>
   );
 };
 
+const TimerPanel = React.memo(TimerPanelComponent);
+TimerPanel.displayName = 'TimerPanel';
+
 const TimerPanelContaier: React.FC = () => {
-  const [timeSync] = useTimeSync();
-  const {
-    loading: timerLoading,
-    error: timerError,
-    data: timerData,
-  } = useDeduplicatedSubscription<GetTimerResponse>(GET_TIMER);
+  const [timerActivate] = useMutation(TIMER_ACTIVATE);
+  const { data: timerData } = useTimer();
+  const { data: currentUser } = useCurrentUser();
+  const { closePanel } = usePanelClose(PANELS.TIMER);
 
-  if (timerLoading || !timerData) return null;
+  const amIModerator = currentUser?.isModerator;
 
-  if (timerError) {
-    connectionStatus.setSubscriptionFailed(true);
-    logger.error(
-      {
-        logCode: 'subscription_Failed',
-        extraInfo: {
-          error: timerError,
-        },
+  useEffect(() => {
+    if (amIModerator === false) {
+      closePanel();
+    }
+  }, [amIModerator, closePanel]);
+
+  const activateTimer = useCallback(() => {
+    if ((timerData?.active) || !amIModerator) return;
+
+    const TIMER_CONFIG = window.meetingClientSettings.public.timer;
+    const meetingId = Auth.meetingID;
+    if (!meetingId) {
+      logger.warn({ logCode: 'timer_activate_no_meetingid' }, 'Timer activation skipped: no meetingId');
+      return;
+    }
+
+    timerActivate({
+      variables: {
+        stopwatch: false,
+        running: false,
+        time: TIMER_CONFIG.time * MILLI_IN_MINUTE,
+        meetingId,
       },
-      'Subscription failed to load',
+    }).catch((error) => {
+      if (!error.message?.includes('already active')) {
+        logger.error(
+          { logCode: 'timer_activate_failed', extraInfo: { errorMessage: error?.message } },
+          `Timer activation failed: ${error?.message}`,
+        );
+      }
+    });
+  }, [timerActivate, timerData, amIModerator]);
+
+  useEffect(() => {
+    if (timerData?.active === false && amIModerator) {
+      activateTimer();
+    }
+  }, [timerData?.active, amIModerator, activateTimer]);
+
+  const currentTimer = timerData;
+
+  if (amIModerator && currentTimer?.active) {
+    const {
+      stopwatch,
+      songTrack,
+      running,
+      time,
+      startedAt,
+    } = currentTimer;
+
+    return (
+      <TimerPanel
+        stopwatch={stopwatch}
+        songTrack={songTrack}
+        running={running}
+        time={time}
+        isPaused={!running && startedAt !== null}
+      />
     );
-    return null;
   }
-
-  const timer = timerData.timer[0];
-
-  const currentDate: Date = new Date();
-  const startedAtDate: Date = new Date(timer.startedAt);
-  const adjustedCurrent: Date = new Date(currentDate.getTime() + timeSync);
-  const timeDifferenceMs: number = adjustedCurrent.getTime() - startedAtDate.getTime();
-
-  const timePassed = timer.stopwatch ? (
-    Math.floor(((timer.running ? timeDifferenceMs : 0) + timer.accumulated))
-  ) : (
-    Math.floor(((timer.time) - (timer.accumulated + (timer.running ? timeDifferenceMs : 0)))));
-
-  return (
-    <TimerPanel
-      stopwatch={timer.stopwatch ?? false}
-      songTrack={timer.songTrack ?? 'noTrack'}
-      running={timer.running ?? false}
-      timePassed={timePassed}
-      accumulated={timer.accumulated}
-      active={timer.active ?? false}
-      time={timer.time}
-      startedOn={timer.startedOn}
-      startedAt={timer.startedAt}
-    />
-  );
+  return null;
 };
 
 export default TimerPanelContaier;

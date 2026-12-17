@@ -21,10 +21,21 @@ object_relationships:
     using:
       manual_configuration:
         column_mapping:
+          meetingId: meetingId
           userId: userId
         insertion_order: null
         remote_table:
-          name: v_user_breakoutRoom
+          name: v_user_breakoutRoom_lastJoinedRoom
+          schema: public
+  - name: lastBreakoutRoomAssigned
+    using:
+      manual_configuration:
+        column_mapping:
+          meetingId: meetingId
+          userId: userId
+        insertion_order: null
+        remote_table:
+          name: v_user_breakoutRoom_lastAssignedRoom
           schema: public
   - name: meeting
     using:
@@ -53,7 +64,7 @@ object_relationships:
           userId: userId
         insertion_order: null
         remote_table:
-          name: v_user_voice
+          name: v_user_list_voice
           schema: public
 array_relationships:
   - name: cameras
@@ -64,17 +75,7 @@ array_relationships:
           userId: userId
         insertion_order: null
         remote_table:
-          name: v_user_camera
-          schema: public
-  - name: presPagesWritable
-    using:
-      manual_configuration:
-        column_mapping:
-          meetingId: meetingId
-          userId: userId
-        insertion_order: null
-        remote_table:
-          name: v_pres_page_writers
+          name: v_user_list_camera
           schema: public
 select_permissions:
   - role: bbb_client
@@ -94,11 +95,12 @@ select_permissions:
         - bot
         - guest
         - guestStatus
-        - hasDrawPermissionOnCurrentPage
+        - whiteboardWriteAccess
         - isDialIn
         - isModerator
         - currentlyInMeeting
         - isRunningEchoTest
+        - isSharingCamera
         - joined
         - locked
         - loggedOut
@@ -107,9 +109,11 @@ select_permissions:
         - nameSortable
         - firstName
         - firstNameSortable
+        - lastFloorTime
         - lastName
         - lastNameSortable
         - pinned
+        - pinnedTime
         - presenter
         - raiseHand
         - raiseHandTime
@@ -118,7 +122,9 @@ select_permissions:
         - registeredOn
         - role
         - speechLocale
+        - requestedPresenter
         - userId
+        - meetingId
       filter:
         _and:
           - meetingId:
@@ -127,5 +133,15 @@ select_permissions:
               - isModerator:
                   _eq: true
               - meetingId:
-                  _eq: X-Hasura-UserListNotLockedInMeeting
+                  _eq: X-Hasura-NotLockedInMeeting
+              - _exists:
+                  _table:
+                    name: v_meeting_lockSettings
+                    schema: public
+                  _where:
+                    _and:
+                      - meetingId:
+                          _eq: X-Hasura-MeetingId
+                      - hideUserList:
+                          _eq: false
       allow_aggregations: true

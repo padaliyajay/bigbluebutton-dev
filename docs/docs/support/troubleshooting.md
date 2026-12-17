@@ -103,7 +103,7 @@ Accepted values are:
    * The default and fallback values are `auto`.
 
 For example:
-   * To set the number of workers to `cores`: `yq e -i '.mediasoup.workers = "cores"' /etc/bigbluebutton/bbb-webrtc-sfu/production.yml`
+   * To set the number of workers to `cores`: `yq-go e -i '.mediasoup.workers = "cores"' /etc/bigbluebutton/bbb-webrtc-sfu/production.yml`
 
 #### mediasoup.dedicatedMediaTypeWorkers
 
@@ -126,7 +126,7 @@ The media types semantics are:
    * `content`: screen sharing streams (audio and video).
 
 For example:
-  * To set the number of dedicated audio workers to `auto`: `yq e -i '.mediasoup.dedicatedMediaTypeWorkers.audio = "auto"' /etc/bigbluebutton/bbb-webrtc-sfu/production.yml`
+  * To set the number of dedicated audio workers to `auto`: `yq-go e -i '.mediasoup.dedicatedMediaTypeWorkers.audio = "auto"' /etc/bigbluebutton/bbb-webrtc-sfu/production.yml`
 
 ### Can I scale the number of streams up indefinitely with mediasoup?
 
@@ -134,65 +134,11 @@ No. Scalability improves a lot with mediasoup, but there are still a couple of b
   - The signaling server (bbb-webrtc-sfu): it does not scale vertically indefinitely. 
   - The mediasoup worker balancing algorithm implemented by bbb-webrtc-sfu is still focused on multiparty meetings with a restrained number of users. If your goal is thousand-user 1-N (streaming-like) meetings, you may max out CPU usage on certain mediasoup workers even though there are other idle workers free.
 
-### bbb-webrtc-sfu fails to start with a SETSCHEDULER error
-
-bbb-webrtc-sfu runs with CPUSchedulingPolicy=fifo. In systems without appropriate capabilities (SYS_NICE), the application will fail to start.
-The error can be verified in journalctl logs as 214/SETSCHEDULER.
-
-Similar to [bbb-html5](#bbb-html5-fails-to-start-with-a-setscheduler-error), you can override this by running
-
-```
-mkdir /etc/systemd/system/bbb-webrtc-sfu.service.d
-```
-
-and creating `/etc/systemd/system/bbb-webrtc-sfu.service.d/override.conf` with the following contents
-
-```
-[Service]
-CPUSchedulingPolicy=other
-Nice=-10
-```
-
-Then do `systemctl daemon-reload` and restart BigBlueButton.
-
 ## FreeSWITCH
-
-### Configure BigBluebutton/FreeSWITCH to support IPV6
-
-The HTML5 client now enables users on mobile devices to connect to a BigBlueButton server. However, on some cellular networks iOS devices only receive an IPV6 address.
-
-To enable BigBlueButton (FreeSWITCH) to accept incoming web socket connections on IPV6, the BigBlueButton server must have an IPV6 address. You also need to make the following changes to the server.
-
-First, create the file `/etc/nginx/conf.d/bigbluebutton_sip_addr_map.conf` with this content:
-
-```nginx
-map $remote_addr $freeswitch_addr {
-    "~:"    [2001:db8::1];
-    default    192.0.2.1;
-}
-```
-
-replacing the ip addresses `192.0.2.1` with the system's external IPV4 addresses, and replace `2001:db8::1` with the system's external IPV6 address. Next, edit the file `/etc/bigbluebutton/nginx/sip.nginx` to have the following:
-
-```nginx
-proxy_pass https://$freeswitch_addr:7443;
-```
-
-Next, ensure all of the following params are present in freeswitch's `sip_profiles/external-ipv6.xml`:
-
-- ws-binding
-- wss-binding
-- rtcp-audio-interval-msec
-- rtcp-video-interval-msec
-- dtmf-type
-- liberal-dtmf
-- enable-3pcc
-
-If any are missing, copy them from `sip_profiles/external.xml`, then restart BigBlueButton (`sudo bbb-conf --restart`).
 
 ### FreeSWITCH fails to bind to IPV4
 
-In rare occasions after shutdown/restart, the FreeSWITCH database can get corrupted. This will cause FreeSWITCH to have problems binding to IPV4 address (you may see error 1006 when users try to connect).
+In rare occasions after shutdown/restart, the FreeSWITCH database can get corrupted. This will cause FreeSWITCH to have problems binding to IPV4 address, which may surface to end users as failure to connect to audio.
 
 To check, look in `/opt/freeswitch/var/log/freeswitch/freeswitch.log` for errors related to loading the database.
 
@@ -366,46 +312,6 @@ If you see `SETSCHEDULER` in the error message, edit `/lib/systemd/system/freesw
 
 Save the file, run `systemctl daemon-reload`, and then restart BigBlueButton. FreeSWITCH should now startup without error.
 
-### Users not able to join Listen Only mode
-
-When doing `sudo bbb-conf --check`, you may see the warning
-
-```bash
-voice Application failed to register with sip server
-```
-
-This error occurs when `bbb-apps-sip` isn't able to make a SIP call to FreeSWITCH. You'll see this in BigBlueButton when users click the headset icon and don't join the voice conference.
-
-One possible cause for this is you have just installed BigBlueButton, but not restarted it. The packages do not start up the BigBlueButton components in the right order. To restart BigBlueButton, do the following:
-
-```bash
-$ sudo bbb-conf --restart
-$ sudo bbb-conf --check
-```
-
-If you don't want FreeSWITCH to bind to 127.0.0.1, you need to figure out which IP address its using. First, determine the IP address FreeSWITCH is monitoring for incoming SIP calls with the following command:
-
-```bash
-$ netstat -ant | grep 5060
-```
-
-You should see an output such as
-
-```bash
-tcp        0      0 234.147.116.3:5060    0.0.0.0:*               LISTEN
-```
-
-In this example, FreeSWITCH is listening on IP address 234.147.116.3. The IP address on your server will be different.
-
-Next, edit `/usr/share/red5/webapps/sip/WEB-INF/bigbluebutton-sip.properties` and set the value for `sip.server.host` to the IP address returned from the above command. Save the changes (you'll need to edit the file as root to save changes).
-
-Restart BigBlueButton using the commands and run the built-in diagnostics checks.
-
-```bash
-$ sudo bbb-conf --clean
-$ sudo bbb-conf --check
-```
-
 ### Unable to connect using fs_cli
 
 As of BigBlueButton 2.2.18, the packaging now replaces the default `ClueCon` password for connecting to the FreeSWITCH command line interface (`fs_cli`) with a random password.
@@ -450,15 +356,78 @@ xmlstarlet edit --inplace --update '//X-PRE-PROCESS[@cmd="set" and starts-with(@
 
 Note: If your server has an internal/external IP address, such as on AWS EC2 server, be sure to set it to the external IP address configure a dummy network interface card (see [Update FreeSWITCH](/administration/firewall-configuration#update-freeswitch)).
 
+## LiveKit
+
+`bbb-conf --check` checks LiveKit, and so do `--restart` and `--clean` once BigBlueButton has started. The entries below explain each error or warning they print. Restart BigBlueButton after changing `/etc/bigbluebutton/livekit.yaml`.
+
+### livekit-server fails its health check
+
+`bbb-conf` asks livekit-server for its health at `http://127.0.0.1:7880/`, using `port` and, when set, the first of `bind_addresses` from `/etc/bigbluebutton/livekit.yaml`. livekit-server answers `OK` when it runs normally, and `Not Ready` when its node statistics stopped updating.
+
+No answer usually means livekit-server is not running. Check `systemctl status livekit-server` and `journalctl -u livekit-server`.
+
+### LiveKit ICE-lite address is not on this server
+
+With `rtc.use_ice_lite: true`, LiveKit sends no connectivity checks of its own. bbb-webrtc-recorder and livekit-sip, which run on this server, then connect to LiveKit only through the addresses it announces.
+
+When `rtc.node_ip` is an address that no interface of the server holds, they reach LiveKit over IPv4 only if the firewall sends that traffic back to the server (hairpin NAT). To fix it, do one of the following:
+
+- set `rtc.advertise_internal_ip: true`, so LiveKit also announces the server's private address;
+- add the public address to an interface, as described in [Configure a dummy NIC](/administration/firewall-configuration#configure-a-dummy-nic-if-required);
+- remove `rtc.use_ice_lite`.
+
+`rtc.enable_loopback_candidate` does not help here, because LiveKit replaces that address with `rtc.node_ip` too.
+
+With `rtc.use_external_ip: true`, LiveKit announces the public address it learns over STUN instead of `rtc.node_ip`. `bbb-conf` then warns when the server is behind NAT and no interface holds a public IPv4 address.
+
+### LiveKit address settings
+
+`bbb-conf` warns when LiveKit's address settings disagree with each other or with the rest of the server:
+
+- `rtc.node_ip` differs from the address mediasoup (`announcedIp`) or FreeSWITCH (`external_rtp_ip`) announces. All three should announce the server's public IPv4 address. With `rtc.use_external_ip: true`, LiveKit announces the address it learns over STUN instead, so this check and the next two are skipped.
+- mediasoup or FreeSWITCH announce an address that no network interface other than `lo` holds, so the server is behind NAT, but `rtc.node_ip` is not set. LiveKit then depends on outside STUN servers to learn its public address. With `rtc.use_ice_lite`, it does not use STUN and announces only the server's own addresses, which clients outside the NAT reach only through TURN. With `rtc.enable_loopback_candidate: true`, an address on `lo` counts too.
+- `rtc.node_ip` holds no IPv4 address, while mediasoup or FreeSWITCH announce one.
+- `rtc.use_external_ip` is `true` on a server behind NAT that has a global IPv6 address and an IPv6 default route. livekit-server can then announce no public IPv4 address, and IPv4-only clients cannot connect. Set it to `false` and set `rtc.node_ip`.
+- `rtc.interfaces.includes` leaves out the interface the server reaches the internet through. LiveKit sends and receives media only on the interfaces it names, so clients may fail to connect. List that interface, such as `eth0`, whether or not the server is behind NAT.
+- `rtc.interfaces.includes` leaves out the interface that holds the address mediasoup or FreeSWITCH announce, and neither `rtc.node_ip` nor `rtc.use_external_ip` is set. LiveKit then does not offer that address to clients, so they may fail to connect. List that interface too.
+
+See [Updating LiveKit](/administration/firewall-configuration#updating-livekit) for the settings of a server behind NAT.
+
+### LiveKit API keys and webhooks
+
+livekit-server accepts the API keys listed under `keys` in `/etc/bigbluebutton/livekit.yaml`, or only those in its `key_file` when one is set. bbb-webrtc-sfu, bbb-webrtc-recorder and livekit-sip each hold a copy of one key and its secret. When a copy differs, that component cannot connect to LiveKit; with bbb-webrtc-sfu, no user can join LiveKit audio, video or screen sharing.
+
+bbb-webrtc-sfu must hold the key named by `webhook.api_key`. livekit-server signs its webhooks with that key, and bbb-webrtc-sfu rejects webhooks signed with any other.
+
+`webhook.urls` must also list bbb-webrtc-sfu's address, `http://127.0.0.1:3040/livekit-webhook` by default. bbb-webrtc-sfu serves plain HTTP, so the URL must start with `http://`. Setting `webhook.urls` in `/etc/bigbluebutton/livekit.yaml` replaces the packaged list, so include that address there.
+
+Copy the key and its secret from `livekit.yaml`, or from its `key_file`, into the component's settings, then restart BigBlueButton:
+
+- bbb-webrtc-sfu: `livekit.key` and `livekit.secret` in `/etc/bigbluebutton/bbb-webrtc-sfu/production.yml`;
+- bbb-webrtc-recorder: `BBBRECORDER_LIVEKIT_APIKEY` and `BBBRECORDER_LIVEKIT_APISECRET` in `/etc/default/bbb-webrtc-recorder`;
+- livekit-sip: `api_key` and `api_secret` in `/etc/bigbluebutton/livekit-sip.yaml`.
+
+Each bbb-webrtc-recorder install or upgrade sets its two variables to the `webhook.api_key` key and its secret under `keys` in `livekit.yaml`. When `keys` does not list that key, it removes them. With a `key_file`, set them again after each upgrade.
+
+`bbb-conf` reads the keys from `key_file` when it is set. It says the copies are not checked when the path holds `~` or a variable, which livekit-server expands, or when it cannot read the file.
+
+### bbb-webrtc-recorder LiveKit health check
+
+bbb-webrtc-recorder checks its connection to LiveKit when it starts and every 5 minutes, by joining a hidden test room. A failure is logged as `failed to connect to LiveKit` at start and `LiveKit health check failed` afterwards; the recorder keeps running. The check at start can fail once right after a restart, while livekit-server is still starting; a failure that repeats at every check is the one to look into. With Prometheus metrics enabled, the result is also `recorder_component_health{component="livekit"}`.
+
+The package turns the check on with `BBBRECORDER_LIVEKIT_HEALTHCHECK_ENABLE=true` and sets its interval with `BBBRECORDER_LIVEKIT_HEALTHCHECK_INTERVAL=5m`, both in `/etc/default/bbb-webrtc-recorder`. To turn the check off, set the first variable to `false` there and restart bbb-webrtc-recorder. To check more or less often, set the interval the same way, with a unit such as `1m`: a bare number means nanoseconds.
+
+A package upgrade keeps a value you set, and adds a variable back if it is removed. The variables override `livekit.healthCheck.enable` and `livekit.healthCheck.interval` in the YAML files, so values set there have no effect.
+
 ## Installation and packages
 
 ### The following packages have unmet dependencies
 
-When installing the latest build of BigBlueButton, the package `bbb-conf` now uses `yq` to manage YAML files.
+When installing the latest build of BigBlueButton, `bbb-conf` uses `yq-go` (mikefarah's Go implementation of `yq`) to manage YAML files. On Ubuntu 24.04 `yq-go` is a separate command from the archive `yq` (the Python/jq-based version by kislyuk); BigBlueButton ships it as the **`bbb-yq-go`** package, which installs the `/usr/bin/yq-go` binary.
 
-You need to add the repository `ppa:rmescandon/yq` to your server. For steps on how to do this, see `https://launchpad.net/~rmescandon/+archive/ubuntu/yq?field.series_filter=jammy`.
+`bbb-yq-go` is pulled in automatically as a dependency of the BigBlueButton packages from BigBlueButton's apt repository. If it is missing, install it with `sudo apt-get install bbb-yq-go`.
 
-Alternatively, if you have not made any customizations to BigBlueButton (outside of using `bbb-conf`), you can use [bbb-install.sh](https://github.com/bigbluebutton/bbb-install) to install/upgrade to the latest version (the `bbb-install.sh` script will automatically install the repository for `yq`).
+Alternatively, if you have not made any customizations to BigBlueButton (outside of using `bbb-conf`), you can use [bbb-install.sh](https://github.com/bigbluebutton/bbb-install) to install/upgrade to the latest version (which installs `bbb-yq-go` automatically).
 
 ### No Symbolic Link
 
@@ -489,21 +458,17 @@ Here are the following lists the possible WebRTC error messages that a user may 
   - Firewall blocking ws protocol
   - Server is down or improperly configured
   - See potential solution [here](https://github.com/bigbluebutton/bigbluebutton/issues/2628).
-- **1003: Browser version not supported** - Browser doesn’t implement the necessary WebRTC API methods. Possible Causes:
-  - Out of date browser
-- **1004: Failure on call** - The call was attempted, but failed. Possible Causes:
-  - For a full list of causes refer [here](https://sipjs.com/api/0.6.0/causes/)
-  - There are 24 different causes so I don’t really want to list all of them
-  - Solution for this issue [outlined here](https://groups.google.com/forum/#!msg/bigbluebutton-setup/F2MlW6Voj-0/ZXDq5_-uEQAJ).
-- **1005: Call ended unexpectedly** - The call was successful, but ended without user requesting to end the session. Possible Causes:
-  - Unknown
-- **1006: Call timed out** - The library took too long to try and connect the call. Possible Causes:
-  - Previously caused by Firefox 33-beta on Mac. We've been unable to reproduce since release of FireFox 34
-- **1007: ICE negotiation failed** - The browser and FreeSWITCH try to negotiate ports to use to stream the media and that negotiation failed. Possible Causes:
+- **1004: Failure on call** - The audio stream was established, but the client could not play it back through the browser's media element. Possible Causes:
+  - The browser failed to start audio playback after the client's automatic retries.
+  - A transient client-side media error; reloading the client usually resolves it.
+  - This is not an autoplay block — autoplay restrictions are handled separately and prompt the user rather than raising this error.
+- **1005: Call ended unexpectedly** - The audio peer connection could not be negotiated, or an established session ended without the user requesting it. Possible Causes:
+  - WebRTC peer negotiation failed: the browser could not create the peer connection, or could not process the media server's SDP offer/answer.
+  - A transient client-side or media-server error during setup. The client retries automatically before surfacing this error.
+- **1007: ICE negotiation failed** - The browser and the media server (mediasoup/bbb-webrtc-sfu) try to negotiate a path to stream the audio and that negotiation failed. Possible Causes:
   - NAT is blocking the connection
   - Firewall is blocking the UDP connection/ports
-- **1008: Call transfer failed** - A timeout while waiting for FreeSWITCH to transfer from the echo test to the real conference. This might be caused by a misconfiguration in FreeSWITCH, or there might be a media error and the DTMF command to transfer didn't go through (In this case, the voice in the echo test probably didn't work either.)
-- **1009: Could not fetch STUN/TURN server information** - This indicates either a BigBlueButton bug (or you're using an unsupported new client/old server combination), but could also happen due to a network interruption.
+  - A TURN server may be required on restrictive networks (see [Configure TURN](/administration/turn-server))
 - **1010: ICE negotiation timeout** - After the call is accepted the client's browser and the server try and negotiate a path for the audio data. In some network setups this negotiation takes an abnormally long time to fail and this timeout is set to avoid the client getting stuck.
 - **1020: Media cloud could not reach the server** - See how to solve this [here](https://github.com/bigbluebutton/bigbluebutton/issues/6797#issuecomment-607866043).
 
@@ -519,6 +484,7 @@ Here are the following lists the possible WebRTC error messages that a user may 
 | **3004**       | Connection is unstable. Please check your internet connection   | GraphQL is connected but not receiving data, and RTT is critically high.               |
 | **3005**       | Data is loading slowly. Reconnection in progress                | GraphQL is connected and receiving data, but the Hasura PING signal is missing.        |
 | **3006**       | Some live data could not be loaded. Please refresh your client  | One or more GraphQL subscriptions returned an error.                                  |
+| **3007**       | Too much live data is open at once. Please refresh your client  | The server refused a subscription because the connection reached `max_connection_concurrent_subscriptions` in bbb-graphql-middleware. New data cannot load until the client reconnects. |
 
 #### Additional Notes
 
@@ -533,33 +499,32 @@ The [following issue](https://github.com/bigbluebutton/bigbluebutton/issues/8792
 
 ### The browser is not supported
 
-When you attempt to join a BigBlueButton session, the client looks for supported browsers before fully loading. The client gets its list of supported browsers from `/usr/share/bigbluebutton/html5-client/private/config/settings.yml`. You can see the list of supported browsers at the bottom. For example,
+When you attempt to join a BigBlueButton session, the client checks your browser before loading. The browser and version are compared against a built-in list of minimum supported versions.
 
-```yaml
-- browser: mobileSafari
-  version:
-    - 11
-    - 1
-```
+If the browser is older than the required version, the main client bundle is not loaded. Instead, a message appears at the top of the page:
 
-states that `Mobile Safari` version 11.1 or later is supported (notice the first letter is lower case and concatenated with the remainder of the browser name).
+> **Browser not supported**
+> Please update your browser or contact support service.
 
-To add a browser to the list, first find your browser's useragent. You could use a tool like https://wtools.io/check-my-user-agent as well. For example, with the Vivaldi browser you might see
+#### Supported browsers and minimum versions
 
-```log
-Vivaldi 2.8.1664 / Linux 0.0.0
-```
+BigBlueButton supports the following browsers and minimum versions:
 
-Next, to add this as a supported browser, append to `settings.yml`
+* Safari — 14.1 or newer
+* Chrome — 87 or newer
+* Firefox — 80 or newer
+* Microsoft Edge — 85 or newer
+* MiuiBrowser — not supported
 
-```yaml
-- browser: vivaldi
-  version:
-    - 2
-    - 8
-```
+For Safari 14.1 through 15.x, a special compatibility bundle is automatically loaded to ensure proper functionality. All other supported browsers use the standard client bundle.
 
-save the updated `settings.yml` file, and then restart your BigBlueButton server with `sudo bbb-conf --restart`. Note any browser you add must support WebRTC libraries (not all do), so be sure to check it first with [https://test.webrtc.org/](https://test.webrtc.org/).
+#### Notes
+
+* Any browser below the listed minimum version will display the unsupported browser banner and will not load the BigBlueButton client.
+* Every browser on iOS and iPadOS 14 runs on the system WebKit, so the Safari minimum applies to all of them: iOS or iPadOS 14.5 (Safari 14.1) or newer.
+* Browsers must support **WebRTC** for audio, video, and screen sharing to function properly. You can verify WebRTC support using [https://test.webrtc.org/](https://test.webrtc.org/).
+
+
 
 
 ### nginx not running
@@ -694,7 +659,7 @@ For more information see [bbb-conf options](/administration/bbb-conf).
 
 ### Running within an LXD Container
 
-[LXD](https://www.ubuntu.com/containers/lxd) is a very powerful container system for Ubuntu lets you run full Ubuntu 16.04 servers within a container. Because you can easily clone and snapshot LXD containers, they are ideal for development and testing of BigBlueButton.
+[LXD](https://www.ubuntu.com/containers/lxd) is a very powerful container system for Ubuntu lets you run full Ubuntu 24.04 servers within a container. Because you can easily clone and snapshot LXD containers, they are ideal for development and testing of BigBlueButton.
 
 However, if you install BigBlueButton within an LXD container, you will get the following error from `sudo bbb-conf --check`
 
@@ -711,8 +676,6 @@ Optionally, check their errors via `systemctl status <service-name>.service` and
 This error occurs because the default systemd unit scripts for FreeSWITCH, bbb-html5 and bbb-webrtc-sfu try to run with permissions not available to the LXD container.
 To get them working within an LXD container, follow the steps outlined in the following sections:
   - [FreeSWITCH fails to start with a SETSCHEDULER error](#freeswitch-fails-to-start-with-a-setscheduler-error)
-  - [bbb-webrtc-sfu fails to start with a SETSCHEDULER error](#bbb-webrtc-sfu-fails-to-start-with-a-setscheduler-error)
-  - [bbb-html5 fails to start with a SETSCHEDULER error](#bbb-html5-fails-to-start-with-a-setscheduler-error)
 
 You can now run BigBlueButton within a LXD container.
 

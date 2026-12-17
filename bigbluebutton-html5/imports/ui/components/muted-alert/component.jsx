@@ -143,11 +143,15 @@ class MutedAlert extends Component {
         position="top"
       >
         <Styled.MuteWarning
-          onClick={() => this.closeAlert()}
+          onClick={(e) => {
+            // Keep the click from reaching the audio options menu trigger
+            e.stopPropagation();
+            this.closeAlert();
+          }}
           $mobile={isMobile}
         >
           <span>
-            {intl.formatMessage(intlMessages.warningLabel, { unmuteIcon: <><span class="sr-only">{intl.formatMessage(intlMessages.unmuteAudio)}</span><Icon iconName="mute" aria-hidden="true" /></> })}
+            {intl.formatMessage(intlMessages.warningLabel, { unmuteIcon: <><span className="sr-only">{intl.formatMessage(intlMessages.unmuteAudio)}</span><Icon iconName="mute" aria-hidden="true" /></> })}
           </span>
         </Styled.MuteWarning>
       </TooltipContainer>

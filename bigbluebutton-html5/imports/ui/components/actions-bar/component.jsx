@@ -2,21 +2,23 @@ import React, { PureComponent } from 'react';
 import { defineMessages } from 'react-intl';
 import { ActionsBarItemType, ActionsBarPosition } from 'bigbluebutton-html-plugin-sdk/dist/cjs/extensible-areas/actions-bar-item/enums';
 import Styled from './styles';
-import ActionsDropdown from './actions-dropdown/container';
+import MediaAreaContainer from './media-area/container';
+import { PluginButtonIcon } from '/imports/ui/components/plugins/plugin-icon/styles';
 import AudioCaptionsButtonContainer from '/imports/ui/components/audio/audio-graphql/audio-captions/button/component';
+import LocatedErrorBoundary from '/imports/ui/components/common/error-boundary/located-error-boundary/component';
 import ScreenshareButtonContainer from '/imports/ui/components/actions-bar/screenshare/container';
 import AudioControlsContainer from '../audio/audio-graphql/audio-controls/component';
 import JoinVideoOptionsContainer from '../video-provider/video-button/container';
 import PresentationOptionsContainer from './presentation-options/component';
 import SwapPresentationButton from './swap-presentation/component';
 import Button from '/imports/ui/components/common/button/component';
-import { getSettingsSingletonInstance } from '/imports/ui/services/settings';
 import { LAYOUT_TYPE } from '../layout/enums';
 import ReactionsButtonContainer from '/imports/ui/components/actions-bar/reactions-button/container';
 import RaiseHandButtonContainer from '/imports/ui/components/actions-bar/raise-hand-button/container';
 import Selector from '/imports/ui/components/common/selector/component';
 import ToggleGroup from '/imports/ui/components/common/toggle-group/component';
 import Separator from '/imports/ui/components/common/separator/component';
+import deviceInfo from '/imports/utils/deviceInfo';
 
 const intlMessages = defineMessages({
   actionsBarLabel: {
@@ -24,6 +26,9 @@ const intlMessages = defineMessages({
     description: 'Aria-label for ActionsBar Section',
   },
 });
+
+// Hide the captions button rather than leaving error text in the toolbar
+const AudioCaptionsFallback = () => null;
 
 class ActionsBar extends PureComponent {
   constructor(props) {
@@ -46,26 +51,30 @@ class ActionsBar extends PureComponent {
                 buttonProps = {
                   key: `${plugin.type}-${plugin.id}`,
                   onClick: plugin.onClick,
-                  hideLabel: true,
-                  color: 'primary',
-                  size: 'lg',
-                  circle: true,
-                  label: plugin.tooltip,
+                  hideLabel: plugin.hideLabel !== false,
+                  color: plugin.color || 'primary',
+                  size: deviceInfo.isMobile ? 'md' : (plugin.size || 'lg'),
+                  circle: deviceInfo.isMobile ? true : (plugin.circle !== false),
+                  style: plugin.style,
+                  label: plugin.label || plugin.tooltip,
+                  tooltipLabel: plugin.tooltip,
                   dataTest: plugin.dataTest,
                 };
-                if (plugin?.icon && typeof plugin.icon === 'object' && 'iconName' in plugin.icon) {
+                if (typeof plugin?.icon === 'string') {
+                  buttonProps.icon = plugin.icon;
+                } else if (plugin?.icon && typeof plugin.icon === 'object' && 'iconName' in plugin.icon) {
                   buttonProps.icon = plugin.icon.iconName;
                 } else if (plugin?.icon && typeof plugin.icon === 'object' && 'svgContent' in plugin.icon) {
                   buttonProps.customIcon = (
-                    <i>
+                    <PluginButtonIcon>
                       {plugin.icon.svgContent}
-                    </i>
+                    </PluginButtonIcon>
                   );
                 }
                 actionBarItemToReturn = (
                   <Button
                     {
-                      ...buttonProps
+                    ...buttonProps
                     }
                   />
                 );
@@ -136,28 +145,25 @@ class ActionsBar extends PureComponent {
       hasScreenshare,
       hasGenericContent,
       hasCameraAsContent,
-      stopExternalVideoShare,
       isTimerActive,
       isTimerEnabled,
-      isMeteorConnected,
+      isConnected,
       isPollingEnabled,
       isThereCurrentPresentation,
       allowExternalVideo,
       layoutContextDispatch,
       actionsBarStyle,
-      setMeetingLayout,
-      showPushLayout,
-      setPushLayout,
       setPresentationFitToWidth,
       isPresentationEnabled,
       ariaHidden,
+      isDarkThemeEnabled,
+      isMobile,
       showScreenshareQuickSwapButton,
       isReactionsButtonEnabled,
       isRaiseHandEnabled,
+      selectedLayout,
     } = this.props;
 
-    const Settings = getSettingsSingletonInstance();
-    const { selectedLayout } = Settings.application;
     const shouldShowPresentationButton = selectedLayout !== LAYOUT_TYPE.CAMERAS_ONLY
       && selectedLayout !== LAYOUT_TYPE.PARTICIPANTS_AND_CHAT_ONLY;
     const shouldShowVideoButton = selectedLayout !== LAYOUT_TYPE.PRESENTATION_ONLY
@@ -169,6 +175,7 @@ class ActionsBar extends PureComponent {
 
     return shouldRenderActionBar && (
       <Styled.ActionsBarWrapper
+        className="bbb-actions-bar"
         id="ActionsBar"
         role="region"
         aria-label={intl.formatMessage(intlMessages.actionsBarLabel)}
@@ -181,6 +188,8 @@ class ActionsBar extends PureComponent {
             height: actionsBarStyle.height,
             width: actionsBarStyle.width,
             padding: actionsBarStyle.padding,
+            ...(isMobile && { overflowX: 'auto' }),
+            ...(isMobile && { overflowY: 'hidden' }),
           }
         }
       >
@@ -193,30 +202,14 @@ class ActionsBar extends PureComponent {
             }
           }
         >
-          <Styled.Left>
-            <ActionsDropdown {...{
-              amIPresenter,
-              amIModerator,
-              isPollingEnabled,
-              allowExternalVideo,
-              intl,
-              isSharingVideo,
-              stopExternalVideoShare,
-              isTimerActive,
-              isTimerEnabled,
-              isMeteorConnected,
-              setMeetingLayout,
-              setPushLayout,
-              presentationIsOpen,
-              showPushLayout,
-              hasCameraAsContent,
-              setPresentationFitToWidth,
-            }}
-            />
-          </Styled.Left>
-          <Styled.Center>
+          <Styled.Left className="bbb-actions-bar__left">
             {this.renderPluginsActionBarItems(ActionsBarPosition.LEFT)}
-            <AudioCaptionsButtonContainer />
+            <LocatedErrorBoundary Fallback={AudioCaptionsFallback}>
+              <AudioCaptionsButtonContainer />
+            </LocatedErrorBoundary>
+
+          </Styled.Left>
+          <Styled.Center className="bbb-actions-bar__center">
             <AudioControlsContainer />
             {shouldShowVideoButton && enableVideo
               ? (
@@ -226,7 +219,7 @@ class ActionsBar extends PureComponent {
             {shouldShowPresentationButton && (
               <ScreenshareButtonContainer {...{
                 amIPresenter,
-                isMeteorConnected,
+                isConnected,
               }}
               />
             )}
@@ -234,13 +227,10 @@ class ActionsBar extends PureComponent {
             {isRaiseHandEnabled && <RaiseHandButtonContainer />}
             {this.renderPluginsActionBarItems(ActionsBarPosition.RIGHT)}
           </Styled.Center>
-          <Styled.Right>
-            <Styled.Gap>
-              {
-                showScreenshareQuickSwapButton && <SwapPresentationButton />
-              }
+          <Styled.Right className="bbb-actions-bar__right">
+            <Styled.PresentationButtonsWrapper className="bbb-actions-bar__media-buttons">
               {shouldShowPresentationButton && shouldShowOptionsButton
-                ? (
+                && (
                   <PresentationOptionsContainer
                     presentationIsOpen={presentationIsOpen}
                     setPresentationIsOpen={setPresentationIsOpen}
@@ -251,9 +241,32 @@ class ActionsBar extends PureComponent {
                     hasPinnedSharedNotes={isSharedNotesPinned}
                     hasGenericContent={hasGenericContent}
                     hasCameraAsContent={hasCameraAsContent}
+                    isDarkThemeEnabled={isDarkThemeEnabled}
                   />
-                )
-                : null}
+                )}
+              {((amIPresenter || amIModerator)
+                && shouldShowOptionsButton) && (<Styled.Divider />)}
+              <MediaAreaContainer {...{
+                amIPresenter,
+                amIModerator,
+                isPollingEnabled,
+                allowExternalVideo,
+                intl,
+                isSharingVideo,
+                isTimerActive,
+                isTimerEnabled,
+                isConnected,
+                presentationIsOpen,
+                hasCameraAsContent,
+                setPresentationFitToWidth,
+                hasPresentation: isThereCurrentPresentation,
+              }}
+              />
+            </Styled.PresentationButtonsWrapper>
+            <Styled.Gap>
+              {
+                showScreenshareQuickSwapButton && <SwapPresentationButton />
+              }
             </Styled.Gap>
           </Styled.Right>
         </Styled.ActionsBar>

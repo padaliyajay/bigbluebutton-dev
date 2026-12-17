@@ -1,4 +1,5 @@
 import styled from 'styled-components';
+import { visuallyHidden } from '/imports/ui/components/common/visually-hidden/styles';
 
 import {
   userIndicatorsOffset,
@@ -19,6 +20,15 @@ interface UserAvatarProps {
   avatar: string;
   emoji?: string;
 }
+
+const CaptionsContainer = styled.div`
+  height: auto;
+  bottom: 100px;
+  left: 20%;
+  z-index: 5;
+  pointer-events: none;
+  user-select:none;
+`;
 
 const Wrapper = styled.div`
   display: flex;
@@ -44,14 +54,7 @@ const Captions = styled.div<CaptionsProps>`
 `;
 
 const VisuallyHidden = styled.div`
-  position: absolute;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  height: 1px;
-  width: 1px;
-  margin: -1px;
-  padding: 0;
-  border: 0;
+  ${visuallyHidden}
 `;
 
 const UserAvatarWrapper = styled.div`
@@ -138,6 +141,7 @@ const UserAvatar = styled.div<UserAvatarProps>`
 `;
 
 export default {
+  CaptionsContainer,
   Wrapper,
   Captions,
   VisuallyHidden,

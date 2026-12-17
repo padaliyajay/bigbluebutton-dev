@@ -19,9 +19,6 @@
 
 package org.bigbluebutton.api;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
 import java.io.UnsupportedEncodingException;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -39,9 +36,13 @@ import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 
 import org.apache.commons.codec.digest.DigestUtils;
-import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.bigbluebutton.api.service.RedirectFollowerService;
+import org.bigbluebutton.api.service.RedirectValidator;
+import org.bigbluebutton.api.service.SecureUrlDownloader;
 import org.bigbluebutton.api.service.ServiceUtils;
+import org.bigbluebutton.api.service.ValidatedUrl;
+import org.bigbluebutton.api.service.impl.ClientSettingsOverrideUrlValidator;
 import org.bigbluebutton.api.util.ParamsUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,7 +60,6 @@ public class ParamsProcessorUtil {
     private static final String CONF_NAME = "%%CONFNAME%%";
 
     private String apiVersion;
-    private boolean serviceEnabled = false;
     private String securitySalt;
     private String supportedChecksumAlgorithms;
     private String checksumHash;
@@ -101,16 +101,18 @@ public class ParamsProcessorUtil {
     private Integer defaultMaxPinnedCameras = 3;
     private boolean defaultMuteOnStart = false;
     private boolean defaultAllowModsToUnmuteUsers = false;
+    private boolean defaultRequireUserConsentBeforeUnmuting = false;
     private boolean defaultAllowModsToEjectCameras = false;
-    private String defaultCameraBridge = "bbb-webrtc-sfu";
-    private String defaultScreenShareBridge = "bbb-webrtc-sfu";
-    private String defaultAudioBridge = "bbb-webrtc-sfu";
+    private String defaultCameraBridge = "livekit";
+    private String defaultScreenShareBridge = "livekit";
+    private String defaultAudioBridge = "livekit";
     private String defaultDisabledFeatures;
     private String defaultPluginManifests;
     private Integer pluginManifestsFetchUrlResponseTimeout;
     private Integer maxPluginManifestsFetchUrlPayloadSize;
     private String html5PluginSdkVersion;
     private boolean defaultNotifyRecordingIsOn = false;
+    private boolean defaultExtractPresentationSpeakerNotes = false;
     private boolean defaultKeepEvents = false;
     private Boolean useDefaultLogo;
     private Boolean useDefaultDarkLogo;
@@ -124,7 +126,8 @@ public class ParamsProcessorUtil {
         private boolean defaultBreakoutRoomsCaptureNotes = false;
         private String  defaultBreakoutRoomsCaptureSlidesFilename = CONF_NAME;
         private String  defaultBreakoutRoomsCaptureNotesFilename = CONF_NAME;
-		private boolean defaultbreakoutRoomsPrivateChatEnabled;
+		private boolean defaultBreakoutRoomsPrivateChatEnabled;
+		private boolean defaultBreakoutRoomsMultiUserWhiteboardDefaultOn = true;
 
 		private boolean defaultLockSettingsDisableCam;
 		private boolean defaultLockSettingsDisableMic;
@@ -136,17 +139,16 @@ public class ParamsProcessorUtil {
 		private boolean defaultLockSettingsLockOnJoinConfigurable;
 		private boolean defaultLockSettingsHideViewersCursor;
         private boolean defaultLockSettingsHideViewersAnnotation;
+        private String defaultLockSettingsPresenterPolicy = "requireApproval";
 
     private Long maxPresentationFileUpload = 30000000L; // 30MB
+    private int maxPresentationsPerRequest = 10; // max documents processed per create/insertDocument call
 
-    private Integer clientLogoutTimerInMinutes = 0;
     private Integer defaultMeetingExpireIfNoUserJoinedInMinutes = 5;
     private Integer defaultMeetingExpireWhenLastUserLeftInMinutes = 1;
   	private Integer userInactivityInspectTimerInMinutes = 120;
   	private Integer userInactivityThresholdInMinutes = 30;
     private Integer userActivitySignResponseDelayInMinutes = 5;
-    private Boolean defaultAllowDuplicateExtUserid = true;
-
     private Integer maxUserConcurrentAccesses = 0;
   	private Boolean defaultEndWhenNoModerator = false;
   	private Integer defaultEndWhenNoModeratorDelayInMinutes = 1;
@@ -154,11 +156,20 @@ public class ParamsProcessorUtil {
     private String bbbVersion = "";
     private Boolean allowRevealOfBBBVersion = false;
     private Boolean allowOverrideClientSettingsOnCreateCall = false;
+    private Integer clientSettingsOverrideJsonUrlResponseTimeout;
+    private Integer maxClientSettingsOverrideJsonUrlPayloadSize;
+    private Boolean clientSettingsOverrideStrictValidation = false;
+    private String clientSettingsFilePath = "/usr/share/bigbluebutton/html5-client/private/config/settings.yml";
+    private volatile String cachedClientSettingsCatalog = null;
 
     private Integer defaultMaxNumPages;
     private String getJoinUrlUserdataBlocklist;
 
     private PluginUtils pluginUtils;
+    private ClientSettingsOverrideUrlValidator clientSettingsOverrideUrlValidator;
+    private RedirectValidator pluginUrlValidator;
+    private RedirectFollowerService redirectFollower;
+    private SecureUrlDownloader secureUrlDownloader;
 
   	private String formatConfNum(String s) {
   		if (s.length() > 5) {
@@ -232,7 +243,7 @@ public class ParamsProcessorUtil {
 		Map<String, Object> newParams = new HashMap<>();
 
         String[] createParams = { ApiParams.NAME, ApiParams.ATTENDEE_PW, ApiParams.MODERATOR_PW, ApiParams.VOICE_BRIDGE,
-                ApiParams.WEB_VOICE, ApiParams.DIAL_NUMBER, ApiParams.LOGOUT_URL, ApiParams.RECORD,
+                ApiParams.DIAL_NUMBER, ApiParams.LOGOUT_URL, ApiParams.RECORD,
                 ApiParams.MAX_PARTICIPANTS, ApiParams.DURATION, ApiParams.WELCOME };
 
         for (String paramName : createParams) {
@@ -317,7 +328,7 @@ public class ParamsProcessorUtil {
 				breakoutRoomsRecord = Boolean.parseBoolean(breakoutRoomsRecordParam);
 			}
 
-			Boolean breakoutRoomsPrivateChatEnabled =  defaultbreakoutRoomsPrivateChatEnabled;
+			Boolean breakoutRoomsPrivateChatEnabled =  defaultBreakoutRoomsPrivateChatEnabled;
 			String breakoutRoomsPrivateChatEnabledParam = params.get(ApiParams.BREAKOUT_ROOMS_PRIVATE_CHAT_ENABLED);
 			if (!StringUtils.isEmpty(breakoutRoomsPrivateChatEnabledParam)) {
 				breakoutRoomsPrivateChatEnabled = Boolean.parseBoolean(breakoutRoomsPrivateChatEnabledParam);
@@ -379,13 +390,6 @@ public class ParamsProcessorUtil {
 			String lockSettingsDisableNotesParam = params.get(ApiParams.LOCK_SETTINGS_DISABLE_NOTES);
 			if (!StringUtils.isEmpty(lockSettingsDisableNotesParam)) {
 				lockSettingsDisableNotes = Boolean.parseBoolean(lockSettingsDisableNotesParam);
-			} else {
-				// To be removed after deprecation period
-				lockSettingsDisableNotesParam = params.get(ApiParams.DEPRECATED_LOCK_SETTINGS_DISABLE_NOTES);
-				if (!StringUtils.isEmpty(lockSettingsDisableNotesParam)) {
-					log.warn("[DEPRECATION] use lockSettingsDisableNotes instead of lockSettingsDisableNote");
-					lockSettingsDisableNotes = Boolean.parseBoolean(lockSettingsDisableNotesParam);
-				}
 			}
 
 			Boolean lockSettingsHideUserList = defaultLockSettingsHideUserList;
@@ -418,6 +422,12 @@ public class ParamsProcessorUtil {
                 lockSettingsHideViewersAnnotation = Boolean.parseBoolean(lockSettingsHideViewersAnnotationParam);
 			}
 
+            String lockSettingsPresenterPolicy = defaultLockSettingsPresenterPolicy;
+			String lockSettingsPresenterPolicyParam = params.get(ApiParams.LOCK_SETTINGS_PRESENTER_POLICY);
+			if (!StringUtils.isEmpty(lockSettingsPresenterPolicyParam)) {
+                lockSettingsPresenterPolicy = lockSettingsPresenterPolicyParam;
+			}
+
 			return new LockSettingsParams(lockSettingsDisableCam,
 							lockSettingsDisableMic,
 							lockSettingsDisablePrivateChat,
@@ -427,7 +437,8 @@ public class ParamsProcessorUtil {
 							lockSettingsLockOnJoin,
 							lockSettingsLockOnJoinConfigurable,
                             lockSettingsHideViewersCursor,
-                            lockSettingsHideViewersAnnotation);
+                            lockSettingsHideViewersAnnotation,
+                            lockSettingsPresenterPolicy);
 		}
 
     private ArrayList<Group> processGroupsParams(Map<String, String> params) {
@@ -491,53 +502,73 @@ public class ParamsProcessorUtil {
     }
 
     private JsonElement processPluginManifestsFetchUrl(String urlStr) {
-        int timeoutConnectionMillis = pluginManifestsFetchUrlResponseTimeout * 1000;
-        try {
-            log.info("Plugin manifests URL provided: [{}]", urlStr);
-            log.info("Attempting to download plugin manifests from [{}]", urlStr);
+        int timeoutMs = pluginManifestsFetchUrlResponseTimeout * 1000;
 
-            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            conn.setConnectTimeout(timeoutConnectionMillis);
-            conn.setReadTimeout(timeoutConnectionMillis);
-            conn.setRequestProperty("Accept", "application/json");
+        log.info("Plugin manifests URL provided: [{}]", urlStr);
 
-            if (conn.getResponseCode() != 200) {
-                log.warn("pluginManifestsFetchUrl responded with HTTP {}", conn.getResponseCode());
-                return null;
-            }
+        ValidatedUrl validatedUrl = redirectFollower.followRedirectSecure(
+                "pluginManifestsFetchUrl", urlStr, 0, urlStr, pluginUrlValidator, timeoutMs
+        );
 
-            StringBuilder sb = new StringBuilder(8192);
-            try (BufferedReader in = new BufferedReader(
-                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                char[] buf = new char[4096];
-                int n;
-                int max = maxPluginManifestsFetchUrlPayloadSize * 1024; // Default: 1 MiB hard cap
-                while ((n = in.read(buf)) != -1 && max > 0) {
-                    sb.append(buf, 0, n);
-                    max -= n;
-                }
-
-                if (max < 0) {
-                    log.warn(
-                            "Response from pluginManifestsFetchUrl [{}] exceeded maximum allowed payload size ({} KiB); skipping load.",
-                            urlStr, maxPluginManifestsFetchUrlPayloadSize);
-                    return null;
-                }
-            }
-
-            String content = sb.toString();
-            JsonElement payloadResult = new Gson().fromJson(content, JsonElement.class);
-            log.info("Successfully downloaded and parsed plugin manifests from [{}]", urlStr);
-            return payloadResult;
-
-        } catch (MalformedURLException e) {
-            log.error("Invalid pluginManifestsFetchUrl [{}]", urlStr, e);
-        } catch (IOException e) {
-            log.error("I/O error when fetching plugin manifests from [{}]", urlStr, e);
-        } catch (Exception e) {
-            log.error("Unexpected error while processing pluginManifestsFetchUrl [{}]", urlStr, e);
+        if (validatedUrl == null) {
+            log.error("pluginManifestsFetchUrl [{}] failed URL validation; skipping load.", urlStr);
+            return null;
         }
-        return null;
+
+        log.info("Attempting to download plugin manifests from [{}]", validatedUrl.originalUrl());
+
+        String content = secureUrlDownloader.downloadToString(
+                "pluginManifestsFetchUrl", validatedUrl, timeoutMs, maxPluginManifestsFetchUrlPayloadSize
+        );
+
+        if (content == null) {
+            return null;
+        }
+
+        try {
+            JsonElement payloadResult = new Gson().fromJson(content, JsonElement.class);
+            log.info("Successfully downloaded and parsed plugin manifests from [{}]", validatedUrl.originalUrl());
+            return payloadResult;
+        } catch (Exception e) {
+            log.error("Response from pluginManifestsFetchUrl [{}] is not valid JSON; skipping load.", urlStr, e);
+            return null;
+        }
+    }
+
+    private String fetchClientSettingsOverrideFromUrl(String urlStr) {
+        log.info("clientSettingsOverrideJsonUrl provided: [{}]", urlStr);
+
+        int timeoutMs = clientSettingsOverrideJsonUrlResponseTimeout * 1000;
+
+        ValidatedUrl validatedUrl = redirectFollower.followRedirectSecure(
+                "clientSettingsOverride", urlStr, 0, urlStr, clientSettingsOverrideUrlValidator, timeoutMs
+        );
+
+        if (validatedUrl == null) {
+            log.error("clientSettingsOverrideJsonUrl [{}] failed URL validation; skipping load.", urlStr);
+            return null;
+        }
+
+        log.info("Attempting to download clientSettingsOverride from [{}]", validatedUrl.originalUrl());
+
+        String content = secureUrlDownloader.downloadToString(
+                "clientSettingsOverride", validatedUrl, timeoutMs, maxClientSettingsOverrideJsonUrlPayloadSize
+        );
+
+        if (content == null) {
+            return null;
+        }
+
+        // Validate it is parseable JSON before accepting it
+        try {
+            new Gson().fromJson(content, JsonElement.class);
+        } catch (Exception e) {
+            log.error("Response from clientSettingsOverrideJsonUrl [{}] is not valid JSON; skipping load.", urlStr, e);
+            return null;
+        }
+
+        log.info("Successfully downloaded clientSettingsOverride from [{}]", urlStr);
+        return content;
     }
 
     public Meeting processCreateParams(Map<String, String> params) {
@@ -559,16 +590,6 @@ public class ParamsProcessorUtil {
         // If none is provided, generate one.
         String telVoice = processTelVoice(params.get(ApiParams.VOICE_BRIDGE));
 
-        // Get the voice conference digits/chars for users joing through VOIP on
-        // the client.
-        // If none is provided, make it the same as the telVoice. If one has
-        // been provided,
-        // we expect that the users will be joined in the same voice conference.
-        String webVoice = params.get(ApiParams.WEB_VOICE);
-        if (StringUtils.isEmpty(webVoice)) {
-            webVoice = telVoice;
-        }
-
         // Get all the other relevant parameters and generate defaults if none
         // has been provided.
         String dialNumber = processDialNumber(params.get(ApiParams.DIAL_NUMBER));
@@ -577,7 +598,6 @@ public class ParamsProcessorUtil {
         boolean record = processRecordMeeting(params.get(ApiParams.RECORD));
         int maxUsers = processMaxUser(params.get(ApiParams.MAX_PARTICIPANTS));
         int meetingDuration = processMeetingDuration(params.get(ApiParams.DURATION));
-        int logoutTimer = processLogoutTimer(params.get(ApiParams.LOGOUT_TIMER));
 
         // Banner parameters
         String bannerText = params.get(ApiParams.BANNER_TEXT);
@@ -612,6 +632,30 @@ public class ParamsProcessorUtil {
                 log.warn("Invalid param [autoStartRecording] for meeting=[{}]",
                         internalMeetingId);
             }
+        }
+
+        String sharedNotesInitialContentJsonUrl = "";
+        if (!StringUtils.isEmpty(params.get(ApiParams.SHARED_NOTES_INITIAL_CONTENT_JSON_URL))) {
+            try {
+                sharedNotesInitialContentJsonUrl = params
+                        .get(ApiParams.SHARED_NOTES_INITIAL_CONTENT_JSON_URL);
+            } catch (Exception ex) {
+                log.warn(
+                        "Invalid param [sharedNotesInitialContentJsonUrl] for meeting=[{}]",
+                        internalMeetingId);
+            }
+        }
+
+        String sharedNotesInitialContentMarkdown = "";
+        if (!StringUtils.isEmpty(params.get(ApiParams.SHARED_NOTES_INITIAL_CONTENT_MARKDOWN))) {
+            sharedNotesInitialContentMarkdown = params
+                    .get(ApiParams.SHARED_NOTES_INITIAL_CONTENT_MARKDOWN);
+        }
+
+        String sharedNotesInitialContentMarkdownUrl = "";
+        if (!StringUtils.isEmpty(params.get(ApiParams.SHARED_NOTES_INITIAL_CONTENT_MARKDOWN_URL))) {
+            sharedNotesInitialContentMarkdownUrl = params
+                    .get(ApiParams.SHARED_NOTES_INITIAL_CONTENT_MARKDOWN_URL);
         }
 
         boolean allowStartStoptRec = allowStartStopRecording;
@@ -667,12 +711,12 @@ public class ParamsProcessorUtil {
             listOfDisabledFeaturesExclude.addAll(Arrays.asList(disabledFeaturesExcludeParam.split(",")));
             listOfDisabledFeaturesExclude.removeAll(Arrays.asList("", null));
             listOfDisabledFeaturesExclude.replaceAll(String::trim);
-            listOfDisabledFeatures.removeAll(Arrays.asList(disabledFeaturesExcludeParam.split(",")));
+            listOfDisabledFeatures.removeAll(listOfDisabledFeaturesExclude);
         }
 
         // Parse Plugins Manifests from config and param
         ArrayList<PluginManifest> listOfPluginManifests = new ArrayList<PluginManifest>();
-        if (!isBreakout){
+        if (!isBreakout && !listOfDisabledFeatures.contains("plugins")){
             //Process plugins from config
             if (defaultPluginManifests != null && !defaultPluginManifests.isEmpty()) {
                 try {
@@ -713,16 +757,11 @@ public class ParamsProcessorUtil {
 
         }
 
-        // Learning Dashboard not allowed for Breakout Rooms
-        if(isBreakout) {
-		listOfDisabledFeatures.add("learningDashboard");
-	}
-
 	//Set Learning Dashboard configs
         String learningDashboardAccessToken = "";
 	int learningDashboardCleanupMins = 0;
         if(listOfDisabledFeatures.contains("learningDashboard") == false) {
-            learningDashboardAccessToken = RandomStringUtils.randomAlphanumeric(12).toLowerCase();
+            learningDashboardAccessToken = Util.randomAlphanumeric(12).toLowerCase();
 
 	    learningDashboardCleanupMins = learningDashboardCleanupDelayInMinutes;
             if (!StringUtils.isEmpty(params.get(ApiParams.LEARNING_DASHBOARD_CLEANUP_DELAY_IN_MINUTES))) {
@@ -740,6 +779,28 @@ public class ParamsProcessorUtil {
         Boolean notifyRecordingIsOn = defaultNotifyRecordingIsOn;
         if (!StringUtils.isEmpty(params.get(ApiParams.NOTIFY_RECORDING_IS_ON))) {
             notifyRecordingIsOn = Boolean.parseBoolean(params.get(ApiParams.NOTIFY_RECORDING_IS_ON));
+        }
+
+        Boolean extractPresentationSpeakerNotes = defaultExtractPresentationSpeakerNotes;
+        if (!StringUtils.isEmpty(params.get(ApiParams.EXTRACT_PRESENTATION_SPEAKER_NOTES))) {
+            extractPresentationSpeakerNotes = Boolean.parseBoolean(params.get(ApiParams.EXTRACT_PRESENTATION_SPEAKER_NOTES));
+        }
+
+        String notifyRecordingAppend = "";
+        if (!StringUtils.isBlank(params.get(ApiParams.NOTIFY_RECORDING_APPEND))) {
+            notifyRecordingAppend = ParamsUtil.stripControlChars(params.get(ApiParams.NOTIFY_RECORDING_APPEND));
+        }
+
+        boolean multiUserWhiteboardEnabled = false;
+        if (isBreakout) {
+            multiUserWhiteboardEnabled = defaultBreakoutRoomsMultiUserWhiteboardDefaultOn;
+        }
+        if(!StringUtils.isEmpty(params.get(ApiParams.MULTIUSER_WHITEBOARD_ENABLED))) {
+            try {
+                multiUserWhiteboardEnabled = Boolean.parseBoolean(params.get(ApiParams.MULTIUSER_WHITEBOARD_ENABLED));
+            } catch (Exception ex) {
+                log.warn("Invalid param [multiUserWhiteboardEnabled] for meeting=[{}]",internalMeetingId);
+            }
         }
 
         boolean webcamsOnlyForMod = webcamsOnlyForModerator;
@@ -866,6 +927,11 @@ public class ParamsProcessorUtil {
         BreakoutRoomsParams breakoutParams = processBreakoutRoomsParams(params);
         LockSettingsParams lockSettingsParams = processLockSettingsParams(params);
 
+        // the client and bbb-apps-akka turn private chat off through this feature
+        if (isBreakout && !breakoutParams.privateChatEnabled && !listOfDisabledFeatures.contains("privateChat")) {
+            listOfDisabledFeatures.add("privateChat");
+        }
+
         // Collect metadata for this meeting that the third-party app wants to
         // store if meeting is recorded.
         Map<String, String> meetingInfo = processMetaParam(params);
@@ -899,11 +965,6 @@ public class ParamsProcessorUtil {
         String botAvatarURL = defaultBotAvatarURL;
         String webcamBackgroundURL = useDefaultWebcamBackground ? defaultWebcamBackgroundURL : "";
 
-        if(defaultAllowDuplicateExtUserid == false) {
-            log.warn("[DEPRECATION] use `maxUserConcurrentAccesses=1` instead of `allowDuplicateExtUserid=false`");
-            maxUserConcurrentAccesses = 1;
-        }
-
         // Create the meeting with all passed in parameters.
         Meeting meeting = new Meeting.Builder(externalMeetingId,
                 internalMeetingId, createTime).withName(meetingName)
@@ -912,18 +973,21 @@ public class ParamsProcessorUtil {
                 .withDuration(meetingDuration)
                 .withLoginUrl(loginUrl)
                 .withLogoutUrl(logoutUrl)
-                .withLogoutTimer(logoutTimer)
                 .withBannerText(bannerText).withBannerColor(bannerColor)
-                .withTelVoice(telVoice).withWebVoice(webVoice)
+                .withTelVoice(telVoice)
                 .withDialNumber(dialNumber)
                 .withDefaultAvatarURL(avatarURL)
                 .withDefaultBotAvatarURL(botAvatarURL)
                 .withDefaultWebcamBackgroundURL(webcamBackgroundURL)
                 .withAutoStartRecording(autoStartRec)
                 .withAllowStartStopRecording(allowStartStoptRec)
+                .withSharedNotesInitialContentJsonUrl(sharedNotesInitialContentJsonUrl)
+                .withSharedNotesInitialContentMarkdown(sharedNotesInitialContentMarkdown)
+                .withSharedNotesInitialContentMarkdownUrl(sharedNotesInitialContentMarkdownUrl)
                 .withPresentationConversionCacheEnabled(presentationCacheEnabled)
                 .withRecordFullDurationMedia(_recordFullDurationMedia)
                 .withWebcamsOnlyForModerator(webcamsOnlyForMod)
+                .withMultiUserWhiteboardEnabled(multiUserWhiteboardEnabled)
                 .withMeetingCameraCap(meetingCameraCap)
                 .withUserCameraCap(userCameraCap)
                 .withMaxPinnedCameras(maxPinnedCameras)
@@ -951,6 +1015,8 @@ public class ParamsProcessorUtil {
                 .withHtml5PluginSdkVersion(html5PluginSdkVersion)
                 .withDisabledFeatures(listOfDisabledFeatures)
                 .withNotifyRecordingIsOn(notifyRecordingIsOn)
+                .withExtractPresentationSpeakerNotes(extractPresentationSpeakerNotes)
+                .withNotifyRecordingAppend(notifyRecordingAppend)
                 .withPresentationUploadExternalDescription(presentationUploadExternalDescription)
                 .withPresentationUploadExternalUrl(presentationUploadExternalUrl)
                 .build();
@@ -995,19 +1061,16 @@ public class ParamsProcessorUtil {
 			meeting.setCustomLogoURL(this.getDefaultLogoURL());
 		}
 
-        if (!StringUtils.isEmpty(params.get(ApiParams.DARK_LOGO))) {                
-            meeting.setCustomDarkLogoURL(params.get(ApiParams.DARK_LOGO));          
-        } else if  (!StringUtils.isEmpty(params.get(ApiParams.LOGO))) {             
-            meeting.setCustomDarkLogoURL(params.get(ApiParams.LOGO));               
-        } else if  (this.getUseDefaultDarkLogo()) {                                 
-            meeting.setCustomDarkLogoURL(this.getDefaultDarkLogoURL());             
-        } else if (!this.getUseDefaultDarkLogo() && this.getUseDefaultLogo()) {     
-            meeting.setCustomDarkLogoURL(this.getDefaultLogoURL());                 
+        if (!StringUtils.isEmpty(params.get(ApiParams.DARK_LOGO))) {
+            meeting.setCustomDarkLogoURL(params.get(ApiParams.DARK_LOGO));
+        } else if  (!StringUtils.isEmpty(params.get(ApiParams.LOGO))) {
+            meeting.setCustomDarkLogoURL(params.get(ApiParams.LOGO));
+        } else if  (this.getUseDefaultDarkLogo()) {
+            meeting.setCustomDarkLogoURL(this.getDefaultDarkLogoURL());
+        } else if (!this.getUseDefaultDarkLogo() && this.getUseDefaultLogo()) {
+            meeting.setCustomDarkLogoURL(this.getDefaultLogoURL());
         }
 
-		if (!StringUtils.isEmpty(params.get(ApiParams.COPYRIGHT))) {
-			meeting.setCustomCopyright(params.get(ApiParams.COPYRIGHT));
-		}
 		Boolean muteOnStart = defaultMuteOnStart;
 		if (!StringUtils.isEmpty(params.get(ApiParams.MUTE_ON_START))) {
         	muteOnStart = Boolean.parseBoolean(params.get(ApiParams.MUTE_ON_START));
@@ -1033,6 +1096,12 @@ public class ParamsProcessorUtil {
         }
         meeting.setAllowModsToUnmuteUsers(allowModsToUnmuteUsers);
 
+        Boolean requireUserConsentBeforeUnmuting = defaultRequireUserConsentBeforeUnmuting;
+        if (!StringUtils.isEmpty(params.get(ApiParams.REQUIRE_USER_CONSENT_BEFORE_UNMUTING))) {
+            requireUserConsentBeforeUnmuting = Boolean.parseBoolean(params.get(ApiParams.REQUIRE_USER_CONSENT_BEFORE_UNMUTING));
+        }
+        meeting.setRequireUserConsentBeforeUnmuting(requireUserConsentBeforeUnmuting);
+
         if (!StringUtils.isEmpty(params.get(ApiParams.ALLOW_REQUESTS_WITHOUT_SESSION))) {
             meeting.setAllowRequestsWithoutSession(Boolean.parseBoolean(params.get(ApiParams.ALLOW_REQUESTS_WITHOUT_SESSION)));
         }
@@ -1053,15 +1122,20 @@ public class ParamsProcessorUtil {
         }
         meeting.setMaxNumPages(maxNumPages);
 
+        // Handle clientSettingsOverrideJsonUrl (GET param, takes precedence over POST body)
+        String clientSettingsOverrideJsonUrlParam = params.get(ApiParams.CLIENT_SETTINGS_OVERRIDE_JSON_URL);
+        if (!StringUtils.isEmpty(clientSettingsOverrideJsonUrlParam)) {
+            String fetchedJson = fetchClientSettingsOverrideFromUrl(clientSettingsOverrideJsonUrlParam);
+            if (fetchedJson != null) {
+                meeting.setOverrideClientSettings(fetchedJson);
+            }
+        }
+
         return meeting;
     }
 
 	public String getApiVersion() {
 		return apiVersion;
-	}
-
-	public boolean isServiceEnabled() {
-		return serviceEnabled;
 	}
 
 	public String getDefaultHTML5ClientUrl() {
@@ -1128,6 +1202,36 @@ public class ParamsProcessorUtil {
     return allowOverrideClientSettingsOnCreateCall;
   }
 
+  public Boolean getClientSettingsOverrideStrictValidation() {
+    return clientSettingsOverrideStrictValidation;
+  }
+
+  private String loadClientSettingsCatalog() {
+    if (cachedClientSettingsCatalog == null) {
+      try {
+        cachedClientSettingsCatalog = new String(
+            java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(clientSettingsFilePath)),
+            java.nio.charset.StandardCharsets.UTF_8);
+      } catch (Exception e) {
+        log.error("Could not read client settings catalog [{}] for override validation; skipping strict check.", clientSettingsFilePath, e);
+        // Do not cache the failure - a transient read error must not disable strict validation for
+        // the rest of the process lifetime; retry on the next call.
+        return "";
+      }
+    }
+    return cachedClientSettingsCatalog;
+  }
+
+  /**
+   * Validates a client-settings override (the create-call JSON) against the settings.yml catalog,
+   * reusing the same logic as akka-apps. Returns the list of human-readable issues (empty if valid
+   * or if the check could not run). Does not block on its own - the caller decides.
+   */
+  public java.util.List<String> validateClientSettingsOverride(String overrideJson) {
+    if (StringUtils.isEmpty(overrideJson)) return java.util.Collections.emptyList();
+    return org.bigbluebutton.api2.util.ClientSettingsValidator.validateOverride(loadClientSettingsCatalog(), overrideJson);
+  }
+
     public String processWelcomeMessage(String message, Boolean isBreakout) {
         String welcomeMessage = message;
         if (StringUtils.isEmpty(message)) {
@@ -1164,7 +1268,7 @@ public class ParamsProcessorUtil {
 	}
 
     public String processPassword(String pass) {
-        return StringUtils.isEmpty(pass) ? RandomStringUtils.randomAlphanumeric(8) : pass;
+        return StringUtils.isEmpty(pass) ? Util.randomAlphanumeric(8) : pass;
     }
 
     public boolean hasChecksumAndQueryString(String checksum, String queryString) {
@@ -1172,7 +1276,7 @@ public class ParamsProcessorUtil {
 	}
 
 	public String processTelVoice(String telNum) {
-		return StringUtils.isEmpty(telNum) ? RandomStringUtils.randomNumeric(defaultNumDigitsForTelVoice) : telNum;
+		return StringUtils.isEmpty(telNum) ? Util.randomNumeric(defaultNumDigitsForTelVoice) : telNum;
 	}
 
 	public String processDialNumber(String dial) {
@@ -1233,18 +1337,6 @@ public class ParamsProcessorUtil {
 
     return mDuration;
   }
-
-	public int processLogoutTimer(String logoutTimer) {
-		int mDuration = clientLogoutTimerInMinutes;
-
-		try {
-			mDuration = Integer.parseInt(logoutTimer);
-		} catch(Exception ex) {
-			mDuration = clientLogoutTimerInMinutes;
-		}
-
-		return mDuration;
-	}
 
     public boolean isTestMeeting(String telVoice) {
         return ((!StringUtils.isEmpty(telVoice)) && (!StringUtils.isEmpty(testVoiceBridge))
@@ -1393,10 +1485,6 @@ public class ParamsProcessorUtil {
 
 	public void setApiVersion(String apiVersion) {
 		this.apiVersion = apiVersion;
-	}
-
-	public void setServiceEnabled(boolean e) {
-		serviceEnabled = e;
 	}
 
 	public void setSecuritySalt(String securitySalt) {
@@ -1548,9 +1636,9 @@ public class ParamsProcessorUtil {
 		this.authenticatedGuest = value;
 	}
 
-	public void setDefaultAllowPromoteGuestToModerator(Boolean value) {
-		this.defaultAllowPromoteGuestToModerator = value;
-	}
+    public void setDefaultAllowPromoteGuestToModerator(Boolean value) {
+        this.defaultAllowPromoteGuestToModerator = value;
+    }
 
     public void setWaitingGuestUsersTimeout(Long value) {
         this.waitingGuestUsersTimeout = value;
@@ -1558,10 +1646,6 @@ public class ParamsProcessorUtil {
 
     public void setDefaultMeetingLayout(String meetingLayout) {
 		this.defaultMeetingLayout =  meetingLayout;
-	}
-
-	public void setClientLogoutTimerInMinutes(Integer value) {
-		clientLogoutTimerInMinutes = value;
 	}
 
 	public void setMeetingExpireWhenLastUserLeftInMinutes(Integer value) {
@@ -1602,6 +1686,14 @@ public class ParamsProcessorUtil {
 
 	public Long getMaxPresentationFileUpload() {
 		return maxPresentationFileUpload;
+	}
+
+	public void setMaxPresentationsPerRequest(int max) {
+		maxPresentationsPerRequest = max;
+	}
+
+	public int getMaxPresentationsPerRequest() {
+		return maxPresentationsPerRequest;
 	}
 
 	public void setMuteOnStart(Boolean mute) {
@@ -1646,6 +1738,14 @@ public class ParamsProcessorUtil {
 
 	public Boolean getAllowModsToUnmuteUsers() {
 		return defaultAllowModsToUnmuteUsers;
+	}
+
+    public void setRequireUserConsentBeforeUnmuting(Boolean value) {
+		defaultRequireUserConsentBeforeUnmuting = value;
+	}
+
+	public Boolean getRequireUserConsentBeforeUnmuting() {
+		return defaultRequireUserConsentBeforeUnmuting;
 	}
 
   public void setAllowModsToEjectCameras(Boolean value) {
@@ -1716,8 +1816,12 @@ public class ParamsProcessorUtil {
 	}
 
 	public void setBreakoutRoomsPrivateChatEnabled(Boolean breakoutRoomsPrivateChatEnabled) {
-		this.defaultbreakoutRoomsPrivateChatEnabled = breakoutRoomsPrivateChatEnabled;
+		this.defaultBreakoutRoomsPrivateChatEnabled = breakoutRoomsPrivateChatEnabled;
 	}
+
+    public void setBreakoutRoomsMultiUserWhiteboardDefaultOn(Boolean breakoutRoomsMultiUserWhiteboardDefaultOn) {
+        this.defaultBreakoutRoomsMultiUserWhiteboardDefaultOn = breakoutRoomsMultiUserWhiteboardDefaultOn;
+    }
 
 	public void setLockSettingsDisableCam(Boolean lockSettingsDisableCam) {
 		this.defaultLockSettingsDisableCam = lockSettingsDisableCam;
@@ -1759,8 +1863,8 @@ public class ParamsProcessorUtil {
 		this.defaultLockSettingsHideViewersAnnotation = lockSettingsHideViewersAnnotation;
 	}
 
-	public void setAllowDuplicateExtUserid(Boolean allow) {
-		this.defaultAllowDuplicateExtUserid = allow;
+    public void setLockSettingsPresenterPolicy(String lockSettingsPresenterPolicy) {
+		this.defaultLockSettingsPresenterPolicy = lockSettingsPresenterPolicy;
 	}
 
     public void setMaxUserConcurrentAccesses(Integer maxUserConcurrentAccesses) {
@@ -1795,6 +1899,10 @@ public class ParamsProcessorUtil {
 		this.defaultNotifyRecordingIsOn = notifyRecordingIsOn;
 	}
 
+	public void setExtractPresentationSpeakerNotes(Boolean extractPresentationSpeakerNotes) {
+		this.defaultExtractPresentationSpeakerNotes = extractPresentationSpeakerNotes;
+	}
+
 	public void setPresentationUploadExternalDescription(String presentationUploadExternalDescription) {
 		this.defaultPresentationUploadExternalDescription = presentationUploadExternalDescription;
 	}
@@ -1815,10 +1923,44 @@ public class ParamsProcessorUtil {
 		this.allowOverrideClientSettingsOnCreateCall = allowOverrideClientSettingsOnCreateCall;
 	}
 
+	public void setClientSettingsOverrideStrictValidation(Boolean clientSettingsOverrideStrictValidation) {
+		this.clientSettingsOverrideStrictValidation = clientSettingsOverrideStrictValidation;
+	}
+
+	public void setClientSettingsFilePath(String clientSettingsFilePath) {
+		this.clientSettingsFilePath = clientSettingsFilePath;
+		// Invalidate any cached catalog so the new path is read on the next validation.
+		this.cachedClientSettingsCatalog = null;
+	}
+
 	public void setMaxNumPages(Integer maxNumPages) { this.defaultMaxNumPages = maxNumPages; }
 
 	public void setPluginManifestsFetchUrlResponseTimeout(Integer pluginManifestsFetchUrlResponseTimeout) {
 		this.pluginManifestsFetchUrlResponseTimeout = pluginManifestsFetchUrlResponseTimeout;
+	}
+
+	public void setClientSettingsOverrideUrlValidator(ClientSettingsOverrideUrlValidator clientSettingsOverrideUrlValidator) {
+		this.clientSettingsOverrideUrlValidator = clientSettingsOverrideUrlValidator;
+	}
+
+	public void setPluginUrlValidator(RedirectValidator pluginUrlValidator) {
+		this.pluginUrlValidator = pluginUrlValidator;
+	}
+
+    public void setRedirectFollower(RedirectFollowerService redirectFollower) {
+        this.redirectFollower = redirectFollower;
+    }
+
+    public void setSecureUrlDownloader(SecureUrlDownloader secureUrlDownloader) {
+        this.secureUrlDownloader = secureUrlDownloader;
+    }
+
+	public void setClientSettingsOverrideJsonUrlResponseTimeout(Integer clientSettingsOverrideJsonUrlResponseTimeout) {
+		this.clientSettingsOverrideJsonUrlResponseTimeout = clientSettingsOverrideJsonUrlResponseTimeout;
+	}
+
+	public void setMaxClientSettingsOverrideJsonUrlPayloadSize(Integer maxClientSettingsOverrideJsonUrlPayloadSize) {
+		this.maxClientSettingsOverrideJsonUrlPayloadSize = maxClientSettingsOverrideJsonUrlPayloadSize;
 	}
 
 	public void setMaxPluginManifestsFetchUrlPayloadSize(Integer maxPluginManifestsFetchUrlPayloadSize) {
@@ -1831,5 +1973,49 @@ public class ParamsProcessorUtil {
 
     public void setPluginUtils(PluginUtils pluginUtils) {
         this.pluginUtils = pluginUtils;
+    }
+
+    /**
+     * Extracts client IP from headers. Parses X-Forwarded-For (first valid IP),
+     * falls back to X-Real-IP, then remoteAddr. Returns sanitized IP (max 128 chars).
+     */
+    public String extractClientIp(String xForwardedFor, String xRealIp, String remoteAddr) {
+        String clientIp = "";
+
+        // Parse X-Forwarded-For (may contain multiple IPs)
+        if (xForwardedFor != null && !xForwardedFor.trim().isEmpty()) {
+            String[] parts = xForwardedFor.split(",");
+            for (String part : parts) {
+                String trimmed = part.trim();
+                if (!trimmed.isEmpty()) {
+                    clientIp = trimmed;
+                    break;
+                }
+            }
+        }
+
+        if (clientIp.isEmpty() && xRealIp != null && !xRealIp.trim().isEmpty()) {
+            clientIp = xRealIp.trim();
+        }
+
+        if (clientIp.isEmpty() && remoteAddr != null && !remoteAddr.trim().isEmpty()) {
+            clientIp = remoteAddr.trim();
+        }
+
+        return sanitizeHeader(clientIp, 128);
+    }
+
+    /**
+     * Sanitizes header value: trims whitespace and caps length.
+     */
+    public String sanitizeHeader(String value, int maxLength) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        String trimmed = value.trim();
+        if (trimmed.length() > maxLength) {
+            return trimmed.substring(0, maxLength);
+        }
+        return trimmed;
     }
 }

@@ -10,27 +10,27 @@ import slick.jdbc.PostgresProfile.api._
 import scala.util.Random
 
 case class BreakoutRoomDbModel(
-                                breakoutRoomId:               String,
-                                parentMeetingId:              String,
-                                externalId:                   String,
-                                sequence:                     Int,
-                                name:                         String,
-                                shortName:                    String,
-                                isDefaultName:                Boolean,
-                                freeJoin:                     Boolean,
-                                createdAt:                    java.sql.Timestamp,
-                                startedAt:                    Option[java.sql.Timestamp],
-                                endedAt:                      Option[java.sql.Timestamp],
-                                durationInSeconds:            Int,
-                                sendInvitationToModerators:   Boolean,
-                                captureNotes:                 Boolean,
-                                captureSlides:                Boolean,
+                                breakoutRoomMeetingId:          String,
+                                meetingId:                      String,
+                                breakoutRoomExternalId:  String,
+                                sequence:                       Int,
+                                name:                           String,
+                                shortName:                      String,
+                                isDefaultName:                  Boolean,
+                                freeJoin:                       Boolean,
+                                createdAt:                      java.sql.Timestamp,
+                                startedAt:                      Option[java.sql.Timestamp],
+                                endedAt:                        Option[java.sql.Timestamp],
+                                durationInSeconds:              Int,
+                                sendInvitationToModerators:     Boolean,
+                                captureNotes:                   Boolean,
+                                captureSlides:                  Boolean,
                               )
 
 class BreakoutRoomDbTableDef(tag: Tag) extends Table[BreakoutRoomDbModel](tag, None, "breakoutRoom") {
-  val breakoutRoomId = column[String]("breakoutRoomId", O.PrimaryKey)
-  val parentMeetingId = column[String]("parentMeetingId")
-  val externalId = column[String]("externalId")
+  val breakoutRoomMeetingId = column[String]("breakoutRoomMeetingId", O.PrimaryKey)
+  val meetingId = column[String]("meetingId")
+  val breakoutRoomExternalId = column[String]("breakoutRoomExternalId")
   val sequence = column[Int]("sequence")
   val name = column[String]("name")
   val shortName = column[String]("shortName")
@@ -44,12 +44,15 @@ class BreakoutRoomDbTableDef(tag: Tag) extends Table[BreakoutRoomDbModel](tag, N
   val captureNotes = column[Boolean]("captureNotes")
   val captureSlides = column[Boolean]("captureSlides")
   override def * = (
-    breakoutRoomId, parentMeetingId, externalId, sequence, name, shortName, isDefaultName, freeJoin,
+    breakoutRoomMeetingId, meetingId, breakoutRoomExternalId, sequence, name, shortName, isDefaultName, freeJoin,
     createdAt, startedAt, endedAt, durationInSeconds, sendInvitationToModerators, captureNotes, captureSlides
   ) <> (BreakoutRoomDbModel.tupled, BreakoutRoomDbModel.unapply)
 }
 
 object BreakoutRoomDAO {
+  private def freeJoinRooms(model: BreakoutModel): Seq[BreakoutRoom2x] =
+    model.rooms.values.filter(_.freeJoin).toSeq
+
   def insert(breakout: BreakoutModel, liveMeeting: LiveMeeting) = {
     val roomsCreatedAt = new java.sql.Timestamp(System.currentTimeMillis())
 
@@ -73,8 +76,8 @@ object BreakoutRoomDAO {
     ).transactionally)
 
     //Assign left users to a random room in case it is freeJoin
-    val freeJoin = breakout.rooms.exists(r => r._2.freeJoin)
-    if(freeJoin) {
+    val candidates = freeJoinRooms(breakout)
+    if(candidates.nonEmpty) {
       val assignedUsers = (for {
         (_, room) <- breakout.rooms
         userId <- room.assignedUsers
@@ -84,17 +87,14 @@ object BreakoutRoomDAO {
 
       val nonAssignedUsers = Users2x.findAll(liveMeeting.users2x)
         .filterNot(user => assignedUsers.contains(user.intId))
-        .filterNot(user => user.presenter)
         .filter(user => user.role != Roles.MODERATOR_ROLE || breakout.sendInviteToModerators)
         .map(_.intId)
-
-      val roomsSeq = breakout.rooms.values.toSeq
 
       DatabaseConnection.enqueue(DBIO.sequence(
         for {
           userId <- nonAssignedUsers
-          randomIndex = Random.nextInt(roomsSeq.length)
-          room <- Some(roomsSeq(randomIndex))
+          randomIndex = Random.nextInt(candidates.length)
+          room <- Some(candidates(randomIndex))
           (redirectToHtml5JoinURL, redirectJoinURL) <- BreakoutHdlrHelpers.getRedirectUrls(liveMeeting, userId, room.externalId, room.sequence.toString())
         } yield {
           BreakoutRoomUserDAO.prepareInsert(room.id, liveMeeting.props.meetingProp.intId, userId, redirectToHtml5JoinURL, wasAssignedByMod = true)
@@ -110,11 +110,11 @@ object BreakoutRoomDAO {
     if(breakoutModel.rooms.values.nonEmpty) {
 
       //Check if it should assign the user to a room
-      if (breakoutModel.rooms.exists(r => r._2.freeJoin) &&
+      val candidates = freeJoinRooms(breakoutModel)
+      if (candidates.nonEmpty &&
         (regUser.role != Roles.MODERATOR_ROLE || breakoutModel.sendInviteToModerators)
       ) {
-        val rooms = breakoutModel.rooms.values.toSeq
-        val room = rooms(Random.nextInt(rooms.length))
+        val room = candidates(Random.nextInt(candidates.length))
 
         for {
           (redirectToHtml5JoinURL, _) <- BreakoutHdlrHelpers.getRedirectUrls(liveMeeting, regUser.id, room.externalId, room.sequence.toString)
@@ -133,9 +133,9 @@ object BreakoutRoomDAO {
   def prepareInsertOrUpdate(room: BreakoutRoom2x, durationInSeconds: Int, sendInvitationToModerators: Boolean, createdAt: java.sql.Timestamp) = {
     TableQuery[BreakoutRoomDbTableDef].insertOrUpdate(
       BreakoutRoomDbModel(
-        breakoutRoomId = room.id,
-        parentMeetingId = room.parentId,
-        externalId = room.externalId,
+        breakoutRoomMeetingId = room.id,
+        meetingId = room.parentId,
+        breakoutRoomExternalId = room.externalId,
         sequence = room.sequence,
         name = room.name,
         shortName = room.shortName,
@@ -155,7 +155,7 @@ object BreakoutRoomDAO {
   def deletePermanently(meetingId: String) = {
     DatabaseConnection.enqueue(
       TableQuery[BreakoutRoomDbTableDef]
-        .filter(_.parentMeetingId === meetingId)
+        .filter(_.meetingId === meetingId)
         .delete
     )
   }
@@ -163,7 +163,7 @@ object BreakoutRoomDAO {
   def updateRoomsStarted(meetingId: String) = {
     DatabaseConnection.enqueue(
       TableQuery[BreakoutRoomDbTableDef]
-        .filter(_.parentMeetingId === meetingId)
+        .filter(_.meetingId === meetingId)
         .filter(_.startedAt.isEmpty)
         .map(u => u.startedAt)
         .update(Some(new java.sql.Timestamp(System.currentTimeMillis())))
@@ -173,17 +173,17 @@ object BreakoutRoomDAO {
   def updateRoomsEnded(meetingId: String) = {
     DatabaseConnection.enqueue(
       TableQuery[BreakoutRoomDbTableDef]
-        .filter(_.parentMeetingId === meetingId)
+        .filter(_.meetingId === meetingId)
         .filter(_.endedAt.isEmpty)
         .map(u => u.endedAt)
         .update(Some(new java.sql.Timestamp(System.currentTimeMillis())))
     )
   }
 
-  def updateRoomsDuration(parentMeetingId: String, newDurationInSeconds: Int) = {
+  def updateRoomsDuration(meetingId: String, newDurationInSeconds: Int) = {
     DatabaseConnection.enqueue(
       TableQuery[BreakoutRoomDbTableDef]
-        .filter(_.parentMeetingId === parentMeetingId)
+        .filter(_.meetingId === meetingId)
         .filter(_.endedAt.isEmpty)
         .map(u => u.durationInSeconds)
         .update(newDurationInSeconds)

@@ -7,45 +7,24 @@ import Styled from './styles';
 import RecordingIndicator from './nav-bar-graphql/recording-indicator/component';
 import TalkingIndicator from '/imports/ui/components/nav-bar/nav-bar-graphql/talking-indicator/component';
 import ConnectionStatusButton from '/imports/ui/components/connection-status/button/container';
-import ConnectionStatus from '/imports/ui/components/connection-status/component';
 import ConnectionStatusService from '/imports/ui/components/connection-status/service';
 import OptionsDropdownContainer from './options-dropdown/container';
 import TimerIndicatorContainer from '/imports/ui/components/timer/indicator/component';
-import browserInfo from '/imports/utils/browserInfo';
-import deviceInfo from '/imports/utils/deviceInfo';
-import { PANELS, ACTIONS, LAYOUT_TYPE } from '../layout/enums';
 import Button from '/imports/ui/components/common/button/component';
 import LeaveMeetingButtonContainer from './leave-meeting-button/container';
-import { getSettingsSingletonInstance } from '/imports/ui/services/settings';
 import Tooltip from '/imports/ui/components/common/tooltip/component';
 import SessionDetailsModal from '/imports/ui/components/session-details/component';
 import Icon from '/imports/ui/components/common/icon/icon-ts/component';
-import getStorageSingletonInstance from '../../services/storage';
+import { PluginButtonIcon } from '/imports/ui/components/plugins/plugin-icon/styles';
+import SessionStorage from '../../services/storage/session';
+import { ModalRegistration } from '../../core/singletons/modalController';
+import browserInfo from '/imports/utils/browserInfo';
+import deviceInfo from '/imports/utils/deviceInfo';
 
 const intlMessages = defineMessages({
-  toggleUserListLabel: {
-    id: 'app.navBar.userListToggleBtnLabel',
-    description: 'Toggle button label',
-  },
-  toggleUserListAria: {
-    id: 'app.navBar.toggleUserList.ariaLabel',
-    description: 'description of the lists inside the userlist',
-  },
-  newMessages: {
-    id: 'app.navBar.toggleUserList.newMessages',
-    description: 'label for toggleUserList btn when showing red notification',
-  },
-  newMsgAria: {
-    id: 'app.navBar.toggleUserList.newMsgAria',
-    description: 'label for new message screen reader alert',
-  },
   defaultBreakoutName: {
     id: 'app.createBreakoutRoom.room',
     description: 'default breakout room name',
-  },
-  leaveMeetingLabel: {
-    id: 'app.navBar.leaveMeetingBtnLabel',
-    description: 'Leave meeting button label',
   },
   openDetailsTooltip: {
     id: 'app.navBar.openDetailsTooltip',
@@ -63,11 +42,10 @@ const intlMessages = defineMessages({
 
 const propTypes = {
   presentationTitle: PropTypes.string,
-  hasUnreadMessages: PropTypes.bool,
-  shortcuts: PropTypes.string,
   breakoutNum: PropTypes.number,
   breakoutName: PropTypes.string,
   meetingName: PropTypes.string,
+  shortcuts: PropTypes.string,
   pluginNavBarItems: PropTypes.arrayOf(PropTypes.shape({
     id: PropTypes.string,
   })).isRequired,
@@ -75,8 +53,6 @@ const propTypes = {
 
 const defaultProps = {
   presentationTitle: 'Default Room Title',
-  hasUnreadMessages: false,
-  shortcuts: '',
 };
 
 const renderPluginItems = (pluginItems) => {
@@ -87,30 +63,46 @@ const renderPluginItems = (pluginItems) => {
           pluginItems.map((pluginItem) => {
             let returnComponent;
             switch (pluginItem.type) {
-              case NavBarItemType.BUTTON:
+              case NavBarItemType.BUTTON: {
+                const navBarIconProps = {};
+                if (typeof pluginItem?.icon === 'string') navBarIconProps.icon = pluginItem.icon;
+                else if (pluginItem?.icon && typeof pluginItem.icon === 'object' && 'iconName' in pluginItem.icon) navBarIconProps.icon = pluginItem.icon.iconName;
+                else if (pluginItem?.icon && typeof pluginItem.icon === 'object' && 'svgContent' in pluginItem.icon) {
+                  navBarIconProps.customIcon = (
+                    <PluginButtonIcon>
+                      {pluginItem.icon.svgContent}
+                    </PluginButtonIcon>
+                  );
+                }
                 returnComponent = (
                   <Styled.PluginComponentWrapper
                     key={`${pluginItem.id}-${pluginItem.type}`}
                   >
                     <Button
                       disabled={pluginItem.disabled}
-                      icon={pluginItem.icon}
                       label={pluginItem.label}
-                      aria-label={pluginItem.tooltip}
-                      color="primary"
-                      tooltip={pluginItem.tooltip}
+                      aria-label={pluginItem.tooltip || pluginItem.label}
+                      color={pluginItem.color || 'primary'}
+                      circle={pluginItem.circle === true}
+                      hideLabel={pluginItem.hideLabel === true}
+                      size={pluginItem.size || 'md'}
+                      style={pluginItem.style}
+                      tooltipLabel={pluginItem.tooltip}
                       onClick={pluginItem.onClick}
+                      dataTest={pluginItem.dataTest}
+                      {...navBarIconProps}
                     />
                   </Styled.PluginComponentWrapper>
                 );
                 break;
+              }
               case NavBarItemType.INFO:
                 returnComponent = (
                   <Styled.PluginComponentWrapper
                     key={`${pluginItem.id}-${pluginItem.type}`}
                     tooltip={pluginItem.tooltip}
                   >
-                    <Styled.PluginInfoComponent>
+                    <Styled.PluginInfoComponent data-test={pluginItem.dataTest}>
                       {pluginItem.label}
                     </Styled.PluginInfoComponent>
                   </Styled.PluginComponentWrapper>
@@ -157,38 +149,17 @@ class NavBar extends Component {
   constructor(props) {
     super(props);
 
-    this.handleToggleUserList = this.handleToggleUserList.bind(this);
     this.splitPluginItems = this.splitPluginItems.bind(this);
-    this.setModalIsOpen = this.setModalIsOpen.bind(this);
-
-    const ShownId = getStorageSingletonInstance().getItem('alreadyShowSessionDetailsOnJoin');
-
-    this.state = {
-      isModalOpen: props.showSessionDetailsOnJoin && !(ShownId === props.meetingId),
-    };
-  }
-
-  renderModal(isOpen, setIsOpen, priority, Component, otherOptions) {
-    return isOpen ? (
-      <Component
-        {...{
-          ...otherOptions,
-          onRequestClose: () => setIsOpen(false),
-          priority,
-          setIsOpen,
-          isOpen,
-        }}
-      />
-    ) : null;
+    this.setModalIsOpen = () => {};
   }
 
   componentDidMount() {
     const {
-      shortcuts: TOGGLE_USERLIST_AK,
       intl,
       breakoutNum,
       breakoutName,
       meetingName,
+      shortcuts: TOGGLE_USERLIST_AK,
     } = this.props;
 
     if (breakoutNum && breakoutNum > 0) {
@@ -221,59 +192,20 @@ class NavBar extends Component {
     }
   }
 
+  componentDidUpdate() {
+    const {
+      showSessionDetailsOnJoin,
+      meetingId,
+    } = this.props;
+    const ShownId = SessionStorage.getItem('alreadyShowSessionDetailsOnJoin');
+    // when hiding navbar setModalIsOpen might be undefined and crash
+    if (this.setModalIsOpen && showSessionDetailsOnJoin && ShownId !== meetingId) {
+      this.setModalIsOpen(true);
+    }
+  }
+
   componentWillUnmount() {
     clearInterval(this.interval);
-  }
-
-  setModalIsOpen(isOpen) {
-    if (!isOpen) {
-      const { meetingId } = this.props;
-      getStorageSingletonInstance().setItem('alreadyShowSessionDetailsOnJoin', meetingId);
-    }
-    this.setState({ isModalOpen: isOpen });
-  }
-
-  handleToggleUserList() {
-    const {
-      sidebarNavigation,
-      sidebarContent,
-      layoutContextDispatch,
-    } = this.props;
-
-    if (sidebarNavigation.isOpen) {
-      if (sidebarContent.isOpen) {
-        layoutContextDispatch({
-          type: ACTIONS.SET_SIDEBAR_CONTENT_IS_OPEN,
-          value: false,
-        });
-        layoutContextDispatch({
-          type: ACTIONS.SET_SIDEBAR_CONTENT_PANEL,
-          value: PANELS.NONE,
-        });
-        layoutContextDispatch({
-          type: ACTIONS.SET_ID_CHAT_OPEN,
-          value: '',
-        });
-      }
-
-      layoutContextDispatch({
-        type: ACTIONS.SET_SIDEBAR_NAVIGATION_IS_OPEN,
-        value: false,
-      });
-      layoutContextDispatch({
-        type: ACTIONS.SET_SIDEBAR_NAVIGATION_PANEL,
-        value: PANELS.NONE,
-      });
-    } else {
-      layoutContextDispatch({
-        type: ACTIONS.SET_SIDEBAR_NAVIGATION_IS_OPEN,
-        value: true,
-      });
-      layoutContextDispatch({
-        type: ACTIONS.SET_SIDEBAR_NAVIGATION_PANEL,
-        value: PANELS.USERLIST,
-      });
-    }
   }
 
   splitPluginItems() {
@@ -301,49 +233,40 @@ class NavBar extends Component {
     });
   }
 
+  static renderModal(isOpen, setIsOpen, priority, ModalComponent, otherOptions) {
+    return isOpen ? (
+      <ModalComponent
+        {...{
+          ...otherOptions,
+          onRequestClose: () => setIsOpen(false),
+          priority,
+          setIsOpen,
+          isOpen,
+        }}
+      />
+    ) : null;
+  }
+
   render() {
     const {
-      hasUnreadMessages,
-      hasUnreadNotes,
       intl,
-      shortcuts: TOGGLE_USERLIST_AK,
       presentationTitle,
       amIModerator,
       style,
       main,
-      isPinned,
-      sidebarNavigation,
       currentUserId,
       isDirectLeaveButtonEnabled,
-      isMeteorConnected,
+      isConnected,
       hideTopRow,
     } = this.props;
-
-    const { isModalOpen } = this.state;
-
-    const hasNotification = hasUnreadMessages || (hasUnreadNotes && !isPinned);
-
-    let ariaLabel = intl.formatMessage(intlMessages.toggleUserListAria);
-    ariaLabel += hasNotification ? (` ${intl.formatMessage(intlMessages.newMessages)}`) : '';
-
-    const isExpanded = sidebarNavigation.isOpen;
-    const { isPhone } = deviceInfo;
-
     const { leftPluginItems, centerPluginItems, rightPluginItems } = this.splitPluginItems();
-
-    const Settings = getSettingsSingletonInstance();
-    const { selectedLayout } = Settings.application;
-    const shouldShowNavBarToggleButton = selectedLayout !== LAYOUT_TYPE.CAMERAS_ONLY
-      && selectedLayout !== LAYOUT_TYPE.PRESENTATION_ONLY
-      && selectedLayout !== LAYOUT_TYPE.PARTICIPANTS_AND_CHAT_ONLY
-      && selectedLayout !== LAYOUT_TYPE.MEDIA_ONLY;
-    const shouldShowNavbar = LAYOUT_TYPE.PLUGINS_ONLY !== selectedLayout;
 
     const APP_CONFIG = window.meetingClientSettings?.public?.app;
     const enableTalkingIndicator = APP_CONFIG?.enableTalkingIndicator;
 
-    return shouldShowNavbar && (
+    return (
       <Styled.Navbar
+        className="bbb-navbar"
         id="Navbar"
         style={
           main === 'new'
@@ -363,61 +286,56 @@ class NavBar extends Component {
       >
         {!hideTopRow && (
           <Styled.Top>
-            <Styled.Left>
-              {shouldShowNavBarToggleButton && isExpanded && document.dir === 'ltr'
-                && <Styled.ArrowLeft iconName="left_arrow" />}
-              {shouldShowNavBarToggleButton && !isExpanded && document.dir === 'rtl'
-                && <Styled.ArrowLeft iconName="left_arrow" />}
-              {shouldShowNavBarToggleButton && (
-                <Styled.NavbarToggleButton
-                  tooltipplacement="right"
-                  onClick={this.handleToggleUserList}
-                  color={isPhone && isExpanded ? 'primary' : 'dark'}
-                  size="md"
-                  circle
-                  hideLabel
-                  data-test={hasNotification ? 'hasUnreadMessages' : 'toggleUserList'}
-                  label={intl.formatMessage(intlMessages.toggleUserListLabel)}
-                  tooltipLabel={intl.formatMessage(intlMessages.toggleUserListLabel)}
-                  aria-label={ariaLabel}
-                  icon="user"
-                  aria-expanded={isExpanded}
-                  accessKey={TOGGLE_USERLIST_AK}
-                  hasNotification={hasNotification}
-                />
-              )}
-              {shouldShowNavBarToggleButton && !isExpanded && document.dir === 'ltr'
-                && <Styled.ArrowRight iconName="right_arrow" />}
-              {shouldShowNavBarToggleButton && isExpanded && document.dir === 'rtl'
-                && <Styled.ArrowRight iconName="right_arrow" />}
+            <Styled.Left className="bbb-navbar__left">
               {renderPluginItems(leftPluginItems)}
             </Styled.Left>
-            <Styled.Center>
+            <Styled.Center className="bbb-navbar__center">
               <Styled.PresentationTitle
+                className="bbb-navbar__title"
                 data-test="presentationTitle"
                 id="presentationTitle"
-                onClick={() => this.setModalIsOpen(true)}
               >
                 <Tooltip title={intl.formatMessage(intlMessages.openDetailsTooltip)}>
-                  <span>
-                    {presentationTitle}
-                    <Icon iconName="device_list_selector" />
-                  </span>
+                  <Styled.TitleButton
+                    aria-haspopup="dialog"
+                    onClick={() => this.setModalIsOpen(true)}
+                  >
+                    <Styled.TitleText>{presentationTitle}</Styled.TitleText>
+                    <Icon iconName="device_list_selector" rotate />
+                  </Styled.TitleButton>
                 </Tooltip>
               </Styled.PresentationTitle>
-              {this.renderModal(isModalOpen, this.setModalIsOpen, 'low', SessionDetailsModal)}
+              <ModalRegistration id="SessionDetailsModal" priority="low">
+                {
+                  ({
+                    isOpen,
+                    open,
+                    close,
+
+                  }) => {
+                    this.setModalIsOpen = (value) => {
+                      if (!value) {
+                        const { meetingId } = this.props;
+                        SessionStorage.setItem('alreadyShowSessionDetailsOnJoin', meetingId);
+                      }
+                      if (value) open();
+                      else close();
+                    };
+                    return NavBar.renderModal(isOpen, this.setModalIsOpen, 'low', SessionDetailsModal);
+                  }
+                }
+              </ModalRegistration>
+              {renderPluginItems(centerPluginItems)}
+            </Styled.Center>
+            <Styled.Right className="bbb-navbar__right">
+              <h2 className="sr-only">{intl.formatMessage(intlMessages.sessionControlLabel)}</h2>
               <RecordingIndicator
                 amIModerator={amIModerator}
                 currentUserId={currentUserId}
               />
-              {renderPluginItems(centerPluginItems)}
-            </Styled.Center>
-            <Styled.Right>
-              <h2 className="sr-only">{intl.formatMessage(intlMessages.sessionControlLabel)}</h2>
               {renderPluginItems(rightPluginItems)}
               {ConnectionStatusService.isEnabled() ? <ConnectionStatusButton /> : null}
-              {ConnectionStatusService.isEnabled() ? <ConnectionStatus /> : null}
-              {isDirectLeaveButtonEnabled && isMeteorConnected
+              {isDirectLeaveButtonEnabled && isConnected
                 ? <LeaveMeetingButtonContainer amIModerator={amIModerator} /> : null}
               <OptionsDropdownContainer
                 amIModerator={amIModerator}
@@ -426,7 +344,7 @@ class NavBar extends Component {
             </Styled.Right>
           </Styled.Top>
         )}
-        <Styled.Bottom>
+        <Styled.Bottom className="bbb-navbar__bottom">
           <h2 className="sr-only">{intl.formatMessage(intlMessages.speakersListLabel)}</h2>
           {enableTalkingIndicator ? <TalkingIndicator amIModerator={amIModerator} /> : null}
           <TimerIndicatorContainer />

@@ -31,12 +31,18 @@ else
 	echo "Docker image already exists";
 fi
 
+# Mounted read-only into the LibreOffice container by convert-local.sh to save speaker notes;
+# always installed, so an upgrade replaces them
+echo "Installing speaker notes scripts"
+install -d -m 0755 /usr/share/bbb-libreoffice/speaker-notes
+install -m 0644 speaker-notes/speaker-notes.py speaker-notes/convert-with-speaker-notes.sh /usr/share/bbb-libreoffice/speaker-notes/
+chown -R root:root /usr/share/bbb-libreoffice/speaker-notes
+
 FOLDER_CHECK=`[ -d /usr/share/bbb-libreoffice-conversion/ ] && echo 1 || echo 0`
 if [ "$FOLDER_CHECK" = "0" ]; then
 	echo "Install folder doesn't exists, installing"
 	install -Dm755 assets/convert-local.sh /usr/share/bbb-libreoffice-conversion/convert.sh
 	install -Dm755 assets/convert-cool.sh /usr/share/bbb-libreoffice-conversion/convert-cool.sh
-	install -Dm755 assets/etherpad-export.sh /usr/share/bbb-libreoffice-conversion/etherpad-export.sh
 	chown -R root /usr/share/bbb-libreoffice-conversion/
 else
 	echo "Install folder already exists"

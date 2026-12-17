@@ -3,13 +3,20 @@ import Button from '/imports/ui/components/common/button/component';
 import usePresentationSwap from '../../../core/hooks/usePresentationSwap';
 import useMeeting from '/imports/ui/core/hooks/useMeeting';
 import useDeduplicatedSubscription from '/imports/ui/core/hooks/useDeduplicatedSubscription';
-import { CURRENT_PRESENTATION_PAGE_SUBSCRIPTION, CurrentPresentationPagesSubscriptionResponse } from '../../whiteboard/queries';
+import {
+  CURRENT_PRESENTATION_PAGE_SUBSCRIPTION,
+  CurrentPresentationPageSubscriptionResponse,
+} from '/imports/ui/components/whiteboard/queries';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
+import { listItemBgHover } from '/imports/ui/stylesheets/styled-components/palette';
+import deviceInfo from '/imports/utils/deviceInfo';
 
 const SwapPresentationButton = () => {
   const [showScreenShare, swapPresentation] = usePresentationSwap();
 
-  const { data: presentationPageData } = useDeduplicatedSubscription<CurrentPresentationPagesSubscriptionResponse>(
+  const { data: presentationPageData } = useDeduplicatedSubscription<
+    CurrentPresentationPageSubscriptionResponse
+  >(
     CURRENT_PRESENTATION_PAGE_SUBSCRIPTION,
   );
 
@@ -28,7 +35,7 @@ const SwapPresentationButton = () => {
   if (!currentMeeting) return null;
   const { pres_page_curr: presentationPageArray } = (presentationPageData || {});
   const currentPresentationPage = presentationPageArray && presentationPageArray[0];
-  const hasScreenshare = currentMeeting.componentsFlags?.hasScreenshare;
+  const hasScreenshare = currentMeeting?.componentsFlags?.hasScreenshare ?? false;
   if (!hasScreenshare || !currentPresentationPage || !currentUser?.presenter) return null;
   return (
     <Button
@@ -39,7 +46,8 @@ const SwapPresentationButton = () => {
       label={!showScreenShare ? 'Swap to screenshare' : 'Swap to presentation'}
       hideLabel
       circle
-      size="lg"
+      size={deviceInfo.isMobile ? 'md' : 'lg'}
+      hoverColor={listItemBgHover}
     />
   );
 };

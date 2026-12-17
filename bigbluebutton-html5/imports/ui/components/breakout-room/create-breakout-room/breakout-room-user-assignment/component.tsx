@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import { range } from '/imports/utils/array-utils';
+import KEYS from '/imports/utils/keys';
 import Icon from '/imports/ui/components/common/icon/icon-ts/component';
 import Styled from '../styles';
 import Auth from '/imports/ui/services/auth';
-import ManageRoomLabel from '../manage-room-label/component';
+import RoomUserList from './room-user-list/component';
 import { ChildComponentProps } from '../room-managment-state/types';
+import { useDragAndDrop, useRoverNavigation } from '../../hooks';
 
 const intlMessages = defineMessages({
   breakoutRoomTitle: {
@@ -168,6 +170,10 @@ const intlMessages = defineMessages({
     id: 'app.createBreakoutRoom.currentSlideLabel',
     description: 'label for current slide',
   },
+  closeLabel: {
+    id: 'app.dropdown.close',
+    description: 'label for the button to close the user list dropdown',
+  },
 });
 
 const isMe = (intId: string) => intId === Auth.userID;
@@ -186,7 +192,6 @@ const BreakoutRoomUserAssignment: React.FC<ChildComponentProps> = ({
   changeRoomName,
   numberOfRooms,
   setSelectedId,
-  randomlyAssign,
   resetRooms,
   users,
   currentSlidePrefix,
@@ -196,9 +201,12 @@ const BreakoutRoomUserAssignment: React.FC<ChildComponentProps> = ({
   currentPresentation,
   roomPresentations,
   isUpdate,
+  freeJoin,
+  isMobile,
 }) => {
   const intl = useIntl();
   const [sortedRooms, setSortedRooms] = useState(rooms);
+  const [openRoomUserListNumber, setOpenRoomUserListNumber] = useState<null | number>(null);
 
   const sortUsers = (users: User[]) => {
     return [...users].sort((a, b) => {
@@ -225,31 +233,9 @@ const BreakoutRoomUserAssignment: React.FC<ChildComponentProps> = ({
     updateSortedRooms();
   }, [rooms]);
 
-  const dragStart = (ev: React.DragEvent<HTMLParagraphElement>) => {
-    const paragraphElement = ev.target as HTMLParagraphElement;
-    ev.dataTransfer.setData('text', paragraphElement.id);
-    setSelectedId(paragraphElement.id);
-  };
-
-  const dragEnd = () => {
-    setSelectedId('');
-  };
-
-  const allowDrop = (ev: React.DragEvent) => {
-    ev.preventDefault();
-  };
-
-  const drop = (roomNumber: number) => (ev: React.DragEvent) => {
-    if (ev.preventDefault) {
-      ev.preventDefault();
-    }
-
-    const data = ev.dataTransfer.getData('text');
-    const [userId, from] = data.split('-');
-    moveUser(userId, Number(from), roomNumber);
-    setSelectedId('');
-    updateSortedRooms();
-  };
+  const {
+    dragStart, dragEnd, allowDrop, drop,
+  } = useDragAndDrop(moveUser, setSelectedId, updateSortedRooms);
 
   const hasNameDuplicated = (room: number) => {
     const roomName = rooms[room]?.name || '';
@@ -286,7 +272,7 @@ const BreakoutRoomUserAssignment: React.FC<ChildComponentProps> = ({
               <span>{user.name}</span>
               <i>{(isMe(user.userId)) ? ` (${intl.formatMessage(intlMessages.you)})` : ''}</i>
             </span>
-            {room !== 0
+            {room !== 0 && !isMobile
               ? (
                 <span
                   key={`${user.userId}-${room}`}
@@ -294,9 +280,11 @@ const BreakoutRoomUserAssignment: React.FC<ChildComponentProps> = ({
                   className="close"
                   role="button"
                   aria-label={intl.formatMessage(intlMessages.resetUserRoom)}
-                  onKeyDown={() => {
-                    moveUser(user.userId, room, 0);
-                    updateSortedRooms();
+                  onKeyDown={(e) => {
+                    if (e.key === KEYS.ENTER || e.key === KEYS.SPACE) {
+                      moveUser(user.userId, room, 0);
+                      updateSortedRooms();
+                    }
                   }}
                   onClick={() => {
                     moveUser(user.userId, room, 0);
@@ -313,52 +301,42 @@ const BreakoutRoomUserAssignment: React.FC<ChildComponentProps> = ({
     return '';
   };
 
-  const rover = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const element = e.target as HTMLElement;
-    if (element.id.includes('breakoutBox')) {
-      if (e.key === 'Enter' || e.key === 'ArrowDown') {
-        (element.firstChild as HTMLElement).focus();
-      }
+  const rover = useRoverNavigation('roomUserItem', moveUser, numberOfRooms, updateSortedRooms);
+
+  const renderParticipantsNames = (roomNumber: number) => {
+    if (!isMobile) {
+      return roomUserList(roomNumber);
     }
-
-    if (element?.dataset?.test?.includes('roomUserItem')) {
-      const splitted = element.id.split('-');
-      const [userId, StringFrom] = splitted;
-      const from = Number(StringFrom);
-      const maxRooms = numberOfRooms;
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        const nextElement = e.key === 'ArrowDown' ? element.nextSibling : element.previousSibling;
-        if (nextElement) (nextElement as HTMLElement).focus();
-      }
-
-      if (e.key === 'ArrowRight') {
-        const nextRoom = from + 1;
-        if (nextRoom <= maxRooms) {
-          moveUser(userId, from, from + 1);
-          updateSortedRooms();
-        }
-      }
-
-      if (e.key === 'ArrowLeft') {
-        const prevRoom = from - 1;
-        if (prevRoom >= 0) {
-          moveUser(userId, from, from - 1 < 0 ? 0 : from - 1);
-          updateSortedRooms();
-        }
-      }
-    }
+    const isSelectedRoom = roomNumber === openRoomUserListNumber;
+    return (
+      <>
+        <Styled.AddParticipantButton
+          type="button"
+          onClick={() => setOpenRoomUserListNumber(isSelectedRoom ? null : roomNumber)}
+        >
+          <Styled.Icon
+            iconName={isSelectedRoom ? 'close' : 'plus'}
+          />
+          {intl.formatMessage(isSelectedRoom ? intlMessages.closeLabel : intlMessages.addParticipantLabel)}
+        </Styled.AddParticipantButton>
+        {isSelectedRoom ? (
+          <RoomUserList
+            selectedRoom={roomNumber}
+            rooms={rooms}
+            moveUser={moveUser}
+          />
+        ) : (
+          roomUserList(roomNumber)
+        )}
+      </>
+    );
   };
 
   return (
     <>
-      <ManageRoomLabel
-        onAssignReset={() => { resetRooms(0); }}
-        onAssignRandomly={randomlyAssign}
-        numberOfRoomsIsValid={numberOfRooms > 0}
-        leastOneUserIsValid={rooms[0]?.users?.length < users.length}
-      />
+      <Styled.SpanWarn data-test="warningNoUserAssigned" valid={rooms[0]?.users?.length < users.length || freeJoin}>
+        {intl.formatMessage(intlMessages.leastOneWarnBreakout)}
+      </Styled.SpanWarn>
       <Styled.ContentContainer>
         <Styled.Alert valid role="alert">
           <Styled.FreeJoinLabel>
@@ -371,7 +349,6 @@ const BreakoutRoomUserAssignment: React.FC<ChildComponentProps> = ({
             />
           </Styled.FreeJoinLabel>
           <Styled.BreakoutBox
-            hundred
             id="breakoutBox-0"
             onDrop={drop(0)}
             onDragOver={allowDrop}
@@ -380,14 +357,11 @@ const BreakoutRoomUserAssignment: React.FC<ChildComponentProps> = ({
           >
             {roomUserList(0)}
           </Styled.BreakoutBox>
-          <Styled.SpanWarn data-test="warningNoUserAssigned" valid={rooms[0]?.users?.length < users.length}>
-            {intl.formatMessage(intlMessages.leastOneWarnBreakout)}
-          </Styled.SpanWarn>
         </Styled.Alert>
         <Styled.BoxContainer key="rooms-grid-" data-test="roomGrid">
           {
             range(1, numberOfRooms + 1).map((value) => (
-              <div key={`room-${value}`}>
+              <Styled.GridItem key={`room-${value}`}>
                 <Styled.FreeJoinLabel>
                   <Styled.RoomName
                     type="text"
@@ -408,7 +382,7 @@ const BreakoutRoomUserAssignment: React.FC<ChildComponentProps> = ({
                 </Styled.FreeJoinLabel>
                 { presentations.length > 0 && !isUpdate ? (
                   <Styled.BreakoutSlideLabel>
-                    <Styled.InputRooms
+                    <Styled.SlideSelector
                       data-test={`changeSlideBreakoutRoom${value}`}
                       value={getRoomPresentation(value)}
                       onChange={changeRoomPresentation(value)}
@@ -429,18 +403,17 @@ const BreakoutRoomUserAssignment: React.FC<ChildComponentProps> = ({
                           </option>
                         ))
                       }
-                    </Styled.InputRooms>
+                    </Styled.SlideSelector>
                   </Styled.BreakoutSlideLabel>
                 ) : null }
                 <Styled.BreakoutBox
                   id={`breakoutBox-${value}`}
                   onDrop={drop(value)}
                   onDragOver={allowDrop}
-                  hundred={false}
                   tabIndex={0}
                   onKeyDown={rover}
                 >
-                  {roomUserList(value)}
+                  {renderParticipantsNames(value)}
                 </Styled.BreakoutBox>
                 {hasNameDuplicated(value) ? (
                   <Styled.SpanWarn valid>
@@ -452,7 +425,7 @@ const BreakoutRoomUserAssignment: React.FC<ChildComponentProps> = ({
                     {intl.formatMessage(intlMessages.roomNameEmptyIsValid)}
                   </Styled.SpanWarn>
                 ) : null}
-              </div>
+              </Styled.GridItem>
             ))
           }
         </Styled.BoxContainer>

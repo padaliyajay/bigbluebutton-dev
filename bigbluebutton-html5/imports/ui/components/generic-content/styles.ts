@@ -1,7 +1,8 @@
 import styled from 'styled-components';
+import { lgBorderRadius } from '/imports/ui/stylesheets/styled-components/general';
 
 type ContainerProps = {
-  isResizing: boolean;
+  preventInteraction: boolean;
   isMinimized: boolean;
 };
 
@@ -11,7 +12,10 @@ export const Container = styled.div<ContainerProps>`
   background: var(--color-black);
   z-index: 5;
   display: grid;
-  ${({ isResizing }) => isResizing && `
+  overflow: hidden;
+  border-radius: ${lgBorderRadius};
+
+  ${({ preventInteraction }) => preventInteraction && `
     pointer-events: none;
   `}
   ${({ isMinimized }) => isMinimized && `

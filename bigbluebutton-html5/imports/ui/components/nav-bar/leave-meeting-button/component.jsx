@@ -5,6 +5,7 @@ import EndMeetingConfirmationContainer from '/imports/ui/components/end-meeting-
 import BBBMenu from '/imports/ui/components/common/menu/component';
 import Styled from './styles';
 import Session from '/imports/ui/services/storage/in-memory';
+import { ModalRegistration } from '/imports/ui/core/singletons/modalController';
 
 const intlMessages = defineMessages({
   leaveMeetingBtnLabel: {
@@ -22,6 +23,14 @@ const intlMessages = defineMessages({
   leaveSessionDesc: {
     id: 'app.navBar.optionsDropdown.leaveSessionDesc',
     description: 'Describes leave session option',
+  },
+  returnToMainRoomLabel: {
+    id: 'app.navBar.optionsDropdown.returnToMainRoomLabel',
+    description: 'Go back to the main room label',
+  },
+  returnToMainRoomDesc: {
+    id: 'app.navBar.optionsDropdown.returnToMainRoomDesc',
+    description: 'Describes option to return to the main room',
   },
   endMeetingLabel: {
     id: 'app.navBar.optionsDropdown.endMeetingForAllLabel',
@@ -44,32 +53,24 @@ const propTypes = {
   ismobile: PropTypes.bool.isRequired,
   userLeaveMeeting: PropTypes.func.isRequired,
   openLeaveMenu: PropTypes.string,
+  withShortcut: PropTypes.func,
 };
 
 const defaultProps = {
   amIModerator: false,
   isBreakoutRoom: false,
   isDropdownOpen: false,
+  withShortcut: (label) => label,
 };
 
 class LeaveMeetingButton extends PureComponent {
   constructor(props) {
     super(props);
 
-    this.state = {
-      isEndMeetingConfirmationModalOpen: false,
-    };
-
     // Set the logout code to 680 because it's not a real code and can be matched on the other side
     this.LOGOUT_CODE = '680';
 
-    this.setEndMeetingConfirmationModalIsOpen = this
-      .setEndMeetingConfirmationModalIsOpen.bind(this);
     this.leaveSession = this.leaveSession.bind(this);
-  }
-
-  setEndMeetingConfirmationModalIsOpen(value) {
-    this.setState({ isEndMeetingConfirmationModalOpen: value });
   }
 
   leaveSession() {
@@ -91,16 +92,18 @@ class LeaveMeetingButton extends PureComponent {
     this.menuItems = [];
 
     if (allowLogoutSetting && connected) {
-      this.menuItems.push(
-        {
-          key: 'list-item-logout',
-          dataTest: 'directLogoutButton',
-          icon: 'logout',
-          label: intl.formatMessage(intlMessages.leaveSessionLabel),
-          description: intl.formatMessage(intlMessages.leaveSessionDesc),
-          onClick: () => this.leaveSession(),
-        },
-      );
+      this.menuItems.push({
+        key: isBreakoutRoom ? 'list-item-return-main-room' : 'list-item-logout',
+        dataTest: isBreakoutRoom ? 'returnToMainRoomButton' : 'directLogoutButton',
+        icon: isBreakoutRoom ? 'undo' : 'logout',
+        label: intl.formatMessage(isBreakoutRoom
+          ? intlMessages.returnToMainRoomLabel
+          : intlMessages.leaveSessionLabel),
+        description: intl.formatMessage(isBreakoutRoom
+          ? intlMessages.returnToMainRoomDesc
+          : intlMessages.leaveSessionDesc),
+        onClick: () => this.leaveSession(),
+      });
     }
 
     if (allowedToEndMeeting && connected) {
@@ -108,6 +111,7 @@ class LeaveMeetingButton extends PureComponent {
         {
           key: 'list-item-end-meeting',
           dataTest: 'endMeetingButton',
+          className: 'bbb-menu__item--end-meeting',
           icon: 'close',
           label: intl.formatMessage(intlMessages.endMeetingLabel),
           description: intl.formatMessage(intlMessages.endMeetingDesc),
@@ -119,27 +123,6 @@ class LeaveMeetingButton extends PureComponent {
     return this.menuItems;
   }
 
-  // eslint-disable-next-line class-methods-use-this
-  renderModal(
-    isOpen,
-    setIsOpen,
-    priority,
-    Component,
-    otherOptions,
-  ) {
-    return isOpen ? (
-      <Component
-        {...{
-          ...otherOptions,
-          onRequestClose: () => setIsOpen(false),
-          priority,
-          setIsOpen,
-          isOpen,
-        }}
-      />
-    ) : null;
-  }
-
   render() {
     const {
       intl,
@@ -147,36 +130,52 @@ class LeaveMeetingButton extends PureComponent {
       ismobile,
       isRTL,
       openLeaveMenu,
+      connected,
+      withShortcut,
     } = this.props;
 
-    const { isEndMeetingConfirmationModalOpen } = this.state;
+    const enableExitLabel = window?.meetingClientSettings?.public?.layout?.showLeaveSessionLabel;
 
     const customStyles = { top: '1rem' };
 
+    const actions = this.renderMenuItems();
+
+    if (actions.length === 0 && connected) {
+      return null;
+    }
+
+    const isDisabled = actions.length === 0 && !connected;
+
     return (
-      <>
+      <Styled.LeaveButtonWrapper className="bbb-leave-button">
         <BBBMenu
           customStyles={!ismobile ? customStyles : null}
           trigger={(
             <Styled.LeaveButton
               state={isDropdownOpen ? 'open' : 'closed'}
-              ismobile={ismobile.toString()}
+              $isMobile={ismobile}
               accessKey={openLeaveMenu}
               aria-label={intl.formatMessage(intlMessages.leaveMeetingBtnLabel)}
               label={intl.formatMessage(intlMessages.leaveMeetingBtnLabel)}
-              tooltipLabel={intl.formatMessage(intlMessages.leaveMeetingBtnLabel)}
+              tooltipLabel={withShortcut(
+                intl.formatMessage(intlMessages.leaveMeetingBtnLabel),
+                openLeaveMenu,
+              )}
               description={intl.formatMessage(intlMessages.leaveMeetingBtnDesc)}
               data-test="leaveMeetingDropdown"
               icon="logout"
               color="danger"
               size="lg"
-              hideLabel
+              hideLabel={!enableExitLabel}
+              disabled={isDisabled}
               // FIXME: Without onClick react proptypes keep warning
               // even after the DropdownTrigger inject an onClick handler
               onClick={() => null}
             />
           )}
-          actions={this.renderMenuItems()}
+          actions={actions}
+          disabled={isDisabled}
+          overrideMobileStyles
           opts={{
             id: 'app-leave-meeting-menu',
             keepMounted: true,
@@ -188,10 +187,31 @@ class LeaveMeetingButton extends PureComponent {
             transformorigin: { vertical: 'top', horizontal: isRTL ? 'left' : 'right' },
           }}
         />
-        {this.renderModal(isEndMeetingConfirmationModalOpen,
-          this.setEndMeetingConfirmationModalIsOpen,
-          'low', EndMeetingConfirmationContainer)}
-      </>
+        <ModalRegistration id="leaveMeetingMenuModal" priority="low">
+          {({
+            isOpen, open, close,
+          }) => {
+            this.setEndMeetingConfirmationModalIsOpen = (value) => {
+              if (value) open();
+              else close();
+            };
+            if (!isOpen) return null;
+            return (
+              <EndMeetingConfirmationContainer
+                {...{
+                  isOpen,
+                  onRequestClose: () => close(),
+                  setIsOpen: (value) => {
+                    if (value) open();
+                    else close();
+                  },
+                  priority: 'low',
+                }}
+              />
+            );
+          }}
+        </ModalRegistration>
+      </Styled.LeaveButtonWrapper>
     );
   }
 }

@@ -23,6 +23,7 @@ interface ChatMessageHeaderProps {
   deleteTime: Date | null;
   editTime: Date | null;
   role: string;
+  actions?: React.ReactNode;
 }
 
 const ChatMessageHeader: React.FC<ChatMessageHeaderProps> = ({
@@ -33,14 +34,18 @@ const ChatMessageHeader: React.FC<ChatMessageHeaderProps> = ({
   deleteTime,
   editTime,
   role,
+  actions,
 }) => {
   const intl = useIntl();
   if (sameSender) return null;
 
   return (
-    <Styled.HeaderContent role={role}>
+    <Styled.HeaderContent className="bbb-chat-message__header" role={role}>
       <Styled.ChatHeaderText>
-        <Styled.ChatUserName currentlyInMeeting={currentlyInMeeting}>
+        <Styled.ChatUserName
+          className="bbb-chat-message__name"
+          currentlyInMeeting={currentlyInMeeting}
+        >
           {name}
         </Styled.ChatUserName>
         {
@@ -50,9 +55,14 @@ const ChatMessageHeader: React.FC<ChatMessageHeaderProps> = ({
             </Styled.ChatUserOffline>
           )
         }
-        <Styled.Center />
+        {actions && (
+          <Styled.HeaderActions>
+            {actions}
+          </Styled.HeaderActions>
+        )}
+        <Styled.Center className="bbb-chat-message__header-spacer" />
         {!deleteTime && editTime && (
-          <Tooltip title={intl.formatTime(editTime, { hour12: false })}>
+          <Tooltip title={intl.formatTime(editTime)}>
             <Styled.EditLabel data-test="chatMessageEditedLabel">
               <Icon iconName="pen_tool" />
               <span>{intl.formatMessage(intlMessages.edited)}</span>
@@ -64,8 +74,8 @@ const ChatMessageHeader: React.FC<ChatMessageHeaderProps> = ({
             <Icon iconName="delete" />
           </Styled.EditLabel>
         )}
-        <Styled.ChatTime>
-          <FormattedTime value={dateTime} hour12={false} />
+        <Styled.ChatTime className="bbb-chat-message__time">
+          <FormattedTime value={dateTime} />
         </Styled.ChatTime>
       </Styled.ChatHeaderText>
     </Styled.HeaderContent>

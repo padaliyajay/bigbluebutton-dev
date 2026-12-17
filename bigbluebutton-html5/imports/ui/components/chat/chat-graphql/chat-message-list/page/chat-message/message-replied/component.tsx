@@ -2,11 +2,18 @@ import React from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import Styled, { DeleteMessage } from './styles';
 import { ChatEvents } from '/imports/ui/core/enums/chat';
-import { messageToQuoteMarkdown } from '/imports/ui/components/chat/chat-graphql/service';
+import { getFirstVisibleLineHtml } from '/imports/ui/components/chat/chat-graphql/service';
+import VisuallyHiddenStyles from '/imports/ui/components/common/visually-hidden/styles';
+
+const { VisuallyHidden } = VisuallyHiddenStyles;
 
 const intlMessages = defineMessages({
   deleteMessage: {
     id: 'app.chat.deleteMessage',
+    description: '',
+  },
+  inReplyTo: {
+    id: 'app.chat.reply.inReplyTo',
     description: '',
   },
 });
@@ -15,11 +22,12 @@ interface MessageRepliedProps {
   message: string;
   sequence: number;
   deletedByUser: string | null;
+  userName: string;
 }
 
 const ChatMessageReplied: React.FC<MessageRepliedProps> = (props) => {
   const {
-    message, sequence, deletedByUser,
+    message, sequence, deletedByUser, userName,
   } = props;
 
   const intl = useIntl();
@@ -41,15 +49,15 @@ const ChatMessageReplied: React.FC<MessageRepliedProps> = (props) => {
         );
       }}
     >
+      <VisuallyHidden>
+        {intl.formatMessage(intlMessages.inReplyTo, { userName })}
+      </VisuallyHidden>
       {!deletedByUser && (
         <Styled.Message>
-          <Styled.Markdown
-            linkTarget="_blank"
-            allowedElements={window.meetingClientSettings.public.chat.allowedElements}
-            unwrapDisallowed
-          >
-            {messageToQuoteMarkdown(message)}
-          </Styled.Markdown>
+          <Styled.HtmlContent
+            // eslint-disable-next-line react/no-danger
+            dangerouslySetInnerHTML={{ __html: getFirstVisibleLineHtml(message) }}
+          />
         </Styled.Message>
       )}
       {deletedByUser && (

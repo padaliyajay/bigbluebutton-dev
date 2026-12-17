@@ -11,7 +11,8 @@ export interface Message {
     name: string;
   } | null;
   meetingId: string;
-  message: string;
+  message: string | null;
+  messageAsHtml: string | null;
   messageType: string;
   messageId: string;
   senderId: string;
@@ -29,6 +30,7 @@ export interface Message {
     } | null;
     messageSequence: number;
     message: string | null;
+    messageAsHtml: string | null;
     chatEmphasizedText: boolean;
     user: {
       name: string;

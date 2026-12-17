@@ -1,6 +1,8 @@
 import {Text, Tspan} from '@svgdotjs/svg.js';
 import {Shape} from './Shape.js';
 
+const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
+
 /**
  * Draws the text shape on the SVG canvas, aligning and styling it
  * based on the provided properties.
@@ -25,6 +27,7 @@ export class TextShape extends Shape {
     this.align = this.props?.align;
     this.w = this.props?.w;
     this.h = this.props?.h;
+    this.autoSize = this.props?.autoSize;
     this.fontSize = Shape.determineFontSize(this.size);
     this.fontFamily = Shape.determineFontFromFamily(this.props?.font);
   }
@@ -34,15 +37,15 @@ export class TextShape extends Shape {
    * Overrides the placeholder draw method in the Shape base class.
    * @override
    * @method draw
-   * @return {G} An SVG group element containing the text.
+   * @return {Promise<G>} An SVG group element containing the text.
    */
-  draw() {
+  async draw() {
     const x = Shape.alignHorizontally(this.align, this.w);
     const y = 0;
 
     const textGroup = this.shapeGroup;
     const textElement = new Text()
-        .attr({'xml:space': 'preserve'})
+        .attr('xml:space', 'preserve', XML_NAMESPACE)
         .move(x, y)
         .font({
           'family': this.fontFamily,
@@ -52,14 +55,18 @@ export class TextShape extends Shape {
         })
         .fill(this.shapeColor);
 
-    const lines = this.wrapText(this.text ?? '', this.w ?? 200);
+    const effectiveWidth = (this.autoSize || !this.w) ?
+      Number.MAX_SAFE_INTEGER :
+      this.w;
+    const lines = await this.wrapText(this.text ?? '', effectiveWidth);
+    const lineHeight = this.fontSize * 1.35;
 
     lines.forEach((line, idx) => {
       const tspan = new Tspan()
           .text(line)
           .attr({
             x,
-            dy: idx === 0 ? 0 : this.fontSize,
+            dy: idx === 0 ? lineHeight / 2 : lineHeight,
           });
 
       textElement.add(tspan);

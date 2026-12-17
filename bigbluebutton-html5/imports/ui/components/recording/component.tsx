@@ -1,6 +1,11 @@
 import React from 'react';
 import { defineMessages, useIntl } from 'react-intl';
-import ConfirmationModal from '/imports/ui/components/common/modal/confirmation/component';
+import { notify } from '/imports/ui/services/notification';
+import { toast } from 'react-toastify';
+import { v4 as uuid } from 'uuid';
+import SvgIcon from '/imports/ui/components/common/icon-svg/component';
+import Icon from '/imports/ui/components/common/icon/component';
+import Styled from './styles';
 
 const intlMessages = defineMessages({
   startTitle: {
@@ -23,83 +28,129 @@ const intlMessages = defineMessages({
     id: 'app.recording.stopDescription',
     description: 'stop recording description',
   },
-  loadingTitle: {
-    id: 'app.recording.loadingTitle',
-    description: 'recording data is loading',
+  recordButtonLabel: {
+    id: 'app.recording.recordButton',
+    description: 'record button label',
   },
-  loadingDescription: {
-    id: 'app.recording.loadingDescription',
-    description: 'recording data is loading',
+  stopButtonLabel: {
+    id: 'app.recording.stopButton',
+    description: 'stop button label',
   },
-  errorTitle: {
-    id: 'app.recording.errorTitle',
-    description: 'recording data error',
-  },
-  errorDescription: {
-    id: 'app.recording.errorDescription',
-    description: 'recording data error',
-  },
-  cancelLabel: {
+  cancelButtonLabel: {
     id: 'app.recording.cancelLabel',
     description: 'cancel button label',
   },
 });
 
 interface RecordingComponentProps {
-  connected: boolean;
-  isOpen: boolean;
-  recordingStatus: boolean,
-  priority: string;
-  recordingTime: number,
+  recordingStatus: boolean;
+  recordingTime: number;
+  toggleRecording: () => void;
   onRequestClose: () => void;
-  toggleRecording: () => void,
-  setIsOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
-const RecordingComponent: React.FC<RecordingComponentProps> = (props) => {
-  const {
-    connected,
-    isOpen,
-    recordingStatus,
-    recordingTime,
-    priority,
-    onRequestClose,
-    toggleRecording,
-    setIsOpen,
-  } = props;
-
+const RecordingComponent: React.FC<RecordingComponentProps> = ({
+  recordingStatus, recordingTime, toggleRecording, onRequestClose,
+}) => {
   const intl = useIntl();
+  const [recordingToastId] = React.useState(() => `recording-confirmation-${uuid()}`);
 
-  let title;
-  let description;
-  let cancelButtonLabel;
+  const isResuming = recordingTime > 0 && !recordingStatus;
+  let notificationTitleMessage = intlMessages.startTitle;
 
   if (recordingStatus) {
-    description = intl.formatMessage(intlMessages.stopDescription);
-    title = intl.formatMessage(intlMessages.stopTitle);
-  } else {
-    description = intl.formatMessage(intlMessages.startDescription);
-    title = recordingTime > 0
-      ? intl.formatMessage(intlMessages.resumeTitle)
-      : intl.formatMessage(intlMessages.startTitle);
+    notificationTitleMessage = intlMessages.stopTitle;
+  } else if (isResuming) {
+    notificationTitleMessage = intlMessages.resumeTitle;
   }
 
-  return (
-    <ConfirmationModal
-      intl={intl}
-      onConfirm={toggleRecording}
-      title={title}
-      description={description}
-      disableConfirmButton={!connected}
-      cancelButtonLabel={cancelButtonLabel}
-      {...{
-        isOpen,
-        onRequestClose,
-        priority,
-        setIsOpen,
-      }}
-    />
+  const notificationTitle = intl.formatMessage(notificationTitleMessage);
+  const notificationDescription = intl.formatMessage(
+    recordingStatus ? intlMessages.stopDescription : intlMessages.startDescription,
   );
+  const cancelButtonLabel = intl.formatMessage(intlMessages.cancelButtonLabel);
+  const confirmationButtonLabel = intl.formatMessage(
+    recordingStatus ? intlMessages.stopButtonLabel : intlMessages.recordButtonLabel,
+  );
+
+  const dismissRecordingToast = React.useCallback(() => {
+    toast.dismiss(recordingToastId);
+  }, [recordingToastId]);
+
+  const handleCancel = React.useCallback(() => {
+    dismissRecordingToast();
+    onRequestClose();
+  }, [dismissRecordingToast, onRequestClose]);
+
+  const handleConfirm = React.useCallback(() => {
+    dismissRecordingToast();
+    toggleRecording();
+  }, [dismissRecordingToast, toggleRecording]);
+
+  React.useEffect(() => {
+    notify(
+      <div>
+        <Styled.TitleText>{notificationTitle}</Styled.TitleText>
+        <Styled.DescriptionText>{notificationDescription}</Styled.DescriptionText>
+      </div>,
+      'default',
+      false,
+      {
+        autoClose: false,
+        closeButton: false,
+        closeOnClick: false,
+        // Only its buttons may close it: a swipe would skip onRequestClose and
+        // leave the recording button held open.
+        draggable: false,
+        disablePointer: true,
+        toastId: recordingToastId,
+      },
+      (
+        <Styled.NotificationContent>
+          <Styled.NotificationActions>
+            <Styled.CancelButton
+              data-test="cancelRecordingButton"
+              onClick={handleCancel}
+            >
+              {cancelButtonLabel}
+            </Styled.CancelButton>
+            <Styled.ConfirmationButton
+              data-test="confirmRecordingButton"
+              onClick={handleConfirm}
+            >
+              <Styled.SvgCapsule>
+                {recordingStatus ? (
+                  <Icon iconName="pause" />
+                ) : (
+                  <SvgIcon iconName="recording" />
+                )}
+              </Styled.SvgCapsule>
+              {confirmationButtonLabel}
+            </Styled.ConfirmationButton>
+          </Styled.NotificationActions>
+        </Styled.NotificationContent>
+      ),
+      false,
+      false,
+    );
+  }, [
+    cancelButtonLabel,
+    confirmationButtonLabel,
+    handleCancel,
+    handleConfirm,
+    notificationDescription,
+    notificationTitle,
+    recordingStatus,
+    recordingToastId,
+  ]);
+
+  React.useEffect(() => {
+    return () => {
+      dismissRecordingToast();
+    };
+  }, [dismissRecordingToast]);
+
+  return null;
 };
 
 export default RecordingComponent;

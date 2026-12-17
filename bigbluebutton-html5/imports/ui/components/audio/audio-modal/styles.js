@@ -1,6 +1,5 @@
 import styled, { css, keyframes } from 'styled-components';
 import Button from '/imports/ui/components/common/button/component';
-import ModalSimple from '/imports/ui/components/common/modal/simple/component';
 import { smallOnly } from '/imports/ui/stylesheets/styled-components/breakpoints';
 import { colorPrimary } from '/imports/ui/stylesheets/styled-components/palette';
 import {
@@ -35,6 +34,13 @@ const AudioModalButton = styled(Button)`
     }
   }
 
+  // The unmute and listen glyphs have matching ink heights, but the unmute glyph sits slightly
+  // higher in its em box. Move only this instance down so both icons occupy the same vertical band.
+  // The em-based offset scales with the desktop and mobile font sizes.
+  & span:first-child i.icon-bbb-unmute {
+    transform: translateY(0.025em);
+  }
+
   // When hovering over a button of class audioBtn, change the border colour of first span-child
   &:hover span:first-child,
   &:focus span:first-child {
@@ -60,8 +66,12 @@ const AudioDial = styled(Button)`
 `;
 
 const Connecting = styled.div`
-  margin-top: auto;
-  margin-bottom: auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding-bottom: 3rem;
   font-size: 2rem;
   text-align: center;
 `;
@@ -96,11 +106,6 @@ const ConnectingAnimation = styled.span`
       animation: ${ellipsis} steps(4, end) 900ms infinite;
     `}
   }
-`;
-
-const AudioModal = styled(ModalSimple)`
-  padding: 1rem;
-  min-height: 20rem;
 `;
 
 const BrowserWarning = styled.p`
@@ -138,7 +143,7 @@ const Content = styled.div`
   }
 
   button:only-child {
-    margin: inherit 0 inherit inherit;
+    margin: 0 !important;
 
     [dir="rtl"] & {
       margin: inherit inherit inherit 0 !important;
@@ -146,28 +151,20 @@ const Content = styled.div`
   }
 `;
 
-const Background = styled.span`
-  ${({ isBlurred }) => isBlurred
-    && css`
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    backdrop-filter: blur(10px);
-    z-index: 998;
-    `}
-`;
+// Blurs the meeting behind the audio modal opened on join. Applied to the
+// modal's own overlay so it always sits beneath the modal content.
+const autoJoinOverlayStyle = {
+  backdropFilter: 'blur(10px)',
+};
 
 export default {
   AudioOptions,
   AudioModalButton,
   AudioDial,
-  Background,
+  autoJoinOverlayStyle,
   Connecting,
   ConnectingAnimation,
   ConnectingSubtext,
-  AudioModal,
   BrowserWarning,
   Content,
 };

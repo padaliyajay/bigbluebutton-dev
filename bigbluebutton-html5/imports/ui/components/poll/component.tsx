@@ -3,27 +3,31 @@ import React, {
 } from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
-import Header from '/imports/ui/components/common/control-header/component';
-import { useMutation } from '@apollo/client';
+import { BBBToggle } from '@bigbluebutton/bbb-ui-components-react/Toggle';
+import { BBButton } from '@bigbluebutton/bbb-ui-components-react/Button';
 import { Input } from '../layout/layoutTypes';
 import { layoutDispatch, layoutSelectInput } from '../layout/context';
 import { addAlert } from '../screenreader-alert/service';
 import { PANELS, ACTIONS } from '../layout/enums';
 import useMeeting from '/imports/ui/core/hooks/useMeeting';
-import { POLL_CANCEL } from './mutations';
+import { GetHasCurrentPresentationResponse, getHasCurrentPresentation } from './queries';
 import {
   getSplittedQuestionAndOptions,
   pollTypes,
   pollTypesKeys,
   validateInput,
 } from './service';
-import Toggle from '/imports/ui/components/common/switch/component';
+import PanelHeader from '/imports/ui/components/common/panel-header/component';
+import usePanelClose from '/imports/ui/components/common/panel-header/usePanelClose';
+import StartPollButton from './components/StartPollButton';
 import Styled from './styles';
 import ResponseChoices from './components/ResponseChoices';
 import ResponseTypes from './components/ResponseTypes';
 import PollQuestionArea from './components/PollQuestionArea';
 import LiveResultContainer from './components/LiveResult';
+import LiveResultActions from './components/LiveResultActions';
 import Session from '/imports/ui/services/storage/in-memory';
+import useDeduplicatedSubscription from '../../core/hooks/useDeduplicatedSubscription';
 import SessionStorage from '/imports/ui/services/storage/session';
 import { useStorageKey } from '../../services/storage/hooks';
 import QuizAndPollTabSelector from './components/QuizAndPollTabSelector';
@@ -34,14 +38,6 @@ const intlMessages = defineMessages({
   pollPaneTitle: {
     id: 'app.poll.pollPaneTitle',
     description: 'heading label for the poll menu',
-  },
-  closeLabel: {
-    id: 'app.poll.closeLabel',
-    description: 'label for poll pane close button',
-  },
-  hidePollDesc: {
-    id: 'app.poll.hidePollDesc',
-    description: 'aria label description for hide poll button',
   },
   quickPollInstruction: {
     id: 'app.poll.quickPollInstruction',
@@ -207,14 +203,6 @@ const intlMessages = defineMessages({
     id: 'app.poll.deleteRespDesc',
     description: '',
   },
-  on: {
-    id: 'app.switch.onLabel',
-    description: 'label for toggle switch on state',
-  },
-  off: {
-    id: 'app.switch.offLabel',
-    description: 'label for toggle switch off state',
-  },
   removePollOpt: {
     id: 'app.poll.removePollOpt',
     description: 'screen reader alert for removed poll option',
@@ -227,25 +215,23 @@ const intlMessages = defineMessages({
     id: 'app.polling.pollQuestionTitle',
     description: 'polling question header',
   },
+  cancelLabel: {
+    id: 'app.poll.cancelLabel',
+    description: 'label for the button that dismisses poll creation',
+  },
 });
 
 interface PollCreationPanelProps {
-  layoutContextDispatch: (action: {
-    type: string;
-    value: string | boolean;
-  }) => void;
   hasPoll: boolean;
 }
 
 const PollCreationPanel: React.FC<PollCreationPanelProps> = ({
-  layoutContextDispatch,
   hasPoll,
 }) => {
   const POLL_SETTINGS = window.meetingClientSettings.public.poll;
   const isQuizEnabled = useIsQuizEnabled();
   const ALLOW_CUSTOM_INPUT = POLL_SETTINGS.allowCustomResponseInput;
   const MAX_CUSTOM_FIELDS = POLL_SETTINGS.maxCustom;
-  const [stopPoll] = useMutation(POLL_CANCEL);
 
   const intl = useIntl();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -264,6 +250,32 @@ const PollCreationPanel: React.FC<PollCreationPanelProps> = ({
     text: string;
     index: number;
   }>({ text: '', index: -1 });
+
+  const { closePanel } = usePanelClose(PANELS.POLL);
+  // Set by the Cancel action so the unmount effect below knows not to persist the draft.
+  const discardedRef = useRef(false);
+
+  const discardPoll = useCallback(() => {
+    // "Cancel" promises to throw the draft away; without this the unmount effect would
+    // persist it to pollSavedState and the panel would restore it on the next open.
+    discardedRef.current = true;
+    SessionStorage.removeItem('pollSavedState');
+    Session.setItem('pollInitiated', false);
+    closePanel();
+  }, [closePanel]);
+
+  const resetPollForm = useCallback(() => {
+    const newType = customInput ? pollTypes.Custom : '';
+    setType(newType);
+    setOptList([]);
+    setQuestion('');
+    setQuestionAndOptions('');
+    setCorrectAnswer({ text: '', index: -1 });
+    setIsQuiz(false);
+    setCustomInput(false);
+    setSecretPoll(false);
+    setMultipleResponse(false);
+  }, [customInput]);
 
   const quickPollVariables = useStorageKey('quickPollVariables') as {
     multipleResponse: boolean;
@@ -305,13 +317,13 @@ const PollCreationPanel: React.FC<PollCreationPanelProps> = ({
           : pollType,
       );
       setIsQuiz(isQuiz);
-      setCorrectAnswer({
-        text: correctAnswer ?? '',
-        index: answers.indexOf(correctAnswer) ?? -1,
-      });
       if (answers.length) {
         // @ts-ignore
         setOptList(answers.map((answer) => ({ key: pollTypesKeys[answer] ?? answer, val: answer })));
+        setCorrectAnswer({
+          text: correctAnswer ?? '',
+          index: answers.indexOf(correctAnswer) ?? -1,
+        });
         return;
       }
 
@@ -331,7 +343,7 @@ const PollCreationPanel: React.FC<PollCreationPanelProps> = ({
 
       switch (pollType) {
         case pollTypes.TrueFalse: {
-          setOptList([
+          const pattern = [
             {
               key: pollTypesKeys.true,
               val: intl.formatMessage(intlMessages.true),
@@ -340,11 +352,16 @@ const PollCreationPanel: React.FC<PollCreationPanelProps> = ({
               key: pollTypesKeys.false,
               val: intl.formatMessage(intlMessages.false),
             },
-          ]);
+          ];
+          setCorrectAnswer({
+            text: correctAnswer ?? '',
+            index: pattern.findIndex((o) => o.val === correctAnswer) ?? -1,
+          });
+          setOptList(pattern);
           break;
         }
         case pollTypes.YesNo: {
-          setOptList([
+          const pattern = [
             {
               key: pollTypesKeys.yes,
               val: intl.formatMessage(intlMessages.yes),
@@ -353,11 +370,16 @@ const PollCreationPanel: React.FC<PollCreationPanelProps> = ({
               key: pollTypesKeys.no,
               val: intl.formatMessage(intlMessages.no),
             },
-          ]);
+          ];
+          setCorrectAnswer({
+            text: correctAnswer ?? '',
+            index: pattern.findIndex((o) => o.val === correctAnswer) ?? -1,
+          });
+          setOptList(pattern);
           break;
         }
         case pollTypes.YesNoAbstention: {
-          setOptList([
+          const pattern = [
             {
               key: pollTypesKeys.yes,
               val: intl.formatMessage(intlMessages.yes),
@@ -370,7 +392,12 @@ const PollCreationPanel: React.FC<PollCreationPanelProps> = ({
               key: pollTypesKeys.abstention,
               val: intl.formatMessage(intlMessages.abstention),
             },
-          ]);
+          ];
+          setCorrectAnswer({
+            text: correctAnswer ?? '',
+            index: pattern.findIndex((o) => o.val === correctAnswer) ?? -1,
+          });
+          setOptList(pattern);
           break;
         }
         default: {
@@ -404,6 +431,7 @@ const PollCreationPanel: React.FC<PollCreationPanelProps> = ({
   ]);
 
   useEffect(() => () => {
+    if (discardedRef.current) return;
     SessionStorage.setItem('pollSavedState', getPollCurrentState());
   }, [getPollCurrentState]);
 
@@ -450,7 +478,12 @@ const PollCreationPanel: React.FC<PollCreationPanelProps> = ({
       setType(type);
       setWarning(warning);
       setIsQuiz(isQuiz);
-      setCorrectAnswer(correctAnswer);
+      setCorrectAnswer({
+        text: correctAnswer.text,
+        index: correctAnswer.index === -1
+          ? optList.findIndex((o) => o.val === correctAnswer.text)
+          : correctAnswer.index,
+      });
     }
   }, []);
 
@@ -573,6 +606,22 @@ const PollCreationPanel: React.FC<PollCreationPanelProps> = ({
     setSecretPoll(toggledValue);
   };
 
+  // Switching input modes starts a fresh draft. The custom textarea replaces the response
+  // type inputs, so anything picked before it was turned on is no longer visible - and the
+  // footer's start button is always mounted now, so leaving those values in state let a
+  // poll start from an empty textarea with the previous type's options.
+  const handleCustomInputToggle = () => {
+    const enabled = !customInput;
+    setCustomInput(enabled);
+    setType(enabled ? pollTypes.Custom : '');
+    setOptList([]);
+    setQuestionAndOptions('');
+    setCorrectAnswer({ text: '', index: -1 });
+    setMultipleResponse(false);
+    setError(null);
+    setWarning(null);
+  };
+
   const handlePollLetterOptions = () => {
     if (optList.length === 0) {
       setType(pollTypes.Letter);
@@ -650,33 +699,12 @@ const PollCreationPanel: React.FC<PollCreationPanelProps> = ({
         {
           ALLOW_CUSTOM_INPUT && (
             <Styled.CustomInputRow>
-              <Styled.CustomInputHeadingCol aria-hidden="true">
-                <Styled.CustomInputHeading>
-                  {intl.formatMessage(intlMessages.customInputToggleLabel)}
-                </Styled.CustomInputHeading>
-              </Styled.CustomInputHeadingCol>
-              <Styled.CustomInputToggleCol>
-                <Styled.Toggle>
-                  <Styled.ToggleLabel>
-                    {customInput
-                      ? intl.formatMessage(intlMessages.on)
-                      : intl.formatMessage(intlMessages.off)}
-                  </Styled.ToggleLabel>
-                  <Toggle
-                  // @ts-ignore - JS component wrapped by intl
-                    icons={false}
-                    checked={customInput}
-                    onChange={() => {
-                      const newType = !customInput ? pollTypes.Custom : '';
-                      setType(newType);
-                      setCustomInput(!customInput);
-                    }}
-                    ariaLabel={intl.formatMessage(intlMessages.customInputToggleLabel)}
-                    showToggleLabel={false}
-                    data-test="autoOptioningPollBtn"
-                  />
-                </Styled.Toggle>
-              </Styled.CustomInputToggleCol>
+              <BBBToggle
+                checked={customInput}
+                onChange={handleCustomInputToggle}
+                label={intl.formatMessage(intlMessages.customInputToggleLabel)}
+                slotProps={{ input: { 'data-test': 'autoOptioningPollBtn' } as React.InputHTMLAttributes<HTMLInputElement> }}
+              />
             </Styled.CustomInputRow>
           )
         }
@@ -705,6 +733,7 @@ const PollCreationPanel: React.FC<PollCreationPanelProps> = ({
           setType={setType}
           isQuiz={isQuiz}
           setCorrectAnswer={setCorrectAnswer}
+          setMultipleResponse={setMultipleResponse}
         />
         <ResponseChoices
           type={type}
@@ -714,19 +743,6 @@ const PollCreationPanel: React.FC<PollCreationPanelProps> = ({
           handleAddOption={handleAddOption}
           secretPoll={secretPoll}
           question={question}
-          setError={setError}
-          setIsPolling={() => {
-            const newType = customInput ? pollTypes.Custom : '';
-            setType(newType);
-            setOptList([]);
-            setQuestion('');
-            setQuestionAndOptions('');
-            setCorrectAnswer({ text: '', index: -1 });
-            setIsQuiz(false);
-            setCustomInput(false);
-            setSecretPoll(false);
-            setMultipleResponse(false);
-          }}
           handleToggle={handleToggle}
           error={error}
           handleInputChange={handleInputChange}
@@ -742,51 +758,49 @@ const PollCreationPanel: React.FC<PollCreationPanelProps> = ({
   };
 
   return (
-    <div>
-      <Header
-        data-test="pollPaneTitle"
-        bottomless
-        leftButtonProps={{
-          'aria-label': intl.formatMessage(intlMessages.hidePollDesc),
-          'data-test': 'hidePollDesc',
-          label: intl.formatMessage(intlMessages.pollPaneTitle),
-          onClick: () => {
-            layoutContextDispatch({
-              type: ACTIONS.SET_SIDEBAR_CONTENT_IS_OPEN,
-              value: false,
-            });
-            layoutContextDispatch({
-              type: ACTIONS.SET_SIDEBAR_CONTENT_PANEL,
-              value: PANELS.NONE,
-            });
-          },
-        }}
-        rightButtonProps={{
-          'aria-label': `${intl.formatMessage(intlMessages.closeLabel)} ${intl.formatMessage(intlMessages.pollPaneTitle)}`,
-          'data-test': 'closePolling',
-          icon: 'close',
-          label: intl.formatMessage(intlMessages.closeLabel),
-          onClick: () => {
-            if (hasPoll) stopPoll();
-            layoutContextDispatch({
-              type: ACTIONS.SET_SIDEBAR_CONTENT_IS_OPEN,
-              value: false,
-            });
-            layoutContextDispatch({
-              type: ACTIONS.SET_SIDEBAR_CONTENT_PANEL,
-              value: PANELS.NONE,
-            });
-            Session.setItem('forcePollOpen', false);
-            Session.setItem('pollInitiated', false);
-          },
-        }}
-        customRightButton={null}
+    <>
+      <PanelHeader
+        panelId={PANELS.POLL}
+        title={intl.formatMessage(intlMessages.pollPaneTitle)}
+        dataTest="pollPaneTitle"
+        closeButtonDataTest="minimizePolling"
       />
-      {pollOptions()}
-      <span className="sr-only" id="poll-config-button">{intl.formatMessage(intlMessages.showRespDesc)}</span>
-      <span className="sr-only" id="add-item-button">{intl.formatMessage(intlMessages.addRespDesc)}</span>
-      <span className="sr-only" id="start-poll-button">{intl.formatMessage(intlMessages.startPollDesc)}</span>
-    </div>
+      <Styled.Separator />
+      <Styled.ContentWrapper
+        id="scroll-box"
+      >
+        {pollOptions()}
+        <span className="sr-only" id="poll-config-button">{intl.formatMessage(intlMessages.showRespDesc)}</span>
+        <span className="sr-only" id="add-item-button">{intl.formatMessage(intlMessages.addRespDesc)}</span>
+        <span className="sr-only" id="start-poll-button">{intl.formatMessage(intlMessages.startPollDesc)}</span>
+      </Styled.ContentWrapper>
+      <Styled.PollFooter>
+        {hasPoll ? <LiveResultActions /> : (
+          <Styled.PollActionsRow>
+            <BBButton
+              className="bbb-action-button bbb-action-button--secondary"
+              dataTest="cancelPollCreation"
+              fullWidth
+              label={intl.formatMessage(intlMessages.cancelLabel)}
+              variant="secondary"
+              color="default"
+              onClick={discardPoll}
+            />
+            <StartPollButton
+              question={question}
+              multipleResponse={multipleResponse}
+              optList={optList}
+              type={type}
+              secretPoll={secretPoll}
+              setError={setError}
+              setIsPolling={resetPollForm}
+              isQuiz={isQuiz}
+              correctAnswer={correctAnswer}
+            />
+          </Styled.PollActionsRow>
+        )}
+      </Styled.PollFooter>
+    </>
   );
 };
 
@@ -812,8 +826,14 @@ const PollCreationPanelContainer: React.FC = () => {
     };
   });
 
+  const {
+    data: getHasCurrentPresentationData,
+    loading: getHasCurrentPresentationLoading,
+  } = useDeduplicatedSubscription<GetHasCurrentPresentationResponse>(getHasCurrentPresentation);
+
   if (currentUserLoading || !currentUser) return null;
   if (currentMeetingLoading || !currentMeeting) return null;
+  if (getHasCurrentPresentationLoading || !getHasCurrentPresentationData) return null;
 
   if (!currentUser.presenter && sidebarContentPanel === PANELS.POLL) {
     layoutContextDispatch({
@@ -828,8 +848,7 @@ const PollCreationPanelContainer: React.FC = () => {
 
   return (
     <PollCreationPanel
-      layoutContextDispatch={layoutContextDispatch}
-      hasPoll={currentMeeting.componentsFlags?.hasPoll ?? false}
+      hasPoll={currentMeeting?.componentsFlags?.hasPoll ?? false}
     />
   );
 };

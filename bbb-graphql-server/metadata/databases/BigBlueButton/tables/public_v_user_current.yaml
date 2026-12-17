@@ -41,12 +41,13 @@ object_relationships:
     using:
       manual_configuration:
         column_mapping:
+          meetingId: meetingId
           userId: userId
         insertion_order: null
         remote_table:
-          name: v_user_breakoutRoom
+          name: v_user_current_breakoutRoom_lastJoinedRoom
           schema: public
-  - name: livekit
+  - name: lastBreakoutRoomAssigned
     using:
       manual_configuration:
         column_mapping:
@@ -54,7 +55,7 @@ object_relationships:
           userId: userId
         insertion_order: null
         remote_table:
-          name: v_user_livekit
+          name: v_user_current_breakoutRoom_lastAssignedRoom
           schema: public
   - name: meeting
     using:
@@ -74,16 +75,6 @@ object_relationships:
         insertion_order: null
         remote_table:
           name: v_user_session_current
-          schema: public
-  - name: sharedNotesSession
-    using:
-      manual_configuration:
-        column_mapping:
-          meetingId: meetingId
-          userId: userId
-        insertion_order: null
-        remote_table:
-          name: v_sharedNotes_session
           schema: public
   - name: transcriptionError
     using:
@@ -150,7 +141,7 @@ array_relationships:
     using:
       manual_configuration:
         column_mapping:
-          meetingId: parentMeetingId
+          meetingId: meetingId
         insertion_order: null
         remote_table:
           name: v_breakoutRoom
@@ -163,7 +154,7 @@ array_relationships:
           userId: userId
         insertion_order: null
         remote_table:
-          name: v_user_camera
+          name: v_user_current_camera
           schema: public
   - name: chats
     using:
@@ -175,7 +166,7 @@ array_relationships:
         remote_table:
           name: v_chat
           schema: public
-  - name: presPagesWritable
+  - name: livekitRooms
     using:
       manual_configuration:
         column_mapping:
@@ -183,7 +174,7 @@ array_relationships:
           userId: userId
         insertion_order: null
         remote_table:
-          name: v_pres_page_writers
+          name: v_user_livekit_room
           schema: public
 select_permissions:
   - role: bbb_client
@@ -209,13 +200,17 @@ select_permissions:
         - extId
         - guest
         - guestStatus
-        - hasDrawPermissionOnCurrentPage
+        - whiteboardWriteAccess
         - inactivityWarningDisplay
         - inactivityWarningTimeoutSecs
+        - requestedUnmuteByMod
+        - requestedPresenter
+        - bot
         - isDialIn
         - isModerator
         - currentlyInMeeting
         - isRunningEchoTest
+        - isSharingCamera
         - joinErrorCode
         - joinErrorMessage
         - joined
@@ -226,6 +221,7 @@ select_permissions:
         - nameSortable
         - firstName
         - firstNameSortable
+        - lastFloorTime
         - lastName
         - lastNameSortable
         - pinned
@@ -267,15 +263,17 @@ select_permissions:
         - firstNameSortable
         - guest
         - guestStatus
-        - hasDrawPermissionOnCurrentPage
+        - whiteboardWriteAccess
         - inactivityWarningDisplay
         - inactivityWarningTimeoutSecs
         - isDialIn
         - isModerator
         - isRunningEchoTest
+        - isSharingCamera
         - joinErrorCode
         - joinErrorMessage
         - joined
+        - lastFloorTime
         - lastName
         - lastNameSortable
         - locked
@@ -285,15 +283,19 @@ select_permissions:
         - name
         - nameSortable
         - pinned
+        - pinnedTime
         - presenter
         - raiseHand
         - reactionEmoji
         - registeredAt
         - registeredOn
+        - requestedUnmuteByMod
+        - requestedPresenter
         - role
         - speechLocale
         - userId
         - webcamBackground
+        - bot
       filter:
         _and:
           - meetingId:

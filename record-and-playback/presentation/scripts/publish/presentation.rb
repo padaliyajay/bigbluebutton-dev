@@ -35,11 +35,11 @@ require "active_support"
 
 # This script lives in scripts/archive/steps while properties.yaml lives in scripts/
 bbb_props = BigBlueButton.read_props
-@presentation_props = YAML.safe_load(File.read('presentation.yml'))
+@presentation_props = BigBlueButton.load_yaml('presentation.yml')
 filepathPresOverride = "/etc/bigbluebutton/recording/presentation.yml"
 hasOverride = File.file?(filepathPresOverride)
 if (hasOverride)
-  presOverrideProps = YAML::load(File.open(filepathPresOverride))
+  presOverrideProps = BigBlueButton.load_yaml(filepathPresOverride, fallback: {})
   @presentation_props = @presentation_props.merge(presOverrideProps)
 end
 
@@ -48,27 +48,16 @@ end
 MAGIC_MYSTERY_NUMBER = 2
 
 def scale_to_deskshare_video(width, height)
-  deskshare_video_height = deskshare_video_width = @presentation_props['deskshare_output_height'].to_f
+  deskshare_video_width = @presentation_props['deskshare_output_width'].to_f
+  deskshare_video_height = @presentation_props['deskshare_output_height'].to_f
+
+  return [deskshare_video_width, deskshare_video_height] if width.nil? || height.nil?
 
   scale_min = [deskshare_video_width / width, deskshare_video_height / height].min
   video_width = width * scale_min
   video_height = height * scale_min
 
   [video_width.floor, video_height.floor]
-end
-
-def get_deskshare_video_dimension(deskshare_stream_name)
-  video_width = video_height = @presentation_props['deskshare_output_height'].to_f
-  deskshare_video_filename = "#{@deskshare_dir}/#{deskshare_stream_name}"
-
-  if File.exist?(deskshare_video_filename)
-    video_info = BigBlueButton::EDL::Video.video_info(deskshare_video_filename)
-    video_width, video_height = scale_to_deskshare_video(video_info[:width], video_info[:height])
-  else
-    BigBlueButton.logger.error("Could not find deskshare video: #{deskshare_video_filename}")
-  end
-
-  [video_width, video_height]
 end
 
 #
@@ -371,7 +360,7 @@ def svg_render_shape_poll(g, slide, shape)
   svg_file = "#{@process_dir}/presentation/#{presentation}/poll_result#{poll_id}.svg"
 
   # Save the poll json to a temp file
-  File.open(json_file, 'w') { |f| f.write result }
+  File.write(json_file, result)
   # Render the poll svg
   ret = BigBlueButton.exec_ret('utils/gen_poll_svg', '-i', json_file, '-w', width.round.to_s, '-h', height.round.to_s,
                                '-n', num_responders.to_s, '-o', svg_file)
@@ -874,6 +863,10 @@ def events_get_image_info(slide, tldraw)
   end
 
   slide[:width], slide[:height] = FastImage.size(image_path)
+  if slide_deskshare && (!slide[:width] || !slide[:height])
+    slide[:width] = @presentation_props['deskshare_output_width'].to_i
+    slide[:height] = @presentation_props['deskshare_output_height'].to_i
+  end
   BigBlueButton.logger.info("Image size is #{slide[:width]}x#{slide[:height]}")
 end
 
@@ -901,13 +894,18 @@ def process_presentation(package_dir)
   # Current pan/zoom state
   current_x_offset = current_y_offset = 0.0
   current_width_ratio = current_height_ratio = 100.0
+  current_panzoom_width = current_panzoom_height = nil
   current_x_camera = current_y_camera = current_zoom = 0.0  
   # Current cursor status
   cursor_x = cursor_y = -1.0
   cursor_visible = false
   presenter = nil
-  # Current deskshare state (affects presentation and pan/zoom)
+  # Current deskshare state (affects presentation and pan/zoom). The screenshare takes over the
+  # presentation area only while one is being shared *and* it is configured as content; assume the
+  # latter for recordings that predate SetScreenshareAsContentEvent.
   deskshare = false
+  screenshare_active = false
+  screenshare_as_content = true
   slides = []
   panzooms = []
   cursors = []
@@ -932,7 +930,13 @@ def process_presentation(package_dir)
     # Do event specific processing
     case eventname
     when 'SharePresentationEvent'
-      current_presentation = event.at_xpath('presentationName').text
+      next_presentation = event.at_xpath('presentationName').text
+      if !current_presentation.empty? && current_presentation != next_presentation
+        current_x_offset = current_y_offset = 0.0
+        current_width_ratio = current_height_ratio = 100.0
+        current_panzoom_width = current_panzoom_height = nil
+      end
+      current_presentation = next_presentation
       current_slide = current_presentation_slide[current_presentation].to_i
       slide_changed = panzoom_changed = true
 
@@ -946,16 +950,33 @@ def process_presentation(package_dir)
       current_y_offset = event.at_xpath('yOffset').text.to_f
       current_width_ratio = event.at_xpath('widthRatio').text.to_f
       current_height_ratio = event.at_xpath('heightRatio').text.to_f
+      current_panzoom_width = slides.last[:width]
+      current_panzoom_height = slides.last[:height]
       panzoom_changed = true
 
     when 'DeskshareStartedEvent', 'StartWebRTCDesktopShareEvent'
-      deskshare = slide_changed = true if @presentation_props['include_deskshare']
+      if @presentation_props['include_deskshare']
+        screenshare_active = true
+        deskshare = screenshare_active && screenshare_as_content
+        slide_changed = panzoom_changed = true
+      end
 
     when 'DeskshareStoppedEvent', 'StopWebRTCDesktopShareEvent'
       if @presentation_props['include_deskshare']
+        screenshare_active = false
         deskshare = false
-        slide_changed = true
+        slide_changed = panzoom_changed = true
       end
+
+    when 'SetScreenshareAsContentEvent'
+      next unless @presentation_props['include_deskshare']
+
+      # This carries the layout preference - if the screenshareAsContent flag is false, then
+      # screenshare is not visible (the content area shows the presentation instead).
+      sac_el = event.at_xpath('screenshareAsContent')
+      screenshare_as_content = sac_el.text == 'true' if sac_el
+      deskshare = screenshare_active && screenshare_as_content
+      slide_changed = panzoom_changed = true
 
     when 'AddShapeEvent', 'ModifyTextEvent'
       events_parse_shape(shapes, event, current_presentation, current_slide, timestamp)
@@ -1023,9 +1044,15 @@ def process_presentation(package_dir)
       panzoom = panzooms.last
       slide_width = slide[:width]
       slide_height = slide[:height]
+      panzoom_x_offset = current_x_offset
+      panzoom_y_offset = current_y_offset
+      if tldraw && !deskshare && current_panzoom_width && current_panzoom_height
+        panzoom_x_offset *= slide_width.to_f / current_panzoom_width
+        panzoom_y_offset *= slide_height.to_f / current_panzoom_height
+      end
       if panzoom &&
-         (panzoom[:x_offset] == current_x_offset) &&
-         (panzoom[:y_offset] == current_y_offset) &&
+         (panzoom[:x_offset] == panzoom_x_offset) &&
+         (panzoom[:y_offset] == panzoom_y_offset) &&
          (panzoom[:width_ratio] == current_width_ratio) &&
          (panzoom[:height_ratio] == current_height_ratio) &&
          (panzoom[:width] == slide_width) &&
@@ -1038,10 +1065,10 @@ def process_presentation(package_dir)
           panzoom[:out] = timestamp
           panzooms_emit_event(panzooms_rec, panzoom, tldraw)
         end
-        BigBlueButton.logger.info("Panzoom: #{current_x_offset} #{current_y_offset} #{current_width_ratio} #{current_height_ratio} (#{slide_width}x#{slide_height})")
+        BigBlueButton.logger.info("Panzoom: #{panzoom_x_offset} #{panzoom_y_offset} #{current_width_ratio} #{current_height_ratio} (#{slide_width}x#{slide_height})")
         panzoom = {
-          x_offset: current_x_offset,
-          y_offset: current_y_offset,
+          x_offset: panzoom_x_offset,
+          y_offset: panzoom_y_offset,
           width_ratio: current_width_ratio,
           height_ratio: current_height_ratio,
           width: slide[:width],
@@ -1164,12 +1191,18 @@ def process_deskshare_events(events)
       stop_timestamp = (translate_timestamp(event[:stop_timestamp].to_f) / 1000).round(1)
       next unless start_timestamp != stop_timestamp
 
-      video_info = BigBlueButton::EDL::Video.video_info("#{@deskshare_dir}/#{event_stream = event[:stream]}")
-      unless video_info[:video]
+      video_source = BigBlueButton::EDL::Video::VideoSource.new(
+        "#{@deskshare_dir}/#{event_stream = event[:stream]}",
+        @process_dir
+      )
+      if video_source.corrupt?
         BigBlueButton.logger.warn("#{event_stream} is not a valid video file, skipping...")
         next
       end
-      video_width, video_height = get_deskshare_video_dimension(event_stream)
+      video_width, video_height = scale_to_deskshare_video(
+        video_source.aspect_ratio&.numerator,
+        video_source.aspect_ratio&.denominator
+      )
       @deskshare_xml.event(start_timestamp: start_timestamp,
                            stop_timestamp: stop_timestamp,
                            video_width: video_width,
@@ -1290,9 +1323,10 @@ def process_external_video_events(_events, package_dir)
 end
 
 def generate_done_or_fail_file(success)
-  File.open("#{@recording_dir}/status/published/#{@meeting_id}-presentation#{success ? '.done' : '.fail'}", 'w') do |file|
-    file.write("#{success ? 'Published' : 'Failed publishing'} #{@meeting_id}")
-  end
+  File.write(
+    "#{@recording_dir}/status/published/#{@meeting_id}-presentation#{success ? '.done' : '.fail'}",
+    "#{success ? 'Published' : 'Failed publishing'} #{@meeting_id}"
+  )
 end
 
 def copy_media_files_helper(media, media_files, package_dir)
@@ -1306,22 +1340,21 @@ def copy_media_files_helper(media, media_files, package_dir)
   end
 end
 
-def process_swap_events(events)
-  BigBlueButton.logger.info("Processing screenshare as content events")
-  swap_events = BigBlueButton::Events.get_screenshare_as_content_events(events)
+def process_layout_events(events)
+  BigBlueButton.logger.info("Processing layout events")
+  layout_events = BigBlueButton::Events.get_layout_events(events, @meeting_start.to_i, @meeting_end.to_i)
   @layout_swap_xml = Builder::XmlMarkup.new(indent: 2)
   @layout_swap_xml.instruct!
 
   @layout_swap_xml.recording('id' => 'layout_swap_events') do
-    swap_events.each do |event|
-      @layout_swap_xml.event(
-        timestamp: (translate_timestamp(event[:timestamp].to_f) / 1000).round(1),
-        show_screenshare: event[:screenshareAsContent],
-      )
+    layout_events.each do |event|
+      attributes = { timestamp: (event[:timestamp].to_f / 1000.0).round(1) }
+      attributes[:show_screenshare] = event[:screenshareAsContent] unless event[:screenshareAsContent].nil?
+      attributes[:show_presentation] = event[:presentationIsOpen] unless event[:presentationIsOpen].nil?
+
+      @layout_swap_xml.event(attributes)
     end
   end
-
-
 end
 
 @shapes_svg_filename = 'shapes.svg'
@@ -1473,7 +1506,7 @@ begin
           end
         end
         ## Write the new metadata.xml
-        File.open("#{package_dir}/metadata.xml", 'w') { |file| file.write(Nokogiri::XML(metadata.to_xml, &:noblanks).root) }
+        File.write("#{package_dir}/metadata.xml", Nokogiri::XML(metadata.to_xml, &:noblanks).root)
         BigBlueButton.logger.info('Added playback to metadata.xml')
 
         # Create slides.xml
@@ -1489,7 +1522,7 @@ begin
 
         process_deskshare_events(@doc)
 
-        process_swap_events(@doc)
+        process_layout_events(@doc)
 
         process_poll_events(@doc, package_dir)
 

@@ -13,6 +13,7 @@ trait BreakoutApp2x extends BreakoutRoomCreatedMsgHdlr
   with EndAllBreakoutRoomsMsgHdlr
   with UpdateBreakoutRoomsTimeMsgHdlr
   with ChangeUserBreakoutReqMsgHdlr
+  with UnassignUserFromBreakoutReqMsgHdlr
   with SendMessageToAllBreakoutRoomsMsgHdlr
   with SendMessageToBreakoutRoomInternalMsgHdlr
   with RequestBreakoutJoinURLReqMsgHdlr
@@ -22,7 +23,9 @@ trait BreakoutApp2x extends BreakoutRoomCreatedMsgHdlr
   with EndBreakoutRoomInternalMsgHdlr
   with UpdateBreakoutRoomTimeInternalMsgHdlr
   with EjectUserFromBreakoutInternalMsgHdlr
-  with BreakoutRoomEndedInternalMsgHdlr {
+  with UpdateBreakoutUserAccessInternalMsgHdlr
+  with BreakoutRoomEndedInternalMsgHdlr
+  with BreakoutRoomCallModeratorMsgHdlr {
 
   this: MeetingActor =>
 
@@ -64,22 +67,21 @@ object BreakoutRoomsUtil extends SystemConfiguration {
   }
 
   def joinParams(
-      username:          String,
-      userId:            String,
-      isBreakout:        Boolean,
-      breakoutMeetingId: String,
-      avatarURL:         String,
-      role:              String,
-      password:          String
+      username:            String,
+      userId:              String,
+      isBreakout:          Boolean,
+      breakoutMeetingId:   String,
+      avatarURL:           String,
+      webcamBackgroundURL: String,
+      password:            String
   ): (collection.immutable.Map[String, String], collection.immutable.Map[String, String]) = {
-    val moderator = role == "MODERATOR"
     val params = collection.immutable.HashMap(
       "fullName" -> urlEncode(username),
       "userID" -> urlEncode(userId),
       "isBreakout" -> urlEncode(isBreakout.toString()),
       "meetingID" -> urlEncode(breakoutMeetingId),
       "avatarURL" -> urlEncode(avatarURL),
-      "userdata-bbb_parent_room_moderator" -> urlEncode(moderator.toString()),
+      "webcamBackgroundURL" -> urlEncode(webcamBackgroundURL),
       "password" -> urlEncode(password),
       "redirect" -> urlEncode("true")
     )

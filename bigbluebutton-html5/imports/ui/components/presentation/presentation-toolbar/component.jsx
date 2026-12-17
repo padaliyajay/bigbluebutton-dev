@@ -1,7 +1,6 @@
 import React, { PureComponent } from 'react';
 import PropTypes from 'prop-types';
 import { defineMessages, injectIntl } from 'react-intl';
-import deviceInfo from '/imports/utils/deviceInfo';
 import injectWbResizeEvent from '/imports/ui/components/presentation/resize-wrapper/component';
 import Button from '/imports/ui/components/common/button/component';
 import {
@@ -13,13 +12,23 @@ import {
 import {
   PresentationToolbarItemType,
 } from 'bigbluebutton-html-plugin-sdk/dist/cjs/extensible-areas/presentation-toolbar-item/enums';
-import Styled from './styles';
+import Styled, {
+  COMPACT_ATTRIBUTE,
+  OVERFLOWING_ATTRIBUTE,
+  OUT_OF_ROOM_ATTRIBUTE,
+} from './styles';
 import ZoomTool from './zoom-tool/component';
 import SmartMediaShareContainer from './smart-video-share/container';
 import TooltipContainer from '/imports/ui/components/common/tooltip/container';
-import KEY_CODES from '/imports/utils/keyCodes';
+import KEYS from '/imports/utils/keys';
 import Spinner from '/imports/ui/components/common/spinner/component';
 import Separator from '/imports/ui/components/common/separator/component';
+
+const FIT_TOLERANCE_PX = 1;
+
+const exceedsAvailableWidth = (element) => (
+  element.scrollWidth > element.clientWidth + FIT_TOLERANCE_PX
+);
 
 const intlMessages = defineMessages({
   previousSlideLabel: {
@@ -120,23 +129,37 @@ class PresentationToolbar extends PureComponent {
     this.fullscreenToggleHandler = this.fullscreenToggleHandler.bind(this);
     this.switchSlide = this.switchSlide.bind(this);
     this.handleSwitchWhiteboardMode = this.handleSwitchWhiteboardMode.bind(this);
+    this.updateToolbarFit = this.updateToolbarFit.bind(this);
+    this.scheduleToolbarFit = this.scheduleToolbarFit.bind(this);
   }
 
   componentDidMount() {
     document.addEventListener('keydown', this.switchSlide);
+    this.updateToolbarFit();
+
+    if (this.wrapper && typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(this.scheduleToolbarFit);
+      this.resizeObserver.observe(this.wrapper);
+    }
+  }
+
+  componentDidUpdate(prevProps) {
+    const { toolbarWidth } = this.props;
+
+    if (prevProps.toolbarWidth !== toolbarWidth) this.updateToolbarFit();
   }
 
   componentWillUnmount() {
     document.removeEventListener('keydown', this.switchSlide);
+    this.resizeObserver?.disconnect();
+    if (this.toolbarFitFrame) window.cancelAnimationFrame(this.toolbarFitFrame);
   }
 
   handleSkipToSlideChange(event) {
-    const { skipToSlide, currentSlide, setPresentationPageInfiniteWhiteboard } = this.props;
+    const { skipToSlide, currentSlide } = this.props;
     const requestedSlideNum = Number.parseInt(event.target.value, 10);
 
-    const isInfiniteWhiteboard = currentSlide?.infiniteWhiteboard;
-
-    if (isInfiniteWhiteboard) setPresentationPageInfiniteWhiteboard(false);
+    if (currentSlide?.infiniteWhiteboard) this.disableInfiniteWhiteboard();
 
     if (event) event.currentTarget.blur();
     skipToSlide(requestedSlideNum);
@@ -145,14 +168,59 @@ class PresentationToolbar extends PureComponent {
   handleSwitchWhiteboardMode() {
     const {
       multiUser,
-      whiteboardId,
-      removeWhiteboardGlobalAccess,
-      addWhiteboardGlobalAccess,
+      setMultiUserWhiteboardDisabled,
+      setMultiUserWhiteboardEnabled,
     } = this.props;
     if (multiUser) {
-      return removeWhiteboardGlobalAccess(whiteboardId);
+      return setMultiUserWhiteboardDisabled();
     }
-    return addWhiteboardGlobalAccess(whiteboardId);
+    return setMultiUserWhiteboardEnabled();
+  }
+
+  scheduleToolbarFit() {
+    if (this.toolbarFitFrame) return;
+
+    this.toolbarFitFrame = window.requestAnimationFrame(() => {
+      this.toolbarFitFrame = null;
+      this.updateToolbarFit();
+    });
+  }
+
+  updateToolbarFit() {
+    const { wrapper } = this;
+
+    if (!wrapper) return;
+
+    wrapper.setAttribute(COMPACT_ATTRIBUTE, 'false');
+    wrapper.setAttribute(OVERFLOWING_ATTRIBUTE, 'false');
+    wrapper.setAttribute(OUT_OF_ROOM_ATTRIBUTE, 'false');
+
+    const isCompact = exceedsAvailableWidth(wrapper);
+
+    if (isCompact) this.keepFocusOutOfZoomTool();
+    wrapper.setAttribute(COMPACT_ATTRIBUTE, isCompact.toString());
+
+    wrapper.setAttribute(OVERFLOWING_ATTRIBUTE, exceedsAvailableWidth(wrapper).toString());
+    wrapper.setAttribute(OUT_OF_ROOM_ATTRIBUTE, exceedsAvailableWidth(wrapper).toString());
+  }
+
+  keepFocusOutOfZoomTool() {
+    const { zoomToolWrapper, fitToWidthButton } = this;
+
+    if (!zoomToolWrapper?.contains(document.activeElement)) return;
+
+    fitToWidthButton?.focus();
+  }
+
+  disableInfiniteWhiteboard() {
+    const {
+      tldrawAPI, resetSlide, zoomChanger, setPresentationPageInfiniteWhiteboard,
+    } = this.props;
+
+    tldrawAPI?.setCamera({ x: 0, y: 0 });
+    resetSlide();
+    zoomChanger(100);
+    setPresentationPageInfiniteWhiteboard(false);
   }
 
   fullscreenToggleHandler() {
@@ -178,47 +246,41 @@ class PresentationToolbar extends PureComponent {
   }
 
   nextSlideHandler(event) {
-    const {
-      nextSlide, currentSlide, setPresentationPageInfiniteWhiteboard,
-    } = this.props;
-    const isInfiniteWhiteboard = currentSlide?.infiniteWhiteboard;
+    const { nextSlide, currentSlide } = this.props;
 
-    if (isInfiniteWhiteboard) setPresentationPageInfiniteWhiteboard(false);
+    if (currentSlide?.infiniteWhiteboard) this.disableInfiniteWhiteboard();
 
     if (event) event.currentTarget.blur();
     nextSlide();
   }
 
   previousSlideHandler(event) {
-    const {
-      previousSlide, currentSlide, setPresentationPageInfiniteWhiteboard,
-    } = this.props;
+    const { previousSlide, currentSlide } = this.props;
 
-    const isInfiniteWhiteboard = currentSlide?.infiniteWhiteboard;
-
-    if (isInfiniteWhiteboard) setPresentationPageInfiniteWhiteboard(false);
+    if (currentSlide?.infiniteWhiteboard) this.disableInfiniteWhiteboard();
 
     if (event) event.currentTarget.blur();
     previousSlide();
   }
 
   switchSlide(event) {
-    const { target, which } = event;
+    const { target, key } = event;
     const isBody = target.nodeName === 'BODY';
     const isWhiteboard = target.classList.contains('tl-container');
 
-    if (which === KEY_CODES.ENTER && (isWhiteboard || isBody)) {
-      return this.fullscreenToggleHandler();
+    if (key === KEYS.ENTER && (isWhiteboard || isBody)) {
+      this.fullscreenToggleHandler();
+      return;
     }
 
     if (isBody) {
-      switch (which) {
-        case KEY_CODES.ARROW_LEFT:
-        case KEY_CODES.PAGE_UP:
+      switch (key) {
+        case KEYS.ARROW_LEFT:
+        case KEYS.PAGE_UP:
           this.previousSlideHandler();
           break;
-        case KEY_CODES.ARROW_RIGHT:
-        case KEY_CODES.PAGE_DOWN:
+        case KEYS.ARROW_RIGHT:
+        case KEYS.PAGE_DOWN:
           this.nextSlideHandler();
           break;
         default:
@@ -251,6 +313,10 @@ class PresentationToolbar extends PureComponent {
               key={ppbId}
               style={{ marginLeft: '2px', ...ppb.style }}
               label={ppb.label}
+              color={ppb.color || 'default'}
+              circle={ppb.circle === true}
+              hideLabel={ppb.hideLabel === true}
+              size={ppb.size || 'md'}
               onClick={ppb.onClick}
               tooltipLabel={ppb.tooltip}
               dataTest={ppb.dataTest}
@@ -329,7 +395,7 @@ class PresentationToolbar extends PureComponent {
       fitToWidth,
       intl,
       zoom,
-      isMeteorConnected,
+      isConnected,
       isPollingEnabled,
       amIPresenter,
       startPoll,
@@ -342,14 +408,11 @@ class PresentationToolbar extends PureComponent {
       allowInfiniteWhiteboard,
       allowInfiniteWhiteboardInBreakouts,
       infiniteWhiteboardIcon,
-      resetSlide,
-      zoomChanger,
-      tldrawAPI,
       maxNumberOfActiveUsers,
       numberOfJoinedUsers,
+      isMobile,
+      toolbarWidth,
     } = this.props;
-
-    const { isMobile } = deviceInfo;
 
     const startOfSlides = !(currentSlideNum > 1);
     const endOfSlides = !(currentSlideNum < numberOfSlides);
@@ -385,7 +448,10 @@ class PresentationToolbar extends PureComponent {
 
     return (
       <Styled.PresentationToolbarWrapper
+        className="bbb-presentation-toolbar"
         id="presentationToolbarWrapper"
+        ref={(ref) => { this.wrapper = ref; }}
+        style={{ '--slide-width': `${toolbarWidth}px` }}
       >
         {this.renderAriaDescs()}
         <Styled.QuickPollButtonWrapper>
@@ -403,14 +469,15 @@ class PresentationToolbar extends PureComponent {
 
           <SmartMediaShareContainer {...{ intl, currentSlide }} />
         </Styled.QuickPollButtonWrapper>
-        <Styled.PresentationSlideControls>
+        <Styled.PresentationSlideControls className="bbb-presentation-toolbar__slide-controls">
           <Styled.PrevSlideButton
+            className="bbb-presentation-toolbar__prev"
             role="button"
             aria-label={prevSlideAriaLabel}
             aria-describedby={
               startOfSlides ? 'noPrevSlideDesc' : 'prevSlideDesc'
             }
-            disabled={startOfSlides || !isMeteorConnected}
+            disabled={startOfSlides || !isConnected}
             color="light"
             circle
             icon="left_arrow"
@@ -425,12 +492,13 @@ class PresentationToolbar extends PureComponent {
             title={intl.formatMessage(intlMessages.selectLabel)}
           >
             <Styled.SkipSlideSelect
+              className="bbb-presentation-toolbar__slide-select"
               id="skipSlide"
               aria-label={intl.formatMessage(intlMessages.skipSlideLabel)}
               aria-describedby="skipSlideDesc"
               aria-live="polite"
               aria-relevant="all"
-              disabled={!isMeteorConnected}
+              disabled={!isConnected}
               value={currentSlideNum}
               onChange={this.handleSkipToSlideChange}
               data-test="skipSlide"
@@ -439,12 +507,13 @@ class PresentationToolbar extends PureComponent {
             </Styled.SkipSlideSelect>
           </TooltipContainer>
           <Styled.NextSlideButton
+            className="bbb-presentation-toolbar__next"
             role="button"
             aria-label={nextSlideAriaLabel}
             aria-describedby={
               endOfSlides ? 'noNextSlideDesc' : 'nextSlideDesc'
             }
-            disabled={endOfSlides || !isMeteorConnected}
+            disabled={endOfSlides || !isConnected}
             color="light"
             circle
             icon="right_arrow"
@@ -455,7 +524,7 @@ class PresentationToolbar extends PureComponent {
             data-test="nextSlide"
           />
         </Styled.PresentationSlideControls>
-        <Styled.PresentationZoomControls>
+        <Styled.PresentationZoomControls className="bbb-presentation-toolbar__zoom-controls">
           {(showIWB) && (
           <Styled.InfiniteWhiteboardButton
             data-test={isInfiniteWhiteboard ? 'turnInfiniteWhiteboardOff' : 'turnInfiniteWhiteboardOn'}
@@ -466,17 +535,16 @@ class PresentationToolbar extends PureComponent {
                 : intl.formatMessage(intlMessages.infiniteWhiteboardOn)
             }
             color="light"
-            disabled={!isMeteorConnected}
+            disabled={!isConnected}
             customIcon={infiniteWhiteboardIcon(isInfiniteWhiteboard)}
             size="md"
             circle
             onClick={() => {
               if (isInfiniteWhiteboard) {
-                tldrawAPI.setCamera({ x: 0, y: 0 });
-                resetSlide();
-                zoomChanger(100);
+                this.disableInfiniteWhiteboard();
+              } else {
+                setPresentationPageInfiniteWhiteboard(true);
               }
-              setPresentationPageInfiniteWhiteboard(!isInfiniteWhiteboard);
             }}
             label={
               isInfiniteWhiteboard
@@ -488,17 +556,19 @@ class PresentationToolbar extends PureComponent {
           )}
 
           <Styled.WBAccessButton
+            className="bbb-presentation-toolbar__multi-user"
             data-test={multiUser ? 'turnMultiUsersWhiteboardOff' : 'turnMultiUsersWhiteboardOn'}
             role="button"
             aria-label={multiUserLabel}
             color="light"
             disabled={disableStartingMultiUser}
-            icon={multiUser ? 'multi_whiteboard' : 'whiteboard'}
+            icon="multi_whiteboard"
             size="md"
             circle
             onClick={() => this.handleSwitchWhiteboardMode(!multiUser)}
             label={multiUserLabel}
             hideLabel
+            $active={multiUser}
           />
           {multiUser ? (
             <Styled.MultiUserTool
@@ -510,21 +580,27 @@ class PresentationToolbar extends PureComponent {
             <Styled.MUTPlaceholder />
           )}
           {!isMobile ? (
-            <TooltipContainer>
-              <ZoomTool
-                slidePosition={slidePosition}
-                zoomValue={zoom}
-                currentSlideNum={currentSlideNum}
-                change={this.change}
-                minBound={isInfiniteWhiteboard ? MIN_PERCENT : HUNDRED_PERCENT}
-                maxBound={MAX_PERCENT}
-                step={STEP}
-                isInfiniteWhiteboard={isInfiniteWhiteboard}
-                isMeteorConnected={isMeteorConnected}
-              />
-            </TooltipContainer>
+            <Styled.ZoomToolWrapper
+              ref={(ref) => { this.zoomToolWrapper = ref; }}
+            >
+              <TooltipContainer>
+                <ZoomTool
+                  slidePosition={slidePosition}
+                  zoomValue={zoom}
+                  currentSlideNum={currentSlideNum}
+                  change={this.change}
+                  minBound={isInfiniteWhiteboard ? MIN_PERCENT : HUNDRED_PERCENT}
+                  maxBound={MAX_PERCENT}
+                  step={STEP}
+                  isInfiniteWhiteboard={isInfiniteWhiteboard}
+                  isConnected={isConnected}
+                />
+              </TooltipContainer>
+            </Styled.ZoomToolWrapper>
           ) : null}
           <Styled.FitToWidthButton
+            className="bbb-presentation-toolbar__fit-to-width"
+            setRef={(ref) => { this.fitToWidthButton = ref; }}
             role="button"
             data-test="fitToWidthButton"
             aria-describedby={fitToWidth ? 'fitPageDesc' : 'fitWidthDesc'}
@@ -538,7 +614,7 @@ class PresentationToolbar extends PureComponent {
                 )} ${intl.formatMessage(intlMessages.fitToWidth)}`
             }
             color="light"
-            disabled={!isMeteorConnected}
+            disabled={!isConnected}
             icon="fit_to_width"
             size="md"
             circle
@@ -571,16 +647,14 @@ PresentationToolbar.propTypes = {
   fitToWidthHandler: PropTypes.func.isRequired,
   fitToWidth: PropTypes.bool.isRequired,
   zoom: PropTypes.number.isRequired,
-  isMeteorConnected: PropTypes.bool.isRequired,
+  isConnected: PropTypes.bool.isRequired,
   fullscreenElementId: PropTypes.string.isRequired,
   fullscreenAction: PropTypes.string.isRequired,
   isFullscreen: PropTypes.bool.isRequired,
   layoutContextDispatch: PropTypes.func.isRequired,
-  setIsPanning: PropTypes.func.isRequired,
   multiUser: PropTypes.bool.isRequired,
-  whiteboardId: PropTypes.string.isRequired,
-  removeWhiteboardGlobalAccess: PropTypes.func.isRequired,
-  addWhiteboardGlobalAccess: PropTypes.func.isRequired,
+  setMultiUserWhiteboardDisabled: PropTypes.func.isRequired,
+  setMultiUserWhiteboardEnabled: PropTypes.func.isRequired,
   fullscreenRef: PropTypes.instanceOf(Element),
   handleToggleFullScreen: PropTypes.func.isRequired,
   isPollingEnabled: PropTypes.bool.isRequired,
@@ -591,10 +665,13 @@ PresentationToolbar.propTypes = {
   multiUserSize: PropTypes.number.isRequired,
   maxNumberOfActiveUsers: PropTypes.number.isRequired,
   numberOfJoinedUsers: PropTypes.number.isRequired,
+  isMobile: PropTypes.bool.isRequired,
+  toolbarWidth: PropTypes.number,
 };
 
 PresentationToolbar.defaultProps = {
   fullscreenRef: null,
+  toolbarWidth: 0,
 };
 
 export default injectWbResizeEvent(injectIntl(PresentationToolbar));

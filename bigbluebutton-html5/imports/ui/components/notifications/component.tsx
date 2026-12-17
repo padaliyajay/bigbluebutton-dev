@@ -1,10 +1,11 @@
 import React, { useEffect } from 'react';
-import { FormattedMessage } from 'react-intl';
+import { FormattedMessage, useIntl } from 'react-intl';
 import { Notification, NotificationResponse, getNotificationsStream } from './queries';
 import useCurrentUser from '../../core/hooks/useCurrentUser';
 import { notify } from '../../services/notification';
 import {
   NotifyPublishedPoll,
+  cameraEjected,
   layoutUpdate,
   pendingGuestAlert,
   userJoinPushAlert,
@@ -12,11 +13,24 @@ import {
 } from './service';
 import Styled from './styles';
 import useDeduplicatedSubscription from '../../core/hooks/useDeduplicatedSubscription';
-import { getSettingsSingletonInstance } from '/imports/ui/services/settings';
 
 const Notifications: React.FC = () => {
   const [registeredAt, setRegisteredAt] = React.useState<string>(new Date().toISOString());
   const [greaterThanLastOne, setGreaterThanLastOne] = React.useState<number>(0);
+  const intl = useIntl();
+
+  // Resolve any messageValue that is itself an i18n key (starts with 'app.')
+  // so the client-side translation is applied rather than a raw key string.
+  const resolveMessageValues = (
+    messageValues: Record<string, string>,
+  ): Record<string, string> => Object.fromEntries(
+    Object.entries(messageValues).map(([k, v]) => [
+      k,
+      typeof v === 'string' && v.startsWith('app.')
+        ? intl.formatMessage({ id: v, defaultMessage: v })
+        : v,
+    ]),
+  );
 
   const messageIndexRef = React.useRef<{
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -27,6 +41,8 @@ const Notifications: React.FC = () => {
         'app.notification.userJoinPushAlert': userJoinPushAlert,
         'app.notification.userLeavePushAlert': userLeavePushAlert,
         'app.layoutUpdate.label': layoutUpdate,
+        'app.video.ejectedByModerator': cameraEjected,
+        'app.video.ejectedByLockSettings': cameraEjected,
       });
 
   const {
@@ -37,37 +53,14 @@ const Notifications: React.FC = () => {
     isModerator: u.isModerator,
   }));
 
-  const Settings = getSettingsSingletonInstance();
-  const {
-    userJoinPushAlerts,
-    userJoinAudioAlerts,
-    userLeavePushAlerts,
-    userLeaveAudioAlerts,
-    guestWaitingPushAlerts,
-    guestWaitingAudioAlerts,
-  } = Settings.application;
-
-  const excludedMessageIds = [];
-
-  if (!userJoinPushAlerts && !userJoinAudioAlerts) {
-    excludedMessageIds.push('app.notification.userJoinPushAlert');
-  }
-
-  if (!userLeavePushAlerts && !userLeaveAudioAlerts) {
-    excludedMessageIds.push('app.notification.userLeavePushAlert');
-  }
-
-  if (!guestWaitingPushAlerts && !guestWaitingAudioAlerts) {
-    excludedMessageIds.push('app.userList.guest.pendingGuestAlert');
-  }
-
   const {
     data: notificationsStream,
   } = useDeduplicatedSubscription<NotificationResponse>(getNotificationsStream, {
-    variables: { initialCursor: '2024-04-18', excludedMessageIds },
+    variables: { initialCursor: '2000-01-01' },
   });
 
   const notifier = (notification: Notification) => {
+    const resolvedValues = resolveMessageValues(notification.messageValues);
     // special guest alert notification, with user name as title
     if (notification.messageId === 'app.userList.guest.pendingGuestAlert') {
       notify(
@@ -79,18 +72,39 @@ const Notifications: React.FC = () => {
           <FormattedMessage
             id={notification.messageId}
             // @ts-ignore - JS code
-            values={notification.messageValues}
+            values={resolvedValues}
             description={notification.messageDescription}
           />
         </Styled.ContentMessage>,
         true,
+      );
+    } else if (notification.messageId === 'app.notification.presenterRequestApproved') {
+      notify(
+        <>
+          <FormattedMessage
+            id="app.notification.presenterRequestApproved.title"
+            // @ts-ignore - JS code
+            values={{ presenterName: <strong>{notification.messageValues.presenterName}</strong> }}
+            description="Title for presenter request approved notification"
+          />
+          <Styled.ContentMessage>
+            <FormattedMessage
+              id={notification.messageId}
+              // @ts-ignore - JS code
+              values={resolvedValues}
+              description={notification.messageDescription}
+            />
+          </Styled.ContentMessage>
+        </>,
+        notification.notificationType,
+        notification.icon,
       );
     } else {
       notify(
         <FormattedMessage
           id={notification.messageId}
           // @ts-ignore - JS code
-          values={notification.messageValues}
+          values={resolvedValues}
           description={notification.messageDescription}
         />,
         notification.notificationType,

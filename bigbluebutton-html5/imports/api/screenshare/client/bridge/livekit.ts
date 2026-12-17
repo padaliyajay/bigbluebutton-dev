@@ -5,6 +5,9 @@ import {
   screenShareEndAlert,
   setOutputDeviceId,
 } from '/imports/ui/components/screenshare/service';
+import {
+  setLiveKitScreenshareHasAudio,
+} from '/imports/ui/components/screenshare/livekit-screenshare-state';
 import MediaStreamUtils from '/imports/utils/media-stream-utils';
 import {
   AudioPresets,
@@ -17,15 +20,22 @@ import {
   RemoteTrackPublication,
   LocalTrack,
   RemoteTrack,
+  RemoteAudioTrack,
   type TrackPublishOptions,
   VideoPreset,
   ScreenSharePresets,
 } from 'livekit-client';
 import {
-  liveKitRoom,
-  getLKStats,
+  liveKitRoomRegistry,
+  waitForRoomConnection,
 } from '/imports/ui/services/livekit';
+import { getLiveKitStats } from '/imports/ui/services/livekit/stats';
 import { LiveKitPresetConfig } from 'imports/ui/Types/meetingClientSettings';
+import {
+  assemblePresetFromConfig,
+  deduplicatePresets,
+  type PresetDefaults,
+} from '/imports/ui/services/livekit/presets';
 
 interface Options {
   hasAudio?: boolean;
@@ -42,49 +52,112 @@ const SCREENSHARE_VIDEO_TAG = 'screenshareVideo';
 const SEND_ROLE = 'send';
 const RECV_ROLE = 'recv';
 const DEFAULT_VOLUME = 1;
-const ROOM_CONNECTION_TIMEOUT = 15000;
+const LOW_TIER_FPS = 5;
+const LOW_TIER_BITRATE = 500_000;
+const HIGH_TIER_FPS = 15;
+const HIGH_TIER_BITRATE = 1_500_000;
+const DEFAULT_WIDTH = 1920;
+const DEFAULT_HEIGHT = 1080;
 
-const FALLBACK_PRESET_ORG_HIGH = new VideoPreset(1920, 1080, 2_000_000, 15, 'medium');
+interface CaptureSettings {
+  width: number;
+  height: number;
+  frameRate: number | undefined;
+}
 
-const getDefaultPresets = (mediaStream: MediaStream): VideoPreset[] => {
-  const fallbackPresets = [FALLBACK_PRESET_ORG_HIGH];
+const getCaptureSettings = (stream: MediaStream): CaptureSettings => {
+  // @ts-ignore
+  const configVideo = window.meetingClientSettings.public.media?.livekit?.screenshare
+    ?.constraints?.video;
+  const configWidth = configVideo?.width?.max ?? DEFAULT_WIDTH;
+  const configHeight = configVideo?.height?.max ?? DEFAULT_HEIGHT;
+  const configFps = configVideo?.frameRate?.ideal ?? configVideo?.frameRate?.max;
 
   try {
-    if (!mediaStream.getVideoTracks().length) return fallbackPresets;
+    const track = stream.getVideoTracks()[0];
+    const trackFps = track?.getSettings().frameRate;
 
-    const { width = 1920, height = 1080 } = mediaStream.getVideoTracks()[0].getSettings();
-
-    return [
-      new VideoPreset(width, height, 2_000_000, 15, 'medium'),
-    ];
-  } catch (error) {
-    logger.error({
-      logCode: 'livekit_screenshare_get_presets_error',
-      extraInfo: {
-        errorName: (error as Error).name,
-        errorMessage: (error as Error).message,
-        errorStack: (error as Error).stack,
-      },
-    }, `LiveKit: failed to get screen share presets: ${(error as Error).message}`);
-
-    return fallbackPresets;
+    return {
+      width: configWidth,
+      height: configHeight,
+      frameRate: trackFps ?? configFps,
+    };
+  } catch {
+    return { width: configWidth, height: configHeight, frameRate: configFps };
   }
 };
 
-const assemblePresetFromConfig = (config: LiveKitPresetConfig): VideoPreset => {
-  const {
-    width,
-    height,
-    maxBitrate,
-    maxFramerate,
-    priority,
-  } = config;
+const getDefaultPresets = (stream: MediaStream): VideoPreset[] => {
+  const { width, height, frameRate: captureFrameRate } = getCaptureSettings(stream);
 
-  return new VideoPreset(width, height, maxBitrate, maxFramerate, priority);
+  // If capture FPS is at or below the low-tier FPS, FPS-differentiated
+  // layers would encode at the same rate. Fall back to bitrate-only
+  // differentiation: two layers at same resolution + same FPS, different
+  // bitrate caps.
+  if (captureFrameRate != null && captureFrameRate <= LOW_TIER_FPS) {
+    return [
+      new VideoPreset(width, height, LOW_TIER_BITRATE, captureFrameRate, 'medium'),
+      new VideoPreset(width, height, HIGH_TIER_BITRATE, captureFrameRate, 'medium'),
+    ];
+  }
+
+  // Cap the high-tier FPS to the actual capture rate
+  const effectiveHighFps = captureFrameRate != null
+    ? Math.min(captureFrameRate, HIGH_TIER_FPS)
+    : HIGH_TIER_FPS;
+
+  return [
+    new VideoPreset(width, height, LOW_TIER_BITRATE, LOW_TIER_FPS, 'medium'),
+    new VideoPreset(width, height, HIGH_TIER_BITRATE, effectiveHighFps, 'medium'),
+  ];
+};
+
+// Merges partially-specified config presets with capture-aware defaults.
+// Config presets are ordered lowest-to-highest quality. For each preset,
+// a normalized position t \E [0,1] is computed from its index. Missing
+// bitrate/FPS values are filled by linearly interpolating between the
+// auto-generated low (t=0) and high (t=1) defaults from getDefaultPresets.
+// Resolution always defaults to capture resolution for all positions.
+// It can be overriden on individual presets via explicit width/height (e.g.
+// for a lower-resolution layer).
+// This is bound to change _significantly_ once we support VP9/AV1 (SVC) - prlanzarin
+const resolveConfigPresets = (
+  configPresets: LiveKitPresetConfig[],
+  stream: MediaStream,
+): VideoPreset[] => {
+  const defaults = getDefaultPresets(stream);
+  const first = defaults[0];
+  const last = defaults[defaults.length - 1];
+
+  const interpolatedPresets = configPresets.map((config, index) => {
+    const t = configPresets.length > 1 ? index / (configPresets.length - 1) : 1;
+    const positionalDefaults: PresetDefaults = {
+      width: last.width,
+      height: last.height,
+      maxBitrate: Math.round(
+        first.encoding.maxBitrate + t * (last.encoding.maxBitrate - first.encoding.maxBitrate),
+      ),
+      maxFramerate: Math.round(
+        (first.encoding.maxFramerate ?? LOW_TIER_FPS)
+          + t * ((last.encoding.maxFramerate ?? HIGH_TIER_FPS)
+          - (first.encoding.maxFramerate ?? LOW_TIER_FPS)),
+      ),
+      priority: 'medium',
+    };
+
+    return assemblePresetFromConfig(config, positionalDefaults);
+  });
+
+  const { frameRate: captureFrameRate } = getCaptureSettings(stream);
+
+  return deduplicatePresets(interpolatedPresets, captureFrameRate);
 };
 
 export default class LiveKitScreenshareBridge {
-  private readonly liveKitRoom: Room;
+  // eslint-disable-next-line class-methods-use-this
+  private get liveKitRoom(): Room | undefined {
+    return liveKitRoomRegistry.getPrimary();
+  }
 
   private readonly screenPublications: Map<string, LocalTrackPublication | RemoteTrackPublication>;
 
@@ -104,9 +177,10 @@ export default class LiveKitScreenshareBridge {
 
   private streamId?: string;
 
+  private isResyncing: boolean = false;
+
   constructor() {
     this.hasAudio = false;
-    this.liveKitRoom = liveKitRoom;
     this.bridgeName = BRIDGE_NAME;
     this.screenPublications = new Map();
     this.audioPublications = new Map();
@@ -116,6 +190,7 @@ export default class LiveKitScreenshareBridge {
     this.handleTrackUnpublished = this.handleTrackUnpublished.bind(this);
     this.handleTrackSubscribed = this.handleTrackSubscribed.bind(this);
     this.handleTrackUnsubscribed = this.handleTrackUnsubscribed.bind(this);
+    this.handleConnectionStateChanged = this.handleConnectionStateChanged.bind(this);
 
     this.observeRoomEvents();
   }
@@ -168,6 +243,7 @@ export default class LiveKitScreenshareBridge {
   clearPublications(): void {
     this.screenPublications.clear();
     this.audioPublications.clear();
+    setLiveKitScreenshareHasAudio(false);
   }
 
   private setPublication(
@@ -178,6 +254,8 @@ export default class LiveKitScreenshareBridge {
 
     if (publications) {
       publications.set(publication.trackSid, publication);
+
+      if (source === Track.Source.ScreenShareAudio) setLiveKitScreenshareHasAudio(true);
 
       if (publication.trackSid === this.streamId && this.role === RECV_ROLE) {
         this.subscribe(publication as RemoteTrackPublication);
@@ -192,7 +270,12 @@ export default class LiveKitScreenshareBridge {
     const audioPublication = this.audioPublications.get(trackSid);
 
     if (screenPublication) this.screenPublications.delete(trackSid);
-    if (audioPublication) this.audioPublications.delete(trackSid);
+
+    if (audioPublication) {
+      this.audioPublications.delete(trackSid);
+
+      if (this.audioPublications.size === 0) setLiveKitScreenshareHasAudio(false);
+    }
   }
 
   private setSubscription(
@@ -328,6 +411,70 @@ export default class LiveKitScreenshareBridge {
     });
   }
 
+  private resyncOnReconnection(): void {
+    if (this.role !== RECV_ROLE || !this.streamId) return;
+
+    this.findInitialRemotePublications();
+
+    const publication = this.getPublication(this.streamId);
+
+    if (!publication || !(publication instanceof RemoteTrackPublication)) {
+      logger.error({
+        logCode: 'livekit_screenshare_reconnection_pub_not_found',
+        extraInfo: {
+          bridgeName: this.bridgeName,
+          streamId: this.streamId,
+          role: this.role,
+        },
+      }, `LiveKit: screenshare pub not found on reconnection - streamId: ${this.streamId}`);
+      return;
+    }
+
+    if (publication.isSubscribed && publication.track) {
+      this.setSubscription(this.streamId, publication.track, publication);
+      this.handleViewerStart(this.streamId);
+
+      logger.warn({
+        logCode: 'livekit_screenshare_reconnection_reattached',
+        extraInfo: {
+          bridgeName: this.bridgeName,
+          streamId: this.streamId,
+          role: this.role,
+        },
+      }, `LiveKit: screenshare track reattached on reconnection - streamId: ${this.streamId}`);
+    } else {
+      this.subscribe(publication);
+      logger.warn({
+        logCode: 'livekit_screenshare_reconnection_resubscribed',
+        extraInfo: {
+          bridgeName: this.bridgeName,
+          streamId: this.streamId,
+          role: this.role,
+        },
+      }, `LiveKit: screenshare resubscribed on reconnection - streamId: ${this.streamId}`);
+    }
+  }
+
+  private handleConnectionStateChanged(): void {
+    if (!this.liveKitRoom) return;
+
+    const currentState = this.liveKitRoom.state;
+
+    if (currentState === ConnectionState.Connected) {
+      const hasActiveSubscription = this.subscriptions.size > 0
+        || (this.role === RECV_ROLE && this.streamId);
+
+      if (hasActiveSubscription && !this.isResyncing) {
+        this.isResyncing = true;
+        try {
+          this.resyncOnReconnection();
+        } finally {
+          this.isResyncing = false;
+        }
+      }
+    }
+  }
+
   private observeRoomEvents(): void {
     if (!this.liveKitRoom) return;
 
@@ -337,6 +484,7 @@ export default class LiveKitScreenshareBridge {
     this.liveKitRoom.on(RoomEvent.LocalTrackUnpublished, this.handleTrackUnpublished);
     this.liveKitRoom.on(RoomEvent.TrackSubscribed, this.handleTrackSubscribed);
     this.liveKitRoom.on(RoomEvent.TrackUnsubscribed, this.handleTrackUnsubscribed);
+    this.liveKitRoom.on(RoomEvent.ConnectionStateChanged, this.handleConnectionStateChanged);
     this.liveKitRoom.localParticipant.on(ParticipantEvent.LocalTrackPublished, this.handleLocalTrackPublished);
     this.findInitialRemotePublications();
   }
@@ -349,42 +497,23 @@ export default class LiveKitScreenshareBridge {
     this.liveKitRoom.off(RoomEvent.LocalTrackUnpublished, this.handleTrackUnpublished);
     this.liveKitRoom.off(RoomEvent.TrackSubscribed, this.handleTrackSubscribed);
     this.liveKitRoom.off(RoomEvent.TrackUnsubscribed, this.handleTrackUnsubscribed);
+    this.liveKitRoom.off(RoomEvent.ConnectionStateChanged, this.handleConnectionStateChanged);
     this.liveKitRoom.localParticipant.off(ParticipantEvent.LocalTrackPublished, this.handleLocalTrackPublished);
     this.clearPublications();
     this.clearSubscriptions();
   }
 
-  private waitForRoomConnection(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      if (this.liveKitRoom.state === ConnectionState.Connected) {
-        resolve();
-        return;
-      }
-
-      const timeout = setTimeout(() => {
-        this.liveKitRoom.off(RoomEvent.Connected, onRoomConnected);
-        reject(new Error('Room connection timeout'));
-      }, ROOM_CONNECTION_TIMEOUT);
-      const onRoomConnected = () => {
-        clearTimeout(timeout);
-        resolve();
-      };
-
-      this.liveKitRoom.once(RoomEvent.Connected, onRoomConnected);
-    });
-  }
-
   private unsubscribe(mainPublication: RemoteTrackPublication): void {
     if (this.role === RECV_ROLE) {
       // @ts-ignore
-      const withSelectiveSubscription = window.meetingClientSettings.public.media?.livekit?.selectiveSubscription
-        || false;
+      const withSelectiveSub = window.meetingClientSettings?.public?.media?.livekit?.selectiveSubscription?.enabled
+        ?? true;
       const { track } = mainPublication;
       const mediaElement = document.getElementById(SCREENSHARE_VIDEO_TAG) as HTMLMediaElement;
 
       if (track) track.detach(mediaElement);
 
-      if (withSelectiveSubscription) {
+      if (withSelectiveSub) {
         const audioPublications = Array.from(this.audioPublications.values()) as RemoteTrackPublication[];
 
         if (audioPublications.length > 0) {
@@ -414,9 +543,24 @@ export default class LiveKitScreenshareBridge {
     return null;
   }
 
-  // eslint-disable-next-line class-methods-use-this
-  async getStats(): Promise<Map<string, unknown>> {
-    return getLKStats();
+  async getStats(additionalStatsTypes = []): Promise<{
+    transportStats: object;
+    [key: string]: unknown,
+  }> {
+    const room = this.liveKitRoom;
+    const stats = room ? await getLiveKitStats({
+      room,
+      kind: 'video',
+      source: Track.Source.ScreenShare,
+      aggregateInbound: true,
+      aggregateOutbound: true,
+    }) : new Map<string, unknown>();
+    return BridgeService.parseStats({
+      stats,
+      additionalStatsTypes,
+      bridgeName: BRIDGE_NAME,
+      role: this.role,
+    });
   }
 
   setVolume(volume: number): number {
@@ -428,8 +572,7 @@ export default class LiveKitScreenshareBridge {
         audioPublications.forEach((publication) => {
           const { track } = publication;
 
-          // @ts-ignore
-          if (track && track?.setVolume) track.setVolume(volume);
+          if (track instanceof RemoteAudioTrack) track.setVolume(volume);
         });
 
         return volume;
@@ -440,23 +583,14 @@ export default class LiveKitScreenshareBridge {
   }
 
   getVolume(): number {
-    const audioPublications = Array.from(this.audioPublications.values());
+    const remote = Array.from(this.audioPublications.values())
+      .map((publication) => publication.track)
+      .find((track): track is RemoteAudioTrack => track instanceof RemoteAudioTrack);
 
-    if (audioPublications.length > 0) {
-      const remote = audioPublications.find((publication) => {
-        const { track } = publication;
+    // The track reports 0 until an audio element is attached to it
+    if (!remote || remote.attachedElements.length === 0) return DEFAULT_VOLUME;
 
-        // @ts-ignore
-        return track && track.setVolume;
-      });
-
-      if (remote) {
-        // @ts-ignore
-        return remote?.track?.volume;
-      }
-    }
-
-    return DEFAULT_VOLUME;
+    return remote.getVolume();
   }
 
   handleViewerStart(streamId: string): void {
@@ -536,7 +670,7 @@ export default class LiveKitScreenshareBridge {
     };
 
     try {
-      await this.waitForRoomConnection();
+      await waitForRoomConnection(this.liveKitRoom);
       doSubscribe();
     } catch (error) {
       if ((error as Error).message === 'Publication not found') {
@@ -555,16 +689,29 @@ export default class LiveKitScreenshareBridge {
     // @ts-ignore
     const configScreenPubOpts = window.meetingClientSettings.public.media?.livekit?.screenshare?.publishOptions
       || {};
-    const presets = window.meetingClientSettings.public.media?.livekit?.screenshare?.presets;
-    const screenSharePresets = presets
-      ? presets.map((preset: LiveKitPresetConfig) => assemblePresetFromConfig(preset))
+    const configPresets = window.meetingClientSettings.public.media?.livekit?.screenshare?.presets;
+    const presets = configPresets?.length
+      ? resolveConfigPresets(configPresets, stream)
       : getDefaultPresets(stream);
-    const screenShareEncoding = screenSharePresets[screenSharePresets.length - 1]?.encoding
+    const layers = presets.length > 1
+      ? presets.slice(0, -1)
+      : [];
+    const screenShareEncoding = presets[presets.length - 1]?.encoding
       || ScreenSharePresets.h1080fps15.encoding;
+    logger.debug({
+      logCode: 'livekit_screenshare_presets',
+      extraInfo: {
+        presetCount: presets.length,
+        simulcastLayerCount: layers?.length,
+        presets: presets.map((p) => ({
+          width: p.width, height: p.height, maxBitrate: p.encoding.maxBitrate, maxFramerate: p.encoding.maxFramerate,
+        })),
+      },
+    }, `LiveKit: resolved screen share presets (p=${presets.length}, l=${layers?.length})`);
     // @ts-ignore
     const configAudioPubOpts = window.meetingClientSettings.public.media?.livekit?.audio?.publishOptions || {};
     const baseAudioOptions: TrackPublishOptions = {
-      audioPreset: AudioPresets.speech,
+      audioPreset: AudioPresets.music,
       dtx: true,
       red: false,
       forceStereo: false,
@@ -574,6 +721,7 @@ export default class LiveKitScreenshareBridge {
       videoCodec: 'vp8',
       simulcast: true,
       screenShareEncoding,
+      screenShareSimulcastLayers: layers,
       ...configScreenPubOpts,
     };
 
@@ -598,6 +746,13 @@ export default class LiveKitScreenshareBridge {
     };
 
     try {
+      const room = this.liveKitRoom;
+
+      if (!room) {
+        handleInitError(new Error('LiveKit room not available'));
+        return;
+      }
+
       const publishers = stream
         .getTracks()
         .map((track) => {
@@ -609,10 +764,10 @@ export default class LiveKitScreenshareBridge {
             name: `${Auth.userID}-${contentType}-${track.kind}`,
           };
 
-          return () => this.liveKitRoom.localParticipant.publishTrack(track, publishOptions);
+          return () => room.localParticipant.publishTrack(track, publishOptions);
         });
 
-      this.waitForRoomConnection()
+      waitForRoomConnection(this.liveKitRoom)
         .then(() => Promise.all(publishers.map((publish) => publish())))
         .catch(handleInitError);
     } catch (publishError) {
@@ -625,7 +780,9 @@ export default class LiveKitScreenshareBridge {
 
     if (this.role === SEND_ROLE) {
       try {
-        await this.liveKitRoom.localParticipant.setScreenShareEnabled(false);
+        const room = this.liveKitRoom;
+
+        if (room) await room.localParticipant.setScreenShareEnabled(false);
       } catch (error) {
         logger.error({
           logCode: 'livekit_screenshare_exit_error',
@@ -657,5 +814,6 @@ export default class LiveKitScreenshareBridge {
     }
 
     this.outputDeviceId = undefined;
+    setLiveKitScreenshareHasAudio(false);
   }
 }

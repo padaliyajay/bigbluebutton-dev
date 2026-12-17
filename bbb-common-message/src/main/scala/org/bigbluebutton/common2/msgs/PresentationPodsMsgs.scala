@@ -52,6 +52,15 @@ case class SetCurrentPresentationPubMsgBody(podId: String, presentationId: Strin
 // ------------ client to akka-apps ------------
 
 // ------------ bbb-common-web to akka-apps ------------
+case class PresentationConversionCommonBody(
+  podId: String,
+  meetingId: String,
+  presentationName: String,
+  messageKey: String,
+  temporaryPresentationId: String,
+  presentationId: String,
+)
+
 object PresentationConversionUpdateSysPubMsg { val NAME = "PresentationConversionUpdateSysPubMsg" }
 case class PresentationConversionUpdateSysPubMsg(
     header: BbbClientMsgHeader,
@@ -63,7 +72,17 @@ case class PresentationConversionUpdateSysPubMsgBody(
     code:                    String,
     presentationId:          String,
     presName:                String,
-    temporaryPresentationId: String
+    temporaryPresentationId: String,
+)
+
+object PresentationConversionStartedSysPubMsg { val NAME = "PresentationConversionStartedSysPubMsg" }
+case class PresentationConversionStartedSysPubMsg(
+    header: BbbClientMsgHeader,
+    body: PresentationConversionStartedSysPubMsgBody
+) extends StandardMsg
+case class PresentationConversionStartedSysPubMsgBody (
+  common:      PresentationConversionCommonBody,
+  maxDuration: Long
 )
 
 object PresentationPageCountErrorSysPubMsg { val NAME = "PresentationPageCountErrorSysPubMsg" }
@@ -153,7 +172,8 @@ case class PresentationPageConversionStartedSysMsgBody(
     downloadable:   Boolean,
     removable:      Boolean,
     authzToken:     String,
-    numPages:       Int
+    numPages:       Int,
+    systemUpload:   Boolean
 )
 
 object PresentationConversionEndedSysMsg { val NAME = "PresentationConversionEndedSysMsg" }
@@ -317,10 +337,14 @@ case class PresentationUploadedFileVirusErrorEvtMsg(header: BbbClientMsgHeader, 
 case class PresentationUploadedFileVirusErrorEvtMsgBody(podId: String, meetingId: String, presentationName: String,
                                                         messageKey: String, temporaryPresentationId: String, presentationId: String)
 
-object PresentationUploadedFileScanFailedErrorEvtMsg { val NAME = "PresentationUploadedFileScanFailedErrorEvtMsg"}
+object PresentationUploadedFileScanFailedErrorEvtMsg { val NAME = "PresentationUploadedFileScanFailedErrorEvtMsg" }
 case class PresentationUploadedFileScanFailedErrorEvtMsg(header: BbbClientMsgHeader, body: PresentationUploadedFileScanFailedErrorEvtMsgBody) extends BbbCoreMsg
 case class PresentationUploadedFileScanFailedErrorEvtMsgBody(podId: String, meetingId: String, presentationName: String,
                                                              messageKey: String, temporaryPresentationId: String, presentationId: String)
+
+object PresentationUploadedConversionCancelledErrorEvtMsg { val NAME = "PresentationUploadedConversionCancelledErrorEvtMsg" }
+case class PresentationUploadedConversionCancelledErrorEvtMsg(header: BbbClientMsgHeader, body: PresentationUploadedConversionCancelledErrorEvtMsgBody) extends BbbCoreMsg
+case class PresentationUploadedConversionCancelledErrorEvtMsgBody(common: PresentationConversionCommonBody)
 
 object PresentationConversionRequestReceivedEventMsg { val NAME = "PresentationConversionRequestReceivedEventMsg" }
 case class PresentationConversionRequestReceivedEventMsg(
@@ -412,4 +436,10 @@ case class SetPresentationFitToWidthCmdMsgBody(userId: String, pageId: String, f
 object PresentationUploadTokenSysPubMsg { val NAME = "PresentationUploadTokenSysPubMsg" }
 case class PresentationUploadTokenSysPubMsg(header: BbbClientMsgHeader, body: PresentationUploadTokenSysPubMsgBody) extends BbbCoreMsg
 case class PresentationUploadTokenSysPubMsgBody(podId: String, authzToken: String, filename: String, meetingId: String, presentationId: String)
+
+// Sent when a presentation whose conversion bbb-web already started will not be added to a
+// pod, so bbb-web can stop converting it and delete its files.
+object PresentationConversionRejectedSysMsg { val NAME = "PresentationConversionRejectedSysMsg" }
+case class PresentationConversionRejectedSysMsg(header: BbbClientMsgHeader, body: PresentationConversionRejectedSysMsgBody) extends BbbCoreMsg
+case class PresentationConversionRejectedSysMsgBody(meetingId: String, podId: String, presentationId: String, reason: String)
 // ------------ akka-apps to bbb-common-web ------------

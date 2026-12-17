@@ -1,12 +1,13 @@
 import styled from 'styled-components';
 import QuickPollDropdownContainer from '/imports/ui/components/actions-bar/quick-poll-dropdown/container';
+import { smallOnly, hasPhoneDimentions } from '/imports/ui/stylesheets/styled-components/breakpoints';
 import {
+  colorPrimary,
   colorOffWhite,
-  colorBlueLightest,
   toolbarButtonColor,
-  colorDanger,
   colorWhite,
   colorGrayDark,
+  colorBlueLightest,
   toolbarButtonColorDisabled,
 } from '/imports/ui/stylesheets/styled-components/palette';
 import {
@@ -14,24 +15,51 @@ import {
   whiteboardToolbarPaddingSm,
   whiteboardToolbarPadding,
   borderSize,
+  lgBorderRadius,
   smPaddingY,
   borderSizeLarge,
   smPaddingX,
 } from '/imports/ui/stylesheets/styled-components/general';
 import Button from '/imports/ui/components/common/button/component';
 
+const COMPACT_ATTRIBUTE = 'data-compact';
+const OVERFLOWING_ATTRIBUTE = 'data-overflowing';
+const OUT_OF_ROOM_ATTRIBUTE = 'data-out-of-room';
+
 const PresentationToolbarWrapper = styled.div`
-  position: absolute;
-  align-self: center;
+  position: relative;
   z-index: 1;
+  pointer-events: auto;
   background-color: ${colorOffWhite};
   border-top: 1px solid ${colorBlueLightest};
-  min-width: fit-content;
-  width: 100%;
-  bottom: 0px;
+  border-radius: 0 0 ${lgBorderRadius} ${lgBorderRadius};
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
   padding: 2px;
+  box-sizing: border-box;
+
+  width: var(--slide-width, 100%);
+  max-width: 100%;
+
+  &[${OVERFLOWING_ATTRIBUTE}="true"] {
+    width: min-content;
+  }
+
+  &[${OUT_OF_ROOM_ATTRIBUTE}="true"] {
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  @media ${smallOnly}, ${hasPhoneDimentions} {
+    &[${OUT_OF_ROOM_ATTRIBUTE}="true"] {
+      overflow-x: auto;
+      scrollbar-width: none;
+
+      &::-webkit-scrollbar {
+        display: none;
+      }
+    }
+  }
 
   select {
     &:-moz-focusring {
@@ -41,7 +69,7 @@ const PresentationToolbarWrapper = styled.div`
     background-color: ${colorOffWhite};
     color: ${toolbarButtonColor};
     cursor: pointer;
-    margin: 0 ${whiteboardToolbarMargin} 0 0;
+    margin: 0 0 0 0;
     padding: ${whiteboardToolbarPadding};
     padding-left: ${whiteboardToolbarPaddingSm};
 
@@ -99,7 +127,6 @@ const PresentationSlideControls = styled.div`
 const PrevSlideButton = styled(Button)`
   i {
     font-size: 1rem;
-    padding-left: 20%;
 
     [dir="rtl"] & {
       -webkit-transform: scale(-1, 1);
@@ -114,7 +141,6 @@ const PrevSlideButton = styled(Button)`
 const NextSlideButton = styled(Button)`
   i {
     font-size: 1rem;
-    padding-left: 60%;
     
     [dir="rtl"] & {
       -webkit-transform: scale(-1, 1);
@@ -176,6 +202,15 @@ const PresentationZoomControls = styled.div`
   }
 `;
 
+const ZoomToolWrapper = styled.span`
+  display: flex;
+  align-items: center;
+
+  [${COMPACT_ATTRIBUTE}="true"] & {
+    display: none;
+  }
+`;
+
 const FitToWidthButton = styled(Button)`
   border: none !important;
 
@@ -214,13 +249,13 @@ const FitToWidthButton = styled(Button)`
 `;
 
 const MultiUserTool = styled.span`
-  background-color: ${colorDanger};
+  background-color: ${colorPrimary};
   border-radius: 50%;
   width: 1rem;
   height: 1rem;
   position: relative;
   z-index: 2;
-  bottom: 0.5rem;
+  bottom: 0.8rem;
   color: ${colorWhite};
   display: flex;
   justify-content: center;
@@ -231,11 +266,11 @@ const MultiUserTool = styled.span`
   cursor: pointer;
 
   [dir="ltr"] & {
-    right: 1rem;
+    right: .8rem;
   }
 
   [dir="rtl"] & {
-    left: 1rem;
+    left: .8rem;
   }
 `;
 
@@ -270,7 +305,10 @@ const WBAccessButton = styled(Button)`
   }
 
   position: relative;
-  color: ${toolbarButtonColor};
+  color: ${({ $active }) => ($active ? colorPrimary : toolbarButtonColor)};
+  i {
+    color: ${({ $active }) => ($active ? colorPrimary : toolbarButtonColor)};
+  }
   background-color: ${colorOffWhite};
   border-radius: 0;
   box-shadow: none !important;
@@ -314,8 +352,11 @@ const InfiniteWhiteboardButton = styled(Button)`
   }
 `;
 
+export { COMPACT_ATTRIBUTE, OVERFLOWING_ATTRIBUTE, OUT_OF_ROOM_ATTRIBUTE };
+
 export default {
   PresentationToolbarWrapper,
+  ZoomToolWrapper,
   QuickPollButton,
   QuickPollButtonWrapper,
   PresentationSlideControls,

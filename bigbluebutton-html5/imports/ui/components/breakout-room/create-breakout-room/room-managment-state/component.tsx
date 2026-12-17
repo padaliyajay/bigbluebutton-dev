@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback, useEffect, useMemo, useState,
+} from 'react';
 import { defineMessages, useIntl } from 'react-intl';
 import { useQuery } from '@apollo/client';
 import {
@@ -42,6 +44,12 @@ interface RoomManagmentStateProps {
   isUpdate: boolean;
   setNumberOfRooms: React.Dispatch<React.SetStateAction<number>>;
   groups: getMeetingGroupResponse['meeting_group'];
+  freeJoin: boolean;
+  randomlyAssignFunction: (fn: () => void) => void;
+  randomlyAssignModeratorsFunction: (fn: () => void) => void;
+  resetAssignmentsFunction: (fn: () => void) => void;
+  onAssignmentStateChange: (state: 'hasViewers' | 'onlyModerators' | 'allAssigned') => void;
+  isMobile: boolean;
 }
 
 const RoomManagmentState: React.FC<RoomManagmentStateProps> = ({
@@ -61,6 +69,12 @@ const RoomManagmentState: React.FC<RoomManagmentStateProps> = ({
   isUpdate,
   setNumberOfRooms,
   groups,
+  freeJoin,
+  randomlyAssignFunction,
+  randomlyAssignModeratorsFunction,
+  resetAssignmentsFunction,
+  onAssignmentStateChange,
+  isMobile,
 }) => {
   const intl = useIntl();
   const [selectedId, setSelectedId] = useState<string>('');
@@ -76,14 +90,20 @@ const RoomManagmentState: React.FC<RoomManagmentStateProps> = ({
   }>({});
 
   const recordUserMovement = (userId: string, fromRoom: number, toRoom: number) => {
+    // Use the actual running room as fromRoomId source of truth.
+    // If the user was dragged through the unassigned box (fromRoom=0),
+    // the previous movementRegistered entry still holds the real fromRoomId.
+    const runningRoom = runningRooms?.find((r) => r.participants.some((p) => p.user.userId === userId));
+    const fromRoomId = runningRoom?.breakoutRoomMeetingId
+      ?? movementRegistered[userId]?.fromRoomId;
     let updatedMovementRegistered = { ...movementRegistered };
     updatedMovementRegistered = {
       ...updatedMovementRegistered,
       [userId]: {
-        fromSequence: fromRoom,
+        fromSequence: runningRoom?.sequence ?? fromRoom,
         toSequence: toRoom,
-        toRoomId: runningRooms?.find((r) => r.sequence === toRoom)?.breakoutRoomId,
-        fromRoomId: runningRooms?.find((r) => r.sequence === fromRoom)?.breakoutRoomId,
+        toRoomId: runningRooms?.find((r) => r.sequence === toRoom)?.breakoutRoomMeetingId,
+        fromRoomId,
       },
     };
     setMovementRegistered(updatedMovementRegistered);
@@ -114,14 +134,14 @@ const RoomManagmentState: React.FC<RoomManagmentStateProps> = ({
     return defaultName;
   };
 
-  const changeRoomName = (room: number, name: string) => {
+  const changeRoomName = useCallback((room: number, name: string) => {
     setRoomNames((prev) => ({
       ...prev,
       [room]: name,
     }));
-  };
+  }, []);
 
-  const resetRooms = (cap: number) => {
+  const resetRooms = useCallback((cap: number) => {
     setUserAssignedRooms((prev) => {
       const newUserAssignedRooms = { ...prev };
       Object.keys(newUserAssignedRooms).forEach((userId) => {
@@ -129,7 +149,7 @@ const RoomManagmentState: React.FC<RoomManagmentStateProps> = ({
       });
       return newUserAssignedRooms;
     });
-  };
+  }, []);
 
   const randomlyAssign = () => {
     const updatedUserAssignedRooms = { ...userAssignedRooms };
@@ -143,10 +163,66 @@ const RoomManagmentState: React.FC<RoomManagmentStateProps> = ({
       assignments[i] = (i % numberOfRooms) + 1;
     }
 
+    const updatedMovementRegistered = { ...movementRegistered };
     userIds.forEach((userId, index) => {
       const roomNumber = assignments[index];
+      // Find where the user actually is in the running rooms (ground truth),
+      // regardless of any UI reassignments or unassigns done in the modal.
+      const runningRoom = runningRooms?.find((r) => r.participants.some((p) => p.user.userId === userId));
       updatedUserAssignedRooms[userId] = [roomNumber];
+      updatedMovementRegistered[userId] = {
+        fromSequence: runningRoom?.sequence ?? 0,
+        toSequence: roomNumber,
+        fromRoomId: runningRoom?.breakoutRoomMeetingId,
+        toRoomId: runningRooms?.find((r) => r.sequence === roomNumber)?.breakoutRoomMeetingId,
+      };
     });
+    setMovementRegistered(updatedMovementRegistered);
+    setMoveRegisterRef(updatedMovementRegistered);
+    setUserAssignedRooms(updatedUserAssignedRooms);
+  };
+
+  const randomlyAssignModerators = () => {
+    const updatedUserAssignedRooms = { ...userAssignedRooms };
+    const unassignedModerators = users.filter((user) => user.isModerator && (
+      (updatedUserAssignedRooms[user.userId] ?? []).length === 0
+      || (updatedUserAssignedRooms[user.userId] ?? []).includes(0)
+    ));
+    const userIds = unassignedModerators.sort(() => Math.random() - 0.5).map((user) => user.userId);
+    const numberOfUsers = userIds.length;
+    const assignments = new Array(numberOfUsers);
+
+    const roomSizes: { [key: number]: number } = {};
+    for (let r = 1; r <= numberOfRooms; r += 1) {
+      roomSizes[r] = Object.values(updatedUserAssignedRooms).filter(
+        (assignedRooms) => assignedRooms.includes(r),
+      ).length;
+    }
+
+    // eslint-disable-next-line no-plusplus
+    for (let i = 0; i < numberOfUsers; i++) {
+      let minRoom = 1;
+      for (let r = 2; r <= numberOfRooms; r += 1) {
+        if (roomSizes[r] < roomSizes[minRoom]) minRoom = r;
+      }
+      assignments[i] = minRoom;
+      roomSizes[minRoom] += 1;
+    }
+
+    const updatedMovementRegistered = { ...movementRegistered };
+    userIds.forEach((userId, index) => {
+      const roomNumber = assignments[index];
+      const runningRoom = runningRooms?.find((r) => r.participants.some((p) => p.user.userId === userId));
+      updatedUserAssignedRooms[userId] = [roomNumber];
+      updatedMovementRegistered[userId] = {
+        fromSequence: runningRoom?.sequence ?? 0,
+        toSequence: roomNumber,
+        fromRoomId: runningRoom?.breakoutRoomMeetingId,
+        toRoomId: runningRooms?.find((r) => r.sequence === roomNumber)?.breakoutRoomMeetingId,
+      };
+    });
+    setMovementRegistered(updatedMovementRegistered);
+    setMoveRegisterRef(updatedMovementRegistered);
     setUserAssignedRooms(updatedUserAssignedRooms);
   };
 
@@ -177,23 +253,37 @@ const RoomManagmentState: React.FC<RoomManagmentStateProps> = ({
   });
 
   useEffect(() => {
-    if (users.length > 0 && Object.keys(userAssignedRooms).length === 0) {
-      setUserAssignedRooms(
-        users.reduce((acc: { [key: string]: number[] }, user) => {
-          const { userId } = user;
-          acc[userId] = [];
-          return acc;
-        }, {}),
-      );
+    if (users.length > 0) {
+      setUserAssignedRooms((prev) => {
+        const updated = { ...prev };
+
+        // Add new users that don't exist in the state
+        users.forEach((user) => {
+          if (!updated[user.userId]) {
+            updated[user.userId] = [];
+          }
+        });
+
+        // Remove users that are no longer in the users list
+        const currentUserIds = new Set(users.map((u) => u.userId));
+        Object.keys(updated).forEach((userId) => {
+          if (!currentUserIds.has(userId)) {
+            delete updated[userId];
+          }
+        });
+
+        return updated;
+      });
     }
   }, [users]);
 
+  randomlyAssignFunction(randomlyAssign);
+  randomlyAssignModeratorsFunction(randomlyAssignModerators);
+  resetAssignmentsFunction(() => { resetRooms(0); });
+
   // Manage a running room
   useEffect(() => {
-    if (
-      runningRooms
-      && runningRooms.length > 0
-      && Object.keys(userAssignedRooms).length > 0) {
+    if (runningRooms && runningRooms.length > 0) {
       const assignUsers = runningRooms
         .reduce((
           acc: { [key: string]: number[] },
@@ -217,17 +307,23 @@ const RoomManagmentState: React.FC<RoomManagmentStateProps> = ({
       }, {});
 
       setNumberOfRooms(runningRooms.length);
-      setUserAssignedRooms((prev) => ({
-        ...prev,
-        ...assignUsers,
-      }));
+      setUserAssignedRooms((prev) => {
+        const updated = { ...prev };
+        users.forEach((user) => {
+          if (!updated[user.userId]) {
+            updated[user.userId] = [];
+          }
+        });
+        Object.assign(updated, assignUsers);
+        return updated;
+      });
 
       setRoomNames((prev) => ({
         ...prev,
         ...roomNames,
       }));
     }
-  }, [runningRooms, Object.keys(userAssignedRooms).length]);
+  }, [runningRooms, users.length]);
 
   useEffect(() => {
     if (getUserIdsByNumber(0).length === users.length) {
@@ -275,14 +371,13 @@ const RoomManagmentState: React.FC<RoomManagmentStateProps> = ({
   useEffect(() => {
     if (
       groups.length
-      && Object.keys(userAssignedRooms).length > 0
+      && users.length > 0
       && lastBreakoutData
       && !(lastBreakoutData.breakoutRoom_createdLatest.length > 0)
     ) {
-      const updatedUserAssignedRooms = { ...userAssignedRooms };
-      const roomNames: {
-        [key: number]: string;
-      } = {};
+      const roomNamesToSet: { [key: number]: string } = {};
+      const groupUserAssignments: { [key: string]: number[] } = {};
+
       Array.from(groups).forEach((group, index) => {
         const idx = index + 1;
         const userIds = group.usersExtId
@@ -290,23 +385,31 @@ const RoomManagmentState: React.FC<RoomManagmentStateProps> = ({
           .filter((user) => user !== undefined)
           .map((user) => user.userId);
         userIds.forEach((userId) => {
-          if (!updatedUserAssignedRooms[userId]) {
-            updatedUserAssignedRooms[userId] = [idx];
+          if (!groupUserAssignments[userId]) {
+            groupUserAssignments[userId] = [idx];
           } else {
-            updatedUserAssignedRooms[userId].push(idx);
+            groupUserAssignments[userId].push(idx);
           }
         });
-
-        roomNames[idx] = group.name;
+        roomNamesToSet[idx] = group.name;
       });
 
-      setUserAssignedRooms(updatedUserAssignedRooms);
-      setRoomNames(roomNames);
+      setUserAssignedRooms((prev) => {
+        const updated = { ...prev };
+        users.forEach((user) => {
+          if (!updated[user.userId]) {
+            updated[user.userId] = [];
+          }
+        });
+        Object.entries(groupUserAssignments).forEach(([userId, rooms]) => {
+          updated[userId] = rooms;
+        });
+        return updated;
+      });
+
+      setRoomNames(roomNamesToSet);
     }
-  }, [
-    lastBreakoutData,
-    userAssignedRooms,
-  ]);
+  }, [lastBreakoutData, groups, users]);
 
   const rooms = useMemo(() => {
     const roomList: {
@@ -343,28 +446,42 @@ const RoomManagmentState: React.FC<RoomManagmentStateProps> = ({
     setRoomsRef(rooms);
   }, [rooms, setRoomsRef]);
 
+  useEffect(() => {
+    const unassigned = rooms[0]?.users ?? [];
+    if (unassigned.length === 0) {
+      onAssignmentStateChange('allAssigned');
+    } else if (unassigned.every((u) => u.isModerator)) {
+      onAssignmentStateChange('onlyModerators');
+    } else {
+      onAssignmentStateChange('hasViewers');
+    }
+  }, [rooms]);
+
   return (
-    <RendererComponent
-      moveUser={moveUser}
-      rooms={rooms}
-      getRoomName={roomName}
-      changeRoomName={changeRoomName}
-      numberOfRooms={numberOfRooms}
-      selectedId={selectedId ?? ''}
-      setSelectedId={setSelectedId}
-      selectedRoom={selectedRoom}
-      setSelectedRoom={setSelectedRoom}
-      randomlyAssign={randomlyAssign}
-      resetRooms={resetRooms}
-      users={users}
-      currentSlidePrefix={currentSlidePrefix}
-      presentations={presentations}
-      roomPresentations={roomPresentations}
-      setRoomPresentations={setRoomPresentations}
-      getRoomPresentation={getRoomPresentation}
-      currentPresentation={currentPresentation}
-      isUpdate={isUpdate}
-    />
+    <>
+      <RendererComponent
+        moveUser={moveUser}
+        rooms={rooms}
+        getRoomName={roomName}
+        changeRoomName={changeRoomName}
+        numberOfRooms={numberOfRooms}
+        selectedId={selectedId ?? ''}
+        setSelectedId={setSelectedId}
+        selectedRoom={selectedRoom}
+        setSelectedRoom={setSelectedRoom}
+        resetRooms={resetRooms}
+        users={users}
+        currentSlidePrefix={currentSlidePrefix}
+        presentations={presentations}
+        roomPresentations={roomPresentations}
+        setRoomPresentations={setRoomPresentations}
+        getRoomPresentation={getRoomPresentation}
+        currentPresentation={currentPresentation}
+        isUpdate={isUpdate}
+        freeJoin={freeJoin}
+        isMobile={isMobile}
+      />
+    </>
   );
 };
 

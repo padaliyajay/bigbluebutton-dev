@@ -1,8 +1,14 @@
 import { useMutation } from '@apollo/client';
-import React, { useCallback, useEffect, useMemo } from 'react';
+import React, {
+  useCallback, useEffect, useMemo, useRef,
+} from 'react';
+import { useModalRegistration } from '/imports/ui/core/singletons/modalController';
 import { defineMessages, useIntl } from 'react-intl';
+import MenuItem from '@mui/material/MenuItem';
+import { type SelectChangeEvent } from '@mui/material';
+import { BBButton } from '@bigbluebutton/bbb-ui-components-react';
+import { MdClose } from 'react-icons/md';
 import Styled from './styles';
-import ModalFullscreen from '/imports/ui/components/common/modal/fullscreen/component';
 import {
   BreakoutRoom,
   getBreakoutData,
@@ -12,40 +18,32 @@ import {
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
 import { BREAKOUT_ROOM_REQUEST_JOIN_URL } from '../../breakout-room/mutations';
 import useDeduplicatedSubscription from '/imports/ui/core/hooks/useDeduplicatedSubscription';
-import { rejoinAudio } from '../../breakout-room/breakout-room/service';
+import { rejoinAudio, setBreakoutWindowRef } from '../../breakout-room/breakout-room/service';
 import { useBreakoutExitObserver } from './hooks';
 import { useStopMediaOnMainRoom } from '/imports/ui/components/breakout-room/hooks';
 import logger from '/imports/startup/client/logger';
 import useMeeting from '/imports/ui/core/hooks/useMeeting';
 
 const intlMessages = defineMessages({
-  title: {
-    id: 'app.breakoutJoinConfirmation.title',
-    description: 'Join breakout room title',
+  addedToRoom: {
+    id: 'app.breakoutJoinConfirmation.addedToRoom',
+    description: 'Message telling user they were added to a room',
   },
-  message: {
-    id: 'app.breakoutJoinConfirmation.message',
-    description: 'Join breakout confirm message',
+  willBeRedirected: {
+    id: 'app.breakoutJoinConfirmation.willBeRedirected',
+    description: 'Message telling user they will be redirected',
   },
-  freeJoinMessage: {
-    id: 'app.breakoutJoinConfirmation.freeJoinMessage',
-    description: 'Join breakout confirm message',
-  },
-  confirmLabel: {
-    id: 'app.createBreakoutRoom.join',
-    description: 'Join confirmation button label',
-  },
-  confirmDesc: {
-    id: 'app.breakoutJoinConfirmation.confirmDesc',
-    description: 'adds context to confirm option',
+  enterRoom: {
+    id: 'app.breakoutJoinConfirmation.enterRoom',
+    description: 'Enter the room button label',
   },
   dismissLabel: {
     id: 'app.breakoutJoinConfirmation.dismissLabel',
     description: 'Cancel button label',
   },
-  dismissDesc: {
-    id: 'app.breakoutJoinConfirmation.dismissDesc',
-    description: 'adds context to dismiss option',
+  freeJoinMessage: {
+    id: 'app.breakoutJoinConfirmation.freeJoinMessage',
+    description: 'Join breakout confirm message',
   },
   generatingURL: {
     id: 'app.createBreakoutRoom.generatingURLMessage',
@@ -55,12 +53,16 @@ const intlMessages = defineMessages({
     id: 'app.createBreakoutRoom.room',
     description: 'breakout room',
   },
+  closeModal: {
+    id: 'app.modal.close',
+    description: 'Close modal',
+  },
 });
 
 interface BreakoutJoinConfirmationProps {
   freeJoin: boolean;
   breakouts: BreakoutRoom[];
-  currentUserJoined: boolean,
+  currentUserJoined: boolean;
   presenter: boolean;
 }
 
@@ -75,123 +77,156 @@ const BreakoutJoinConfirmation: React.FC<BreakoutJoinConfirmationProps> = ({
   const stopMediaOnMainRoom = useStopMediaOnMainRoom();
   const intl = useIntl();
   const [waiting, setWaiting] = React.useState(false);
-  const [isOpen, setIsOpen] = React.useState(false);
+  const { isOpen, open, close } = useModalRegistration({ id: 'breakoutJoinConfirmation', priority: 'low' });
+  const [dismissedInvitationKey, setDismissedInvitationKey] = React.useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  const currentInvitationKey = React.useMemo(
+    () => breakouts
+      .filter((br) => br.showInvitation)
+      .map((br) => br.assignedAt ?? '')
+      .sort()
+      .join(','),
+    [breakouts],
+  );
+  const isDismissed = dismissedInvitationKey !== null
+    && dismissedInvitationKey !== ''
+    && dismissedInvitationKey === currentInvitationKey;
 
   const uniqueMatch = (arr: BreakoutRoom[], predicate: (item: BreakoutRoom) => boolean) => {
     const matches = arr.filter(predicate);
     return matches.length === 1 ? matches[0] : null;
   };
 
-  const defaultSelectedBreakoutId = uniqueMatch(breakouts, (br) => br.showInvitation)?.breakoutRoomId
-      || uniqueMatch(breakouts, (br) => br.isLastAssignedRoom)?.breakoutRoomId
-      || breakouts.find((br) => br.joinURL != null)?.breakoutRoomId
-      || breakouts[0]?.breakoutRoomId;
+  const defaultSelectedBreakoutId = uniqueMatch(breakouts, (br) => br.showInvitation)?.breakoutRoomMeetingId
+      || uniqueMatch(breakouts, (br) => br.isLastAssignedRoom)?.breakoutRoomMeetingId
+      || breakouts.find((br) => br.joinURL != null)?.breakoutRoomMeetingId
+      || breakouts[0]?.breakoutRoomMeetingId;
 
   const [selectValue, setSelectValue] = React.useState('');
 
-  const requestJoinURL = (breakoutRoomId: string) => {
-    breakoutRoomRequestJoinURL({ variables: { breakoutRoomId } });
+  const requestJoinURL = (breakoutRoomMeetingId: string) => {
+    breakoutRoomRequestJoinURL({ variables: { breakoutRoomMeetingId } });
   };
 
   // request join url if free join is enabled and user is not assigned to any room
-  if (defaultSelectedBreakoutId === breakouts[0].breakoutRoomId) {
-    const selectedBreakout = breakouts.find(({ breakoutRoomId }) => breakoutRoomId === defaultSelectedBreakoutId);
+  if (defaultSelectedBreakoutId === breakouts[0].breakoutRoomMeetingId) {
+    const selectedBreakout = breakouts.find(
+      ({ breakoutRoomMeetingId }) => breakoutRoomMeetingId === defaultSelectedBreakoutId,
+    );
     if (!selectedBreakout?.joinURL && !waiting) {
       requestJoinURL(defaultSelectedBreakoutId);
       setWaiting(true);
     }
   }
 
-  const handleSelectChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
-    setSelectValue(event.target.value);
-    const selectedBreakout = breakouts.find(({ breakoutRoomId }) => breakoutRoomId === event.target.value);
+  const handleSelectChange = (event: SelectChangeEvent<unknown>) => {
+    const value = event.target.value as string;
+    setSelectValue(value);
+    const selectedBreakout = breakouts.find(
+      ({ breakoutRoomMeetingId }) => breakoutRoomMeetingId === value,
+    );
     if (!selectedBreakout?.joinURL) {
-      requestJoinURL(event.target.value);
+      requestJoinURL(value);
       setWaiting(true);
     }
   };
 
   useEffect(() => {
-    // If User is Moved to a new room, the select value is updated
     if (defaultSelectedBreakoutId) {
       setSelectValue(defaultSelectedBreakoutId);
     }
   }, [defaultSelectedBreakoutId]);
 
+  const handleClose = useCallback(() => {
+    close();
+    setWaiting(false);
+    setDismissedInvitationKey(currentInvitationKey);
+    callHandleInviteDismissedAt();
+  }, [callHandleInviteDismissedAt, close, currentInvitationKey]);
+
   const handleJoinBreakoutConfirmation = useCallback(() => {
-    stopMediaOnMainRoom(presenter);
+    const breakout = (!freeJoin || breakouts.length === 1)
+      ? breakouts.find((br) => br.showInvitation || br.isLastAssignedRoom) || breakouts[0]
+      : breakouts.find(({ breakoutRoomMeetingId }) => breakoutRoomMeetingId === selectValue);
 
-    if (breakouts.length === 1) {
-      const breakout = breakouts[0];
-
-      if (breakout?.joinURL) {
-        window.open(breakout.joinURL, '_blank');
+    if (!breakout?.joinURL) {
+      if (breakout?.breakoutRoomMeetingId) {
+        requestJoinURL(breakout.breakoutRoomMeetingId);
+        setWaiting(true);
       }
-      setIsOpen(false);
-    } else {
-      const selectedBreakout = breakouts.find(({ breakoutRoomId }) => breakoutRoomId === selectValue);
-      if (selectedBreakout?.joinURL) {
-        // log which breakout room the user is joining
-        logger.info({
-          logCode: 'breakoutroom_freejoin_selected',
-          extraInfo: { selectedBreakout },
-        }, 'User selected breakout room to join');
-
-        window.open(selectedBreakout.joinURL, '_blank');
-      }
+      return;
     }
-  }, [breakouts, selectValue, presenter, stopMediaOnMainRoom]);
+
+    logger.info({
+      logCode: 'breakoutroom_join_confirmation',
+      extraInfo: { breakout },
+    }, 'User confirmed joining breakout room');
+
+    const win = window.open(breakout.joinURL, '_blank');
+    if (win) setBreakoutWindowRef(win);
+    stopMediaOnMainRoom(presenter);
+    close();
+    setDismissedInvitationKey(currentInvitationKey);
+  }, [breakouts, close, selectValue, presenter, stopMediaOnMainRoom, freeJoin, currentInvitationKey]);
+
+  const assignedBreakout = breakouts.find((br) => br.showInvitation || br.isLastAssignedRoom) || breakouts[0];
+  const roomName = assignedBreakout.isDefaultName
+    ? intl.formatMessage(intlMessages.breakoutRoom, { roomNumber: assignedBreakout.sequence })
+    : assignedBreakout.shortName;
 
   const select = useMemo(() => {
     return (
       <Styled.SelectParent>
-        {`${intl.formatMessage(intlMessages.freeJoinMessage)}`}
+        <Styled.BodyText>
+          {intl.formatMessage(intlMessages.freeJoinMessage)}
+        </Styled.BodyText>
         <Styled.Select
           value={selectValue}
           onChange={handleSelectChange}
           disabled={waiting}
-          data-test="selectBreakoutRoomBtn"
-        >
-          {
-            breakouts.sort((a, b) => a.sequence - b.sequence).map(({
-              shortName, breakoutRoomId, isDefaultName, sequence,
-            }) => (
-              <option
-                data-test="roomOption"
-                key={breakoutRoomId}
-                value={breakoutRoomId}
-              >
-                {isDefaultName ? intl.formatMessage(intlMessages.breakoutRoom, { roomNumber: sequence }) : shortName}
-              </option>
-            ))
+          SelectDisplayProps={
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            { 'data-test': 'selectBreakoutRoomBtn' } as unknown as React.HTMLAttributes<HTMLDivElement>
           }
+        >
+          {[...breakouts].sort((a, b) => a.sequence - b.sequence).map(({
+            shortName, breakoutRoomMeetingId, isDefaultName, sequence,
+          }) => (
+            <MenuItem
+              data-test="roomOption"
+              key={breakoutRoomMeetingId}
+              value={breakoutRoomMeetingId}
+            >
+              {isDefaultName ? intl.formatMessage(intlMessages.breakoutRoom, { roomNumber: sequence }) : shortName}
+            </MenuItem>
+          ))}
         </Styled.Select>
-        { waiting ? <span data-test="labelGeneratingURL">{intl.formatMessage(intlMessages.generatingURL)}</span> : null}
+        {waiting ? (
+          <Styled.BodyText>{intl.formatMessage(intlMessages.generatingURL)}</Styled.BodyText>
+        ) : null}
       </Styled.SelectParent>
     );
   }, [breakouts, waiting, selectValue]);
 
-  const roomName = breakouts[0].isDefaultName
-    ? intl.formatMessage(intlMessages.breakoutRoom, { roomNumber: breakouts[0].sequence })
-    : breakouts[0].shortName;
-
   useEffect(() => {
-    if (waiting) {
-      const breakout = breakouts.find(({ breakoutRoomId }) => breakoutRoomId === selectValue);
-      if (breakout?.joinURL) {
-        setWaiting(false);
-      }
+    if (!waiting) return;
+    const breakout = breakouts.find(
+      ({ breakoutRoomMeetingId }) => breakoutRoomMeetingId === selectValue,
+    );
+    if (breakout?.joinURL) {
+      setWaiting(false);
     }
-  }, [breakouts, waiting]);
+  }, [breakouts, waiting, selectValue]);
 
   useEffect(() => {
-    if (breakouts?.length > 0 && !currentUserJoined) {
-      setIsOpen(true);
+    if (breakouts?.length > 0 && !currentUserJoined && !isDismissed) {
+      open();
     }
-  }, [breakouts, currentUserJoined]);
+  }, [breakouts, currentUserJoined, isDismissed]);
 
   useEffect(() => {
-    // log which breakout rooms the user has the option to join
     if (freeJoin) {
       logger.info({
         logCode: 'breakoutroom_freejoin_options',
@@ -200,32 +235,102 @@ const BreakoutJoinConfirmation: React.FC<BreakoutJoinConfirmationProps> = ({
     }
   }, []);
 
+  const handleOverlayClick = useCallback(() => {
+    handleClose();
+  }, [handleClose]);
+
+  useEffect(() => {
+    if (isOpen) {
+      previousFocusRef.current = document.activeElement as HTMLElement;
+      const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      );
+      focusable?.[0]?.focus();
+    } else if (previousFocusRef.current) {
+      previousFocusRef.current.focus();
+      previousFocusRef.current = null;
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusable = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => !el.hasAttribute('disabled'));
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey) {
+          if (document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, handleClose]);
+
+  if (!isOpen) return null;
+
   return (
-    <ModalFullscreen
-      title={intl.formatMessage(intlMessages.title)}
-      confirm={{
-        callback: handleJoinBreakoutConfirmation,
-        label: intl.formatMessage(intlMessages.confirmLabel),
-        description: intl.formatMessage(intlMessages.confirmDesc),
-        icon: 'popout_window',
-        disabled: waiting,
-      }}
-      dismiss={{
-        callback: () => {
-          setIsOpen(false);
-          callHandleInviteDismissedAt();
-        },
-        label: intl.formatMessage(intlMessages.dismissLabel),
-        description: intl.formatMessage(intlMessages.dismissDesc),
-      }}
-      {...{
-        setIsOpen,
-        isOpen,
-        priority: 'medium',
-      }}
-    >
-      {freeJoin ? select : `${intl.formatMessage(intlMessages.message)} ${roomName}?`}
-    </ModalFullscreen>
+    <Styled.Overlay onClick={handleOverlayClick}>
+      {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
+      <Styled.Dialog ref={dialogRef} role="dialog" aria-modal="true" aria-label={roomName} data-test="breakoutJoinConfirmationDialog" onClick={(e) => e.stopPropagation()}>
+        <Styled.Header>
+          <Styled.Title>{roomName}</Styled.Title>
+          <Styled.CloseButton
+            layout="circle"
+            variant="subtle"
+            icon={<MdClose size="1.25rem" />}
+            onClick={handleClose}
+            ariaLabel={intl.formatMessage(intlMessages.closeModal)}
+            dataTest="closeBreakoutJoinConfirmation"
+          />
+        </Styled.Header>
+        <Styled.Body>
+          {freeJoin ? select : (
+            <>
+              <Styled.BodyText>
+                {intl.formatMessage(intlMessages.addedToRoom, { roomName })}
+              </Styled.BodyText>
+              <Styled.BodyText>
+                {intl.formatMessage(intlMessages.willBeRedirected)}
+              </Styled.BodyText>
+            </>
+          )}
+        </Styled.Body>
+        <Styled.Footer>
+          <BBButton
+            variant="secondary"
+            label={intl.formatMessage(intlMessages.dismissLabel)}
+            onClick={handleClose}
+            dataTest="modalDismissButton"
+          />
+          <BBButton
+            variant="primary"
+            label={intl.formatMessage(intlMessages.enterRoom)}
+            onClick={handleJoinBreakoutConfirmation}
+            disabled={waiting}
+            dataTest="modalConfirmButton"
+          />
+        </Styled.Footer>
+      </Styled.Dialog>
+    </Styled.Overlay>
   );
 };
 
@@ -236,6 +341,7 @@ const BreakoutJoinConfirmationContainer: React.FC = () => {
       lastBreakoutRoom: u.lastBreakoutRoom,
       presenter: u.presenter,
       breakoutRoomsSummary: u.breakoutRoomsSummary,
+      bot: u.bot,
     };
   });
 
@@ -259,16 +365,18 @@ const BreakoutJoinConfirmationContainer: React.FC = () => {
 
   if (!hasInvitationToShow) return null;
 
+  if (currentUser?.bot) return null;
+
   if (currentUser?.isModerator
       && !currentMeeting?.breakoutRoomsCommonProperties?.sendInvitationToModerators) return null;
 
-  if (!breakoutData || breakoutData.breakoutRoom.length === 0) return null;
+  if (!breakoutData || (breakoutData.breakoutRoom?.length ?? 0) === 0) return null;
 
   return (
     <BreakoutJoinConfirmation
       freeJoin={currentMeeting?.breakoutRoomsCommonProperties?.freeJoin ?? false}
       breakouts={breakoutData.breakoutRoom}
-      currentUserJoined={currentUser?.lastBreakoutRoom?.currentlyInRoom ?? false}
+      currentUserJoined={currentUser?.lastBreakoutRoom?.isUserCurrentlyInRoom ?? false}
       presenter={currentUser?.presenter ?? false}
     />
   );

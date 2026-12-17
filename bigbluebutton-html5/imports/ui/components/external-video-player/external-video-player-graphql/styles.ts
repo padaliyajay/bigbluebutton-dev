@@ -1,6 +1,8 @@
 import styled from 'styled-components';
 import ReactPlayer from 'react-player';
 import React from 'react';
+import { lgBorderRadius } from '/imports/ui/stylesheets/styled-components/general';
+import Button from '/imports/ui/components/common/button/component';
 
 type VideoPlayerWrapperProps = {
   fullscreen: boolean;
@@ -8,7 +10,7 @@ type VideoPlayerWrapperProps = {
 };
 
 type ContainerProps = {
-  isResizing: boolean;
+  preventInteraction: boolean;
   isMinimized: boolean;
 };
 
@@ -17,8 +19,9 @@ export const Container = styled.span<ContainerProps>`
   pointer-events: inherit;
   background: var(--color-black);
   overflow: hidden;
+  border-radius: ${lgBorderRadius};
 
-  ${({ isResizing }) => isResizing && `
+  ${({ preventInteraction }) => preventInteraction && `
     pointer-events: none;
   `}
   ${({ isMinimized }) => isMinimized && `
@@ -71,9 +74,24 @@ export const VideoPlayer = styled(ReactPlayer)`
   }
 `;
 
+// @ts-ignore - as button comes from JS, we can't provide its props
+export const ExternalVideoCloseButton = styled(Button)`
+  z-index: 1;
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: auto;
+  cursor: pointer;
+  [dir="rtl"] & {
+    right: auto;
+    left :0;
+  }
+`;
+
 export default {
   VideoPlayerWrapper,
   AutoPlayWarning,
   VideoPlayer,
   Container,
+  ExternalVideoCloseButton,
 };

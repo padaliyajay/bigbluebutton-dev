@@ -7,6 +7,7 @@ import Styled from './styles';
 import { uniqueId } from '/imports/utils/string-utils';
 
 const propTypes = {
+  id: PropTypes.string,
   intl: PropTypes.shape({
     formatMessage: PropTypes.func.isRequired,
   }).isRequired,
@@ -22,6 +23,7 @@ const propTypes = {
 };
 
 const defaultProps = {
+  id: undefined,
   kind: 'audioinput',
   blocked: false,
   deviceId: '',
@@ -76,11 +78,12 @@ class DeviceSelector extends Component {
     const { intl, kind } = this.props;
     const label = kind === 'audioinput' ? intlMessages.fallbackInputLabel : intlMessages.fallbackOutputLabel;
 
-    return intl.formatMessage(label, { 0: index });
+    return intl.formatMessage(label, { index });
   }
 
   render() {
     const {
+      id,
       intl,
       kind,
       blocked,
@@ -117,6 +120,7 @@ class DeviceSelector extends Component {
 
     return (
       <Styled.Select
+        id={id}
         value={deviceId}
         onChange={this.handleSelectChange}
         disabled={!options.length}

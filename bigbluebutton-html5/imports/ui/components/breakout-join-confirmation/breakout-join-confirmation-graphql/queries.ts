@@ -5,8 +5,9 @@ export interface BreakoutRoom {
   sequence: number;
   showInvitation: boolean;
   isLastAssignedRoom: boolean;
+  assignedAt: string | null;
   joinURL: string | null;
-  breakoutRoomId: string;
+  breakoutRoomMeetingId: string;
   isDefaultName: boolean;
   isUserCurrentlyInRoom: boolean;
   participants: Array<{
@@ -36,8 +37,9 @@ export const getBreakoutData = gql`
       sequence
       showInvitation
       isLastAssignedRoom
+      assignedAt
       joinURL
-      breakoutRoomId
+      breakoutRoomMeetingId
       isDefaultName
       isUserCurrentlyInRoom
       participants(order_by: {userId: asc}) {

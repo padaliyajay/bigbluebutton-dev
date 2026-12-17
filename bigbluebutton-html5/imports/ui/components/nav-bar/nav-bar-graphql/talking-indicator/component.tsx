@@ -1,22 +1,18 @@
 import React, { useEffect, useMemo } from 'react';
+import cx from 'classnames';
 import { defineMessages, useIntl } from 'react-intl';
-import useMeeting from '/imports/ui/core/hooks/useMeeting';
-import { uniqueId } from '/imports/utils/string-utils';
+import { isEqual } from 'radash';
+import Auth from '/imports/ui/services/auth/index';
 import Styled from './styles';
 import { User } from '/imports/ui/Types/user';
 import useCurrentUser from '/imports/ui/core/hooks/useCurrentUser';
 import { muteUser } from './service';
 import useToggleVoice from '../../../audio/audio-graphql/hooks/useToggleVoice';
 import { setTalkingIndicatorList } from '/imports/ui/core/hooks/useTalkingIndicator';
-import { VoiceActivityResponse } from '/imports/ui/core/graphql/queries/whoIsTalking';
 import useTalkingUsers from '/imports/ui/core/hooks/useTalkingUsers';
 import { partition } from '/imports/utils/array-utils';
-import logger from '/imports/startup/client/logger';
-import connectionStatus from '/imports/ui/core/graphql/singletons/connectionStatus';
 
 const TALKING_INDICATORS_MAX = 8;
-
-type VoiceItem = VoiceActivityResponse['user_voice_activity_stream'][number];
 
 const intlMessages = defineMessages({
   wasTalking: {
@@ -43,177 +39,183 @@ const intlMessages = defineMessages({
     id: 'app.talkingIndicator.ariaMuteDesc',
     description: 'Desc for mute action',
   },
+  hiddenUser: {
+    id: 'app.talkingIndicator.hiddenUser',
+    description: 'stands in for the name of a speaker this viewer may not identify',
+  },
 });
 
 interface TalkingIndicatorProps {
-  talkingUsers: Array<VoiceActivityResponse['user_voice_activity_stream'][number]>;
-  isBreakout: boolean;
+  talkingUsers: Omit<TalkingIndicatorItemProps, 'isModerator' | 'toggleVoice'>[];
   moreThanMaxIndicators: boolean;
   isModerator: boolean;
   toggleVoice: (userId: string, muted: boolean) => void;
 }
 
+interface TalkingIndicatorItemProps {
+  talking: boolean;
+  muted: boolean;
+  speechLocale?: string;
+  name: string;
+  role?: string;
+  userId: string;
+  isModerator: boolean;
+  toggleVoice: (userId: string, muted: boolean) => void;
+}
+
+interface TalkingIndicatorOverflowProps {
+  nobodyTalking: boolean;
+  userCount: number;
+}
+
+const TalkingIndicatorItem: React.FC<TalkingIndicatorItemProps> = ({
+  talking,
+  muted,
+  speechLocale,
+  name,
+  role,
+  userId,
+  isModerator,
+  toggleVoice,
+}) => {
+  const ROLE_MODERATOR = window.meetingClientSettings.public.user.role_moderator;
+  const intl = useIntl();
+  const isYou = userId === Auth.userID;
+  const isTalkingUserMod = role === ROLE_MODERATOR;
+  const isMuteActionAvailable = isModerator;
+
+  const ariaLabel = intl.formatMessage(talking
+    ? intlMessages.isTalking : intlMessages.wasTalking, {
+    userName: name,
+  });
+  let icon = talking ? 'unmute' : 'blank';
+  icon = muted ? 'mute' : icon;
+  return (
+    <Styled.TalkingIndicatorWrapper
+      className={cx('bbb-talking-indicator__item', {
+        'bbb-talking-indicator__item--talking': talking,
+        'bbb-talking-indicator__item--muted': muted,
+        'bbb-talking-indicator__item--moderator': isTalkingUserMod,
+        'bbb-talking-indicator__item--you': isYou,
+      })}
+      talking={talking}
+      muted={muted}
+    >
+      {speechLocale && (
+        <Styled.CCIcon
+          iconName={muted ? 'closed_caption_stop' : 'closed_caption'}
+          muted={muted}
+          talking={talking}
+        />
+      )}
+      <Styled.TalkingIndicatorButton
+        $spoke={!talking || undefined}
+        $muted={muted || undefined}
+        $isViewer={!isMuteActionAvailable || undefined}
+        $talkingUserIsViewer={!isTalkingUserMod && !isYou}
+        $you={isYou}
+        $moderator={isTalkingUserMod}
+        key={userId}
+        onClick={() => {
+          // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+          // @ts-ignore - call signature is misse due the function being wrapped
+          muteUser(userId, muted, isMuteActionAvailable, toggleVoice);
+        }}
+        label={name}
+        tooltipLabel={!muted && isMuteActionAvailable
+          ? `${intl.formatMessage(intlMessages.muteLabel)} ${name}`
+          : null}
+        data-test={talking ? 'isTalking' : 'wasTalking'}
+        aria-label={ariaLabel}
+        aria-describedby={talking ? 'description' : null}
+        color="primary"
+        icon={icon}
+        size="lg"
+      >
+        {talking ? (
+          <Styled.Hidden id="description">
+            {`${intl.formatMessage(intlMessages.ariaMuteDesc)}`}
+          </Styled.Hidden>
+        ) : null}
+      </Styled.TalkingIndicatorButton>
+    </Styled.TalkingIndicatorWrapper>
+  );
+};
+
+// Memoized per user: the list re-renders on every talking change of anyone.
+const MemoizedTalkingIndicatorItem = React.memo(TalkingIndicatorItem);
+
+const TalkingIndicatorOverflow: React.FC<TalkingIndicatorOverflowProps> = ({
+  nobodyTalking,
+  userCount,
+}) => {
+  const intl = useIntl();
+  const { moreThanMaxIndicatorsTalking, moreThanMaxIndicatorsWereTalking } = intlMessages;
+
+  const ariaLabel = intl.formatMessage(nobodyTalking
+    ? moreThanMaxIndicatorsWereTalking : moreThanMaxIndicatorsTalking, {
+    userCount,
+  });
+
+  return (
+    <Styled.TalkingIndicatorButton
+      $spoke={nobodyTalking}
+      $muted={false}
+      $you={false}
+      $talkingUserIsViewer
+      onClick={() => { }} // maybe add a dropdown to show the rest of the users
+      label="..."
+      tooltipLabel={ariaLabel}
+      aria-label={ariaLabel}
+      color="primary"
+      size="sm"
+    />
+  );
+};
+
+const MemoizedTalkingIndicatorOverflow = React.memo(TalkingIndicatorOverflow);
+
 const TalkingIndicator: React.FC<TalkingIndicatorProps> = ({
   talkingUsers,
-  isBreakout,
   moreThanMaxIndicators,
   isModerator,
   toggleVoice,
 }) => {
-  const intl = useIntl();
-  useEffect(() => {
-    // component will unmount
-    return () => {
-      setTalkingIndicatorList([]);
-    };
-  }, []);
-
-  const filteredTalkingUsers = talkingUsers.map((talkingUser) => {
-    const {
-      talking,
-      muted,
-      user: {
-        color,
-        speechLocale,
-        name,
-      },
-      userId,
-    } = talkingUser;
-    return {
-      talking,
-      muted,
-      color,
-      speechLocale,
-      name,
-      userId,
-    };
-  });
-
-  const talkingElements = useMemo(() => filteredTalkingUsers.map((talkingUser) => {
-    const {
-      talking,
-      muted,
-      color,
-      speechLocale,
-      name,
-      userId,
-    } = talkingUser;
-
-    const ariaLabel = intl.formatMessage(talking
-      ? intlMessages.isTalking : intlMessages.wasTalking, {
-      userName: name,
-    });
-    let icon = talking ? 'unmute' : 'blank';
-    icon = muted ? 'mute' : icon;
-    return (
-      <Styled.TalkingIndicatorWrapper
-        key={userId}
-        talking={talking}
-        muted={muted}
-      >
-        {speechLocale && (
-          <Styled.CCIcon
-            iconName={muted ? 'closed_caption_stop' : 'closed_caption'}
-            muted={muted}
-            talking={talking}
-          />
-        )}
-        <Styled.TalkingIndicatorButton
-          $spoke={!talking || undefined}
-          $muted={muted || undefined}
-          $isViewer={!isModerator || undefined}
-          key={userId}
-          onClick={() => {
-            // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-            // @ts-ignore - call signature is misse due the function being wrapped
-            muteUser(userId, muted, isBreakout, isModerator, toggleVoice);
-          }}
-          label={name}
-          tooltipLabel={!muted && isModerator
-            ? `${intl.formatMessage(intlMessages.muteLabel)} ${name}`
-            : null}
-          data-test={talking ? 'isTalking' : 'wasTalking'}
-          aria-label={ariaLabel}
-          aria-describedby={talking ? 'description' : null}
-          color="primary"
-          icon={icon}
-          size="lg"
-          style={
-            isModerator
-              ? {
-                backgroundColor: color,
-                border: `solid 2px ${color}`,
-              }
-              : undefined
-          }
-        >
-          {talking ? (
-            <Styled.Hidden id="description">
-              {`${intl.formatMessage(intlMessages.ariaMuteDesc)}`}
-            </Styled.Hidden>
-          ) : null}
-        </Styled.TalkingIndicatorButton>
-      </Styled.TalkingIndicatorWrapper>
-    );
-  }), [filteredTalkingUsers]);
-
-  const maxIndicator = () => {
-    if (!moreThanMaxIndicators) return null;
-
-    const nobodyTalking = filteredTalkingUsers.every((user) => !user.talking);
-
-    const { moreThanMaxIndicatorsTalking, moreThanMaxIndicatorsWereTalking } = intlMessages;
-
-    const ariaLabel = intl.formatMessage(nobodyTalking
-      ? moreThanMaxIndicatorsWereTalking : moreThanMaxIndicatorsTalking, {
-      userCount: filteredTalkingUsers.length,
-    });
-
-    return (
-      <Styled.TalkingIndicatorButton
-        $spoke={nobodyTalking}
-        $muted={false}
-        $isViewer={false}
-        key={uniqueId('_has__More_')}
-        onClick={() => { }} // maybe add a dropdown to show the rest of the users
-        label="..."
-        tooltipLabel={ariaLabel}
-        aria-label={ariaLabel}
-        color="primary"
-        size="sm"
-        style={
-          isModerator ? {
-            backgroundColor: '#4a148c',
-            border: 'solid 2px #4a148c',
-            cursor: 'default',
-          } : undefined
-        }
-      />
-    );
-  };
+  const talkingElements = talkingUsers.map((talkingUser) => (
+    <MemoizedTalkingIndicatorItem
+      key={talkingUser.userId}
+      // eslint-disable-next-line react/jsx-props-no-spreading
+      {...talkingUser}
+      isModerator={isModerator}
+      toggleVoice={toggleVoice}
+    />
+  ));
 
   return (
-    <Styled.IsTalkingWrapper data-test="talkingIndicator">
+    <Styled.IsTalkingWrapper className="bbb-talking-indicator" data-test="talkingIndicator">
       <Styled.Speaking>
         {talkingElements}
-        {maxIndicator()}
+        {moreThanMaxIndicators ? (
+          <MemoizedTalkingIndicatorOverflow
+            key="_has__More_"
+            nobodyTalking={talkingUsers.every((user) => !user.talking)}
+            userCount={talkingUsers.length}
+          />
+        ) : null}
       </Styled.Speaking>
     </Styled.IsTalkingWrapper>
   );
 };
 
+// Deep-compared: the container rebuilds the list on every render, and most of
+// those renders leave it unchanged.
+const MemoizedTalkingIndicator = React.memo(TalkingIndicator, isEqual);
+
 const TalkingIndicatorContainer: React.FC = () => {
+  const intl = useIntl();
   const { data: currentUser } = useCurrentUser((u: Partial<User>) => ({
     userId: u?.userId,
     isModerator: u?.isModerator,
-  }));
-
-  const {
-    data: currentMeeting,
-    loading: isBreakoutLoading,
-    errors: isBreakoutError,
-  } = useMeeting((m) => ({
-    isBreakout: m.isBreakout,
   }));
 
   const toggleVoice = useToggleVoice();
@@ -221,12 +223,12 @@ const TalkingIndicatorContainer: React.FC = () => {
   const talkingUsers = useMemo(() => {
     const [muted, unmuted] = partition(
       Object.values(talkingUsersData),
-      (v: VoiceItem) => v.muted,
-    ) as [VoiceItem[], VoiceItem[]];
+      (v) => v.muted,
+    );
     const [talking, silent] = partition(
       unmuted,
-      (v: VoiceItem) => v.talking,
-    ) as [VoiceItem[], VoiceItem[]];
+      (v) => v.talking,
+    );
     return [
       ...talking.sort((v1, v2) => {
         if (!v1.startTime && !v2.startTime) return 0;
@@ -249,28 +251,41 @@ const TalkingIndicatorContainer: React.FC = () => {
     ].slice(0, TALKING_INDICATORS_MAX);
   }, [talkingUsersData]);
 
-  if (talkingUsersLoading || isBreakoutLoading) return null;
+  useEffect(() => {
+    setTalkingIndicatorList(talkingUsersLoading
+      ? []
+      : talkingUsers.map(({ user, ...rest }) => ({ ...rest, ...user })));
+  }, [talkingUsers, talkingUsersLoading]);
 
-  if (isBreakoutError) {
-    connectionStatus.setSubscriptionFailed(true);
-    logger.error(
-      {
-        logCode: 'subscription_Failed',
-        extraInfo: {
-          error: isBreakoutError,
-        },
-      },
-      'Subscription failed to load',
-    );
-    return null;
-  }
+  useEffect(() => () => setTalkingIndicatorList([]), []);
 
-  const isBreakout = currentMeeting?.isBreakout ?? false;
-  setTalkingIndicatorList(talkingUsers.map(({ user, ...rest }) => ({ ...rest, ...user })));
+  if (talkingUsersLoading) return null;
+
+  const indicatorUsers = talkingUsers.map(({
+    talking,
+    muted,
+    userId,
+    user: {
+      speechLocale,
+      name,
+      role,
+      hidden,
+    },
+  }) => ({
+    talking,
+    muted,
+    speechLocale,
+    // A hidden user is one whose identity this viewer is not entitled to. The indicator
+    // still shows that someone is speaking - they are audible either way - under a
+    // placeholder that stands in for the name everywhere it would have been rendered.
+    name: hidden ? intl.formatMessage(intlMessages.hiddenUser) : name,
+    role,
+    userId,
+  }));
+
   return (
-    <TalkingIndicator
-      talkingUsers={talkingUsers}
-      isBreakout={isBreakout}
+    <MemoizedTalkingIndicator
+      talkingUsers={indicatorUsers}
       moreThanMaxIndicators={talkingUsers.length >= TALKING_INDICATORS_MAX}
       isModerator={currentUser?.isModerator ?? false}
       toggleVoice={toggleVoice}

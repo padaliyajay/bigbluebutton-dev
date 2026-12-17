@@ -2,23 +2,19 @@ package org.bigbluebutton.core.apps.whiteboard
 
 import org.apache.pekko.actor.ActorContext
 import org.apache.pekko.event.Logging
+import org.bigbluebutton.core.apps.presentationpod.PresentationPodsApp
+import org.bigbluebutton.core.domain.MeetingState2x
 import org.bigbluebutton.core.running.LiveMeeting
 import org.bigbluebutton.common2.msgs.AnnotationVO
-import scala.collection.immutable.{ Map }
 
 case class Whiteboard(
     id:             String,
-    multiUser:      Array[String],
-    oldMultiUser:   Array[String],
-    changedModeOn:  Long,
     annotationsMap: Map[String, AnnotationVO]
 )
 
 class WhiteboardApp2x(implicit val context: ActorContext)
   extends SendCursorPositionPubMsgHdlr
-  with ClearWhiteboardPubMsgHdlr
   with DeleteWhiteboardAnnotationsPubMsgHdlr
-  with ModifyWhiteboardAccessPubMsgHdlr
   with SendWhiteboardAnnotationsPubMsgHdlr
   with GetWhiteboardAnnotationsReqMsgHdlr {
 
@@ -28,12 +24,37 @@ class WhiteboardApp2x(implicit val context: ActorContext)
       whiteboardId: String,
       requesterId:  String,
       annotations:  Array[AnnotationVO],
+      state:        MeetingState2x,
       liveMeeting:  LiveMeeting,
       isPresenter:  Boolean,
       isModerator:  Boolean
   ): Array[AnnotationVO] = {
-    //    println("Received whiteboard annotation. status=[" + status + "], annotationType=[" + annotationType + "]")
-    liveMeeting.wbModel.addAnnotations(whiteboardId, liveMeeting.props.meetingProp.intId, requesterId, annotations, isPresenter, isModerator)
+    val meetingId = liveMeeting.props.meetingProp.intId
+
+    if (!PresentationPodsApp.pageBelongsToMeeting(state, whiteboardId)) {
+      log.warning(
+        "Ignoring whiteboard annotations for page {} not belonging to meeting {} (user {}).",
+        whiteboardId, meetingId, requesterId
+      )
+      Array.empty[AnnotationVO]
+    } else {
+      val ownedAnnotations = annotations.filter { annotation =>
+        annotation.wbId == whiteboardId || PresentationPodsApp.pageBelongsToMeeting(state, annotation.wbId)
+      }
+
+      if (ownedAnnotations.length != annotations.length) {
+        log.warning(
+          "Dropped {} of {} annotations targeting pages not belonging to meeting {} (user {}).",
+          annotations.length - ownedAnnotations.length, annotations.length, meetingId, requesterId
+        )
+      }
+
+      ownedAnnotations.map(_.wbId).distinct.flatMap { pageId =>
+        liveMeeting.wbModel.addAnnotations(
+          pageId, meetingId, requesterId, ownedAnnotations.filter(_.wbId == pageId), isPresenter, isModerator
+        )
+      }
+    }
   }
 
   def getWhiteboardAnnotations(whiteboardId: String, liveMeeting: LiveMeeting): Array[AnnotationVO] = {
@@ -45,29 +66,22 @@ class WhiteboardApp2x(implicit val context: ActorContext)
       whiteboardId:   String,
       requesterId:    String,
       annotationsIds: Array[String],
+      state:          MeetingState2x,
       liveMeeting:    LiveMeeting,
       isPresenter:    Boolean,
       isModerator:    Boolean
   ): Array[String] = {
-    liveMeeting.wbModel.deleteAnnotations(whiteboardId, liveMeeting.props.meetingProp.intId, requesterId, annotationsIds, isPresenter, isModerator)
+    val meetingId = liveMeeting.props.meetingProp.intId
+
+    if (!PresentationPodsApp.pageBelongsToMeeting(state, whiteboardId)) {
+      log.warning(
+        "Ignoring whiteboard annotation deletion for page {} not belonging to meeting {} (user {}).",
+        whiteboardId, meetingId, requesterId
+      )
+      Array.empty[String]
+    } else {
+      liveMeeting.wbModel.deleteAnnotations(whiteboardId, meetingId, requesterId, annotationsIds, isPresenter, isModerator)
+    }
   }
 
-  def getWhiteboardAccess(whiteboardId: String, liveMeeting: LiveMeeting): Array[String] = {
-    liveMeeting.wbModel.getWhiteboardAccess(whiteboardId)
-  }
-
-  def modifyWhiteboardAccess(whiteboardId: String, multiUser: Array[String], liveMeeting: LiveMeeting) {
-    liveMeeting.wbModel.modifyWhiteboardAccess(liveMeeting.props.meetingProp.intId, whiteboardId, multiUser)
-  }
-
-  def filterWhiteboardMessage(whiteboardId: String, userId: String, liveMeeting: LiveMeeting): Boolean = {
-    // Need to check if the wb mode change from multi-user to single-user. Give 5sec allowance to
-    // allow delayed messages to be handled as clients may have been sending messages while the wb
-    // mode was changed. (ralam nov 22, 2017)
-    !liveMeeting.wbModel.hasWhiteboardAccess(whiteboardId, userId)
-  }
-
-  def isNonEjectionGracePeriodOver(wbId: String, userId: String, liveMeeting: LiveMeeting): Boolean = {
-    liveMeeting.wbModel.isNonEjectionGracePeriodOver(wbId, userId)
-  }
 }

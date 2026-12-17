@@ -8,6 +8,7 @@ export interface GenericContentMainAreaContainerProps {
 
 export interface GenericContentMainAreaProps {
     isResizing: boolean;
+    isLocalChange: boolean;
     genericContentId: string;
     genericContentLayoutInformation: GenericContentMainAreaLayout;
     renderFunctionComponents: GenericContentMainArea[];
@@ -18,8 +19,8 @@ export interface GenericContentSidekickContainerProps {
 }
 
 export interface GenericSidekickContentProps {
-    layoutContextDispatch: (...args: unknown[]) => void;
     genericContentId: string;
     renderFunction: (element: HTMLElement) => ReactDOM.Root;
+    dataTest: string;
     genericContentLabel: string;
 }

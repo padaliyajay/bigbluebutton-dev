@@ -15,6 +15,7 @@ object GroupChatMessageType {
   val USER_AWAY_STATUS_MSG = "userAwayStatusMsg"
   val USER_IS_PRESENTER_MSG = "userIsPresenterMsg"
   val PLUGIN = "plugin"
+  val BREAKOUT_CALL_MODERATOR_MSG = "breakoutCallModeratorMsg"
 }
 
 case class GroupChatUser(id: String, name: String = "", role: String = "VIEWER")
@@ -32,7 +33,10 @@ case class GroupChatMsgToUser(
     sender:             GroupChatUser,
     chatEmphasizedText: Boolean       = false,
     message:            String,
+    messageAsHtml:      String,
     replyToMessageId:   String,
+    messageType:        String,
+    metadata:           Map[String, Any],
 )
 case class GroupChatInfo(id: String, access: String, createdBy: GroupChatUser, users: Vector[GroupChatUser])
 
@@ -119,7 +123,7 @@ case class SendGroupChatMessageFromApiSysPubMsgBody(
 
 object GroupChatMessageBroadcastEvtMsg { val NAME = "GroupChatMessageBroadcastEvtMsg" }
 case class GroupChatMessageBroadcastEvtMsg(header: BbbClientMsgHeader, body: GroupChatMessageBroadcastEvtMsgBody) extends BbbCoreMsg
-case class GroupChatMessageBroadcastEvtMsgBody(chatId: String, msg: GroupChatMsgToUser)
+case class GroupChatMessageBroadcastEvtMsgBody(chatId: String, chatParticipants: Vector[String], msg: GroupChatMsgToUser)
 
 object EditGroupChatMessageReqMsg { val NAME = "EditGroupChatMessageReqMsg" }
 case class EditGroupChatMessageReqMsg(header: BbbClientMsgHeader, body: EditGroupChatMessageReqMsgBody) extends StandardMsg
@@ -127,7 +131,7 @@ case class EditGroupChatMessageReqMsgBody(chatId: String, messageId: String, mes
 
 object GroupChatMessageEditedEvtMsg { val NAME = "GroupChatMessageEditedEvtMsg" }
 case class GroupChatMessageEditedEvtMsg(header: BbbClientMsgHeader, body: GroupChatMessageEditedEvtMsgBody) extends BbbCoreMsg
-case class GroupChatMessageEditedEvtMsgBody(chatId: String, messageId: String, message: String)
+case class GroupChatMessageEditedEvtMsgBody(chatId: String, messageId: String, message: String, messageAsHtml: String)
 
 object DeleteGroupChatMessageReqMsg { val NAME = "DeleteGroupChatMessageReqMsg" }
 case class DeleteGroupChatMessageReqMsg(header: BbbClientMsgHeader, body: DeleteGroupChatMessageReqMsgBody) extends StandardMsg
@@ -136,6 +140,22 @@ case class DeleteGroupChatMessageReqMsgBody(chatId: String, messageId: String)
 object GroupChatMessageDeletedEvtMsg { val NAME = "GroupChatMessageDeletedEvtMsg" }
 case class GroupChatMessageDeletedEvtMsg(header: BbbClientMsgHeader, body: GroupChatMessageDeletedEvtMsgBody) extends BbbCoreMsg
 case class GroupChatMessageDeletedEvtMsgBody(chatId: String, messageId: String)
+
+object PinGroupChatMessageReqMsg { val NAME = "PinGroupChatMessageReqMsg" }
+case class PinGroupChatMessageReqMsg(header: BbbClientMsgHeader, body: PinGroupChatMessageReqMsgBody) extends StandardMsg
+case class PinGroupChatMessageReqMsgBody(chatId: String, messageId: String)
+
+object PinGroupChatMessageEvtMsg { val NAME = "PinGroupChatMessageEvtMsg" }
+case class PinGroupChatMessageEvtMsg(header: BbbClientMsgHeader, body: PinGroupChatMessageEvtMsgBody) extends BbbCoreMsg
+case class PinGroupChatMessageEvtMsgBody(chatId: String, messageId: String)
+
+object UnpinGroupChatMessageReqMsg { val NAME = "UnpinGroupChatMessageReqMsg" }
+case class UnpinGroupChatMessageReqMsg(header: BbbClientMsgHeader, body: UnpinGroupChatMessageReqMsgBody) extends StandardMsg
+case class UnpinGroupChatMessageReqMsgBody(chatId: String, messageId: String)
+
+object UnpinGroupChatMessageEvtMsg { val NAME = "UnpinGroupChatMessageEvtMsg" }
+case class UnpinGroupChatMessageEvtMsg(header: BbbClientMsgHeader, body: UnpinGroupChatMessageEvtMsgBody) extends BbbCoreMsg
+case class UnpinGroupChatMessageEvtMsgBody(chatId: String, messageId: String)
 
 object SendGroupChatMessageReactionReqMsg { val NAME = "SendGroupChatMessageReactionReqMsg" }
 case class SendGroupChatMessageReactionReqMsg(header: BbbClientMsgHeader, body: SendGroupChatMessageReactionReqMsgBody) extends StandardMsg

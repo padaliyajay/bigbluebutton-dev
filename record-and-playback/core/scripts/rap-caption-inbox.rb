@@ -23,18 +23,15 @@ require 'bundler/setup'
 
 require File.expand_path('../lib/recordandplayback', __dir__)
 
-require 'journald/logger'
 require 'locale'
 require 'rb-inotify'
 require 'yaml'
 
 # Read configuration and set up logger
 
-props = File.open(File.expand_path('bigbluebutton.yml', __dir__)) do |bbb_yml|
-  YAML.safe_load(bbb_yml)
-end
+props = BigBlueButton.read_props
 
-logger = Journald::Logger.new('bbb-rap-caption-inbox')
+logger = BigBlueButton.system_logger('bbb-rap-caption-inbox')
 BigBlueButton.logger = logger
 
 captions_dir = props['captions_dir']
@@ -59,7 +56,7 @@ end
 caption_file_notify = proc do |json_filename|
   # There's a possible race condition where we can be notified twice for a new
   # file. That's fine, just do nothing the second time.
-  return unless File.exist?(json_filename)
+  next unless File.exist?(json_filename)
 
   logger.info("Found new caption index file #{json_filename}")
 
@@ -67,7 +64,7 @@ caption_file_notify = proc do |json_filename|
   # queue job (resque?) that does the actual work.
 
   captions_work_base = File.join(props['recording_dir'], 'caption', 'inbox')
-  new_caption_info = File.open(json_filename) { |file| JSON.parse(file.read) }
+  new_caption_info = JSON.parse(File.read(json_filename))
   record_id = new_caption_info['record_id']
   logger.tag(record_id: record_id) do
     begin
@@ -76,7 +73,7 @@ caption_file_notify = proc do |json_filename|
       index_filename = File.join(captions_dir, record_id, 'captions.json')
       captions_info =
         begin
-          File.open(index_filename) { |file| JSON.parse(file.read) }
+          JSON.parse(File.read(index_filename))
         rescue StandardError
           # No captions file or cannot be read, assume none present
           []
@@ -108,22 +105,7 @@ caption_file_notify = proc do |json_filename|
       tmp_dest = File.join(captions_work, dest_filename)
       final_dest_dir = File.join(captions_dir, record_id)
       final_dest = File.join(final_dest_dir, dest_filename)
-        
-      presentation_dir = props['presentation_dir']
-      presentation_dest_dir = "#{presentation_dir}/#{record_id}/caption_en-US.vtt"
-      caption_json_file = "#{presentation_dir}/#{record_id}/captions.json"
-      
-      # en-US need by presentation 
-      new_caption_info['lang'] = new_caption_info['lang'].sub('_', '-')
-        
-      file =  File.open(caption_json_file, 'w')
-      file.puts "[{\"localeName\": \"#{new_caption_info['label']}\", \"locale\": \"#{new_caption_info['lang']}\"}]"
-      file.close
-        
-      # resetting en-US to en_US
-      new_caption_info['lang'] = new_caption_info['lang'].sub('-', '_')
 
-      
       # Convert the received caption file to WebVTT
       ffmpeg_cmd = [
         'ffmpeg', '-y', '-v', 'warning', '-nostats', '-nostdin',
@@ -135,14 +117,11 @@ caption_file_notify = proc do |json_filename|
 
       FileUtils.mkdir_p(final_dest_dir)
       FileUtils.mv(tmp_dest, final_dest)
-      FileUtils.cp(final_dest, presentation_dest_dir)
 
       # Finally, save the updated index file that references the new caption
-      File.open(index_filename, 'w') do |file|
-        file.write(JSON.pretty_generate(captions_info))
-      end
+      File.write(index_filename, JSON.pretty_generate(captions_info))
 
-      Dir.glob(File.expand_path('captions/*', __dir__)) do |caption_script|
+      Dir.glob(File.expand_path('caption/*', __dir__)) do |caption_script|
         next unless File.file?(caption_script) && File.executable?(caption_script)
 
         logger.info("Running caption integration script #{caption_script}")
@@ -159,6 +138,10 @@ caption_file_notify = proc do |json_filename|
       logger.info('Deleting invalid files from inbox directory')
       FileUtils.rm_f(src_filename) if src_filename
       FileUtils.rm_f(json_filename)
+    rescue StandardError => e
+      # Keep handling other uploads: the files stay in the inbox and are retried on restart
+      logger.exception(e)
+      logger.error("Failed to process caption file #{json_filename}, leaving it in the inbox")
     ensure
       FileUtils.rm_rf(File.join(captions_work_base, record_id))
     end

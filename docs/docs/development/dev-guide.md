@@ -9,13 +9,13 @@ keywords:
 - developer
 ---
 
-Welcome to the BigBlueButton Developer's Guide for BigBlueButton 3.0.
+Welcome to the BigBlueButton Developer's Guide for BigBlueButton 4.0.
 
-This document gives you an overview of how to set up a development environment for BigBlueButton 3.0.
+This document gives you an overview of how to set up a development environment for BigBlueButton 4.0.
 
 ## Before you begin
 
-You first need to set up a BigBlueButton 3.0 server. See the instructions at [Install BigBlueButton 3.0](/administration/install).
+You first need to set up a BigBlueButton 4.0 server. See the instructions at [Install BigBlueButton 4.0](/administration/install).
 
 ## Overview
 
@@ -37,12 +37,11 @@ A BigBlueButton server is built from a number of components that correspond to U
 - bbb-graphql-actions -- handles requests from the clients on their way to the core
 - bbb-webrtc-sfu -- manages media connections
 - bbb-webrtc-recorder -- handles recording of the media
-- bbb-pads -- manages the control to Etherpad
 - bbb-transcription-controller -- an optional component managing captions for third party services like VOSK or Gladia
-- bbb-etherpad -- used for shared notes and captions, live edit of text by multiple parties
+- bbb-shared-notes-server -- Hocuspocus server that acts as the collaboration backend for BlockNote (the Shared Notes component)
 - bbb-webhooks -- an optional componen, listens for all events on BigBlueButton and sends POST requests with details about these events to hooks registered via an API
 
-This document describes how to set up a development environment using an existing BigBlueButton 3.0 server. Once the environment is set up, you will be able to make custom changes to BigBlueButton source code, compile it, and replace the corresponding components on the server (such as updating the BigBlueButton client).
+This document describes how to set up a development environment using an existing BigBlueButton 4.0 server. Once the environment is set up, you will be able to make custom changes to BigBlueButton source code, compile it, and replace the corresponding components on the server (such as updating the BigBlueButton client).
 
 The instructions in this guide are step-by-step so you can understand each step needed to modify a component. If you encounter problems or errors at any section, don't ignore the errors. Stop and double-check that you have done the step correctly. If you are unable to determine the cause of the error, do the following
 
@@ -54,7 +53,7 @@ The instructions in this guide are step-by-step so you can understand each step 
 
 Before you can start developing on BigBlueButton, you must install BigBlueButton (see [installation steps](/administration/install)) and ensure it's working correctly. Make sure there were no errors during the installation and that you can join a session successfully.
 
-We emphasize that your BigBlueButton server must be working **before** you start setting up the development environment. Be sure that you can log in, start sessions, join the audio bridge, share your webcam, and record and play back sessions -- you can verify this if you install [Greenlight](/greenlight/v3/install) or navigate to [API MATE](https://mconf.github.io/api-mate/) using your server's secret and url (just run the command `bbb-conf --salt` to obtain a link for API MATE).
+We emphasize that your BigBlueButton server must be working **before** you start setting up the development environment. Be sure that you can log in, start sessions, join the audio bridge, share your webcam, and record and play back sessions -- you can verify this if you install [Greenlight](/greenlight/v3/install) or navigate to [API MATE](https://bigbluebutton.github.io/api-mate/) using your server's secret and url (just run the command `bbb-conf --salt` to obtain a link for API MATE).
 
 By starting with a working BigBlueButton server, you have the ability to switch back-and-forth between the default-packaged components and any modifications you make.
 
@@ -69,9 +68,9 @@ To develop BigBlueButton from within Windows, you have two options:
 - use Windows Subsystem for Linux
 - use VMWare Player or VirtualBox to create a virtual machine (VM).
 
-Choose the OS to be Ubuntu 22.04 64-bit. The associated documentation for VMWare Player and VirtualBox or WSL will guide you on setting up a new 22.04 64-bit VM.
+Choose the OS to be Ubuntu 24.04 64-bit. The associated documentation for VMWare Player and VirtualBox or WSL will guide you on setting up a new 24.04 64-bit VM.
 
-**Note:** When setting up the VM, it does not matter to BigBlueButton if you set up Ubuntu 22.04 server or desktop. If you install desktop, you'll have the option of using a graphical interface to edit files. When running the VM, you will need a host operating system capable of running a [64-bit virtual machine](https://stackoverflow.com/questions/56124/can-i-run-a-64-bit-vmware-image-on-a-32-bit-machine).
+**Note:** When setting up the VM, it does not matter to BigBlueButton if you set up Ubuntu 24.04 server or desktop. If you install desktop, you'll have the option of using a graphical interface to edit files. When running the VM, you will need a host operating system capable of running a [64-bit virtual machine](https://stackoverflow.com/questions/56124/can-i-run-a-64-bit-vmware-image-on-a-32-bit-machine).
 
 #### Developing on Linux host via container
 
@@ -85,14 +84,11 @@ Consider using a Docker setup for a development environment - [https://github.co
 usermod -a -G sudo bigbluebutton
 mkhomedir_helper bigbluebutton # to add homedir to existing user
 chown -R bigbluebutton:bigbluebutton /home/bigbluebutton/
+sudo passwd bigbluebutton # to set password for the user bigbluebutton if not done yet
 sudo su - bigbluebutton
 # if you cannot switch to user bigbluebutton, you may need to switch /bin/false to /bin/bash for user bigbluebutton in /etc/passwd
 # and then retry "sudo su - bigbluebutton"
 # Note that you may want to disable terminal sessions for user bigbluebutton if you will later use the server in production
-```
-
-```bash
-sudo ls
 ```
 
 #### wget
@@ -131,7 +127,7 @@ It includes all you need to be able to run a local BigBlueButton development env
 First, you need to install the core development tools.
 
 ```bash
-sudo apt-get install git-core openjdk-17-jdk-headless
+sudo apt-get install git-core openjdk-21-jdk-headless
 ```
 
 With the JDK installed, you need to set the JAVA_HOME variable. Edit `~/.profile` (here we are using vim to edit the file)
@@ -143,7 +139,7 @@ vi ~/.profile
 Add the following line at the end of the file
 
 ```bash
-export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
 ```
 
 Reload your profile (this will happen automatically when you next login, but we'll do it explicitly here to load the new environment variable).
@@ -156,7 +152,7 @@ Do a quick test to ensure JAVA_HOME is set.
 
 ```bash
 $ echo $JAVA_HOME
-/usr/lib/jvm/java-17-openjdk-amd64
+/usr/lib/jvm/java-21-openjdk-amd64
 ```
 
 In the next step, you need to install a number of tools using sdkman.
@@ -165,11 +161,13 @@ In the next step, you need to install a number of tools using sdkman.
 curl -s "https://get.sdkman.io" | bash
 source "$HOME/.sdkman/bin/sdkman-init.sh"
 
-sdk install gradle 7.3.1
-sdk install grails 5.3.2
-sdk install sbt 1.6.2
+sdk install gradle 9.8.0
+sdk install sbt 1.10.7
 sdk install maven 3.5.0
 ```
+
+A system-wide Grails install is no longer needed: bbb-web is built with the
+Gradle wrapper (`./gradlew`), which provisions the Grails toolchain itself.
 
 ### Checking out the Source
 
@@ -190,20 +188,20 @@ After cloning, you'll have the following directory (make sure the `bigbluebutton
 /home/bigbluebutton/dev/bigbluebutton
 ```
 
-Confirm that you are working on the `v3.0.x-release` branch.
+Confirm that you are working on the `v4.0.x-release` branch.
 
 ```bash
 cd /home/bigbluebutton/dev/bigbluebutton
 git status
 ```
 
-BigBlueButton 3.0 source code lives on branch `v3.0.x-release`. This is where any patches to 3.0 will be merged. If you are looking to customize your BigBlueButton 3.0 clone to fit your needs, this is the branch to use.
+BigBlueButton 4.0 source code lives on branch `v4.0.x-release`. This is where any patches to 4.0 will be merged. If you are looking to customize your BigBlueButton 4.0 clone to fit your needs, this is the branch to use.
 
-For the purpose of these instructions we'll assume you are only tweaking your clone of BigBlueButton. Thus we recommend you checkout branch `v3.0.x-release`.
+For the purpose of these instructions we'll assume you are only tweaking your clone of BigBlueButton. Thus we recommend you checkout branch `v4.0.x-release`.
 
 ```
-On branch v3.0.x-release
-Your branch is up-to-date with 'origin/v3.0.x-release'.
+On branch v4.0.x-release
+Your branch is up-to-date with 'origin/v4.0.x-release'.
 nothing to commit, working directory clean
 ```
 
@@ -225,10 +223,10 @@ After, we need to fetch the most up to date version of the remote repository.
 git fetch upstream
 ```
 
-You are now ready to create a new branch to start your work and base the `v3.0.x-release` release branch
+You are now ready to create a new branch to start your work and base the `v4.0.x-release` release branch
 
 ```bash
-git checkout -b my-changes-branch upstream/v3.0.x-release
+git checkout -b my-changes-branch upstream/v4.0.x-release
 ```
 
 "checkout" switches branches
@@ -237,7 +235,7 @@ git checkout -b my-changes-branch upstream/v3.0.x-release
 
 "my-changes-branch" will be the name of the new branch
 
-"upstream/v3.0.x-release" is where you want to start your new branch
+"upstream/v4.0.x-release" is where you want to start your new branch
 
 You should now confirm that you are in the correct branch.
 
@@ -291,9 +289,15 @@ Next, override the `wsURL` so that it remains the same even if you switch branch
 
 ```bash
 HOST=$(grep -v '#' /etc/bigbluebutton/bbb-web.properties | sed -n '/^bigbluebutton.web.serverURL/{s/.*\///;p}')
-sudo yq e -i ".public.kurento.wsUrl = \"wss://$HOST/bbb-webrtc-sfu\"" /etc/bigbluebutton/bbb-html5.yml
+sudo test -s /etc/bigbluebutton/bbb-html5.yml || sudo sh -c "echo '{}' > /etc/bigbluebutton/bbb-html5.yml"
+sudo yq-go e -i ".public.kurento.wsUrl = \"wss://$HOST/bbb-webrtc-sfu\"" /etc/bigbluebutton/bbb-html5.yml
 sudo bbb-conf --restart
 ```
+
+Edit `/usr/share/bigbluebutton/nginx/bbb-html5.nginx` and comment the line that includes `bbb-html5.nginx.static`, then uncomment the line that includes `bbb-html5.nginx.dev`.
+After that, restart nginx with: `sudo systemctl restart nginx`
+
+This is a development-only change to a packaged file (`run-dev.sh` makes the same switch, and `deploy.sh` switches back); the next `bbb-html5` package upgrade restores the static include. Remember to revert the change when you stop using the development client.
 
 Install the npm dependencies.
 
@@ -310,13 +314,6 @@ $ npm start
 The last couple of steps could alternatively be done with the `run-dev.sh` script (running in developer mode)
 or `deploy.sh` to run in production mode and have the client files served by NginX.
 
-### Audio configuration for development environment
-
-You may see the error "Call timeout (Error 1006)" during the microphone echo test after starting the developing HTML5 client by "npm start". A misconfiguration of Freeswitch may account for it, especially when BigBlueButton is set up with bbb-install.sh script. Try setting "sipjsHackViaWs" to true for the client:
-
-`touch /etc/bigbluebutton/bbb-html5.yml`
-`yq e -i '.public.media.sipjsHackViaWs = true' /etc/bigbluebutton/bbb-html5.yml`
-
 ### `/private/config`
 
 All configurations are located in **/private/config/settings.yml**. Starting with BigBlueButton 3.0 this file is actually picked by `bbb-apps-akka` and the settings are passed to the clients.
@@ -332,138 +329,39 @@ cd ~/dev/bigbluebutton/bbb-common-message
 ./deploy.sh
 ```
 
+## Scala unit tests
+
+The unit tests of `bbb-common-message`, `akka-bbb-apps` and `bbb-common-web` run on every pull request that changes one of these modules, in the GitHub Actions workflow `.github/workflows/scala-unit-tests.yml`. A failing test marks the pull request check as failed; it does not block the package build. To run the same tests locally, publish `bbb-common-message` first, because the other two modules depend on its snapshot:
+
+```bash
+cd ~/dev/bigbluebutton/bbb-common-message
+sbt publishLocal test
+cd ../akka-bbb-apps
+sbt test
+cd ../bbb-common-web
+sbt test
+```
+
+The tests of `bigbluebutton-web` (Gradle) are not part of this workflow.
+
 ## Developing BBB-Web
 
-Give your user account access to upload slides to the presentation directory and also access to write log files.
+```bash
+cd ~/dev/bigbluebutton/bigbluebutton-web
+```
+
+To rebuild and deploy your changes, replacing the existing `bbb-web` in `/usr/share/bbb-web`:
 
 ```bash
-sudo chmod -R ugo+rwx /var/bigbluebutton
-sudo chmod -R ugo+rwx /var/log/bigbluebutton
+./deploy_to_usr_share.sh --build
 ```
+The --build option builds bbb-common-web, which is required when building bbb-web for the first time. After that, if you have not changed the bbb-common-web source code, you can omit the --build option.
 
-Open the file `~/.sbt/1.0/global.sbt` using your editor
+Alternatively, to run bbb-web in development mode on port 8090 without replacing the deployed files:
 
 ```bash
-mkdir -p ~/.sbt/1.0
-vi ~/.sbt/1.0/global.sbt
+./run-dev.sh --build
 ```
-
-Add the following into it
-
-```scala
-resolvers += "Artima Maven Repository" at "https://repo.artima.com/releases"
-updateOptions := updateOptions.value.withCachedResolution(true)
-```
-
-Build bbb-common-web
-
-```bash
-cd ~/dev/bigbluebutton/bbb-common-web
-./deploy.sh
-```
-
-Now let's start building bbb-web
-
-```bash
-cd ~/dev/bigbluebutton/bigbluebutton-web/
-```
-
-We need to stop the bbb-web service
-
-```bash
-sudo service bbb-web stop
-```
-
-Download the necessary libraries.
-
-```bash
-./build.sh
-```
-
-Start grails and tell to listen on port 8090
-
-```bash
-./run.sh
-```
-
-or
-
-```bash
-grails -reloading -Dserver.port=8090 run-app
-```
-
-If you get an error `Could not resolve placeholder 'apiVersion'`, just run `grails -Dserver.port=8090 run-app` again. The error is grails not picking up the "bigbluebutton.properties" the first time.
-
-Now test again if you can create and join a meeting.
-
-The command above will run a development version of bbb-web, but if you want to deploy your custom-built bbb-web you need to package a war file.
-
-**Instructions for deploying bbb-web**
-
-First we need to compile all the project in a single war file.
-
-```bash
-grails assemble
-```
-
-The `war` application is generated under `build/libs/bigbluebutton-0.10.0.war`.
-
-Create a new directory and open it.
-
-```bash
-mkdir exploded && cd exploded
-```
-
-Extract the war content in the newly create directory
-
-```bash
-jar -xvf ../build/libs/bigbluebutton-0.10.0.war
-```
-
-Then copy the `run-prod.sh` after checking all the jar dependencies are listed in
-
-```bash
-cp ../run-prod.sh .
-```
-
-In the next step we will make a copy of the current production directory for `bbb-web`
-
-```bash
-sudo cp -R /usr/share/bbb-web /usr/share/bbb-web-old
-```
-
-Then we will delete all the files we need to be copied for production
-
-```bash
-sudo rm -rf /usr/share/bbb-web/assets/ /usr/share/bbb-web/META-INF/ /usr/share/bbb-web/org/ /usr/share/bbb-web/run-prod.sh  /usr/share/bbb-web/WEB-INF/
-```
-
-Next, let's copy the complied files into the production directory
-
-```bash
-sudo cp -R . /usr/share/bbb-web/
-```
-
-Make sure the copied files have the right user ownership.
-
-```bash
-$ sudo chown bigbluebutton:bigbluebutton /usr/share/bbb-web
-$ sudo chown -R bigbluebutton:bigbluebutton /usr/share/bbb-web/assets/ /usr/share/bbb-web/META-INF/ /usr/share/bbb-web/org/ /usr/share/bbb-web/run-prod.sh /usr/share/bbb-web/WEB-INF/
-```
-
-And finally we run the service.
-
-```bash
-sudo service bbb-web start
-```
-
-If you need to revert back your original production `bbb-web` just run the following command. (Don't forget to stop bbb-web service before doing it)
-
-```bash
-sudo mv /usr/share/bbb-web /usr/share/bbb-web-dev && sudo mv /usr/share/bbb-web-old /usr/share/bbb-web
-```
-
-Your compiled code will be under the `/usr/share/bbb-web-dev` directory and you can safely run the original production ``bbb-web`.
 
 ## Developing Akka-Apps
 
@@ -474,7 +372,7 @@ cd ~/dev/bigbluebutton/akka-bbb-apps
 ./run.sh
 ```
 
-Don't forget to modify service-bbbWebAPI, service-sharedSecret in ~/dev/bigbluebutton/akka-bbb-apps/src/universal/conf/application.conf, to get it work properly. For instance, these are necessary for starting the breakout rooms.
+Don't forget to modify `services.bbbWebAPI` and `services.sharedSecret` in /etc/bigbluebutton/bbb-apps-akka.conf, to get it work properly. For instance, these are necessary for starting the breakout rooms.
 
 You can deploy locally akka-apps by building a simple .deb package using `sbt` and deploying it right away:
 
@@ -534,6 +432,27 @@ and make sure your user account has access to the presentation directory (see "D
 
 Use `journalctl -u bbb-export-annotations -e` to see recent logs.
 
+## Developing the Learning Dashboard
+
+The Learning Analytics Dashboard is a React application bundled with [webpack](https://webpack.js.org/), the same bundler the HTML5 client uses. It is served as static files by nginx under `/learning-analytics-dashboard/`.
+
+To work on it with hot reload, run (as user `bigbluebutton` on your development server):
+
+```bash
+cd ~/dev/bigbluebutton/bbb-learning-dashboard
+./run-dev.sh
+```
+
+This starts webpack-dev-server on port 3100 and installs an nginx location that proxies `/learning-analytics-dashboard/` to it, including the hot-module-reload websocket, which connects back through nginx on port 443.
+
+To build the production bundle and have nginx serve the static files instead, run:
+
+```bash
+./deploy.sh
+```
+
+Environment variables for the dashboard (for example `REACT_APP_EXTERNAL_HELP_PAGE_URL`, which adds an external help link) are read from `bbb-learning-dashboard/.env`; copy `.env.example` to `.env` to get started. Setting `REACT_APP_STANDALONE_MODE=true` at build time produces a build that loads `learning_dashboard_data.json`, locales, and the presentation from paths relative to the exported dashboard, for serving outside of a BigBlueButton server.
+
 ## Troubleshooting
 
 ### Welcome to NGINX page
@@ -569,15 +488,15 @@ The above will re-sync your clock.
 
 ### Resolving Conflicts Between Java Versions
 
-In situations where multiple versions of Java are installed, BBB components may encounter build errors. One such error message could state, for example, that `'17' is not a valid choice for '-release'`. This specific error arises when the `bbb-common-message` component requires Java 17 for its operation, but the `sbt` build tool is using Java 11 instead.
+In situations where multiple versions of Java are installed, BBB components may encounter build errors. One such error message could state, for example, that `'21' is not a valid choice for '-release'`. This specific error arises when the `bbb-common-message` component requires Java 21 for its operation, but the `sbt` build tool is using an older version instead.
 
-To address this, you need to set the appropriate Java version. The following command will set Java 17 as the active version:
+To address this, you need to set the appropriate Java version. The following command will set Java 21 as the active version:
 
 ```bash
-update-java-alternatives -s java-1.17.0-openjdk-amd64
+update-java-alternatives -s java-1.21.0-openjdk-amd64
 ```
 
-By executing this command, the system is instructed to use Java 17, i.e., the version with which BBB is currently compatible.
+By executing this command, the system is instructed to use Java 21, i.e., the version with which BBB is currently compatible.
 
 ## Set up HTTPS
 

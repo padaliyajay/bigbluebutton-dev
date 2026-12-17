@@ -16,7 +16,7 @@ subscription userCurrentSubscription {
     extId
     guest
     guestStatus
-    hasDrawPermissionOnCurrentPage
+    whiteboardWriteAccess
     inactivityWarningDisplay
     inactivityWarningTimeoutSecs
     isDialIn
@@ -29,12 +29,15 @@ subscription userCurrentSubscription {
     locked
     loggedOut
     mobile
+    bot
     name
     nameSortable
     pinned
     presenter
     raiseHand
+    requestedPresenter
     registeredAt
+    requestedUnmuteByMod
     role
     speechLocale
     captionLocale
@@ -46,7 +49,7 @@ subscription userCurrentSubscription {
       logoutUrl
     }
     lastBreakoutRoom {
-      currentlyInRoom
+      isUserCurrentlyInRoom
       sequence
       shortName
     }
@@ -72,13 +75,10 @@ subscription userCurrentSubscription {
     sessionCurrent {
       enforceLayout
     }
-    livekit {
-      livekitToken
-    }
-    presPagesWritable {
-      isCurrentPage
-      pageId
-      userId
+    livekitRooms(order_by: { roomName: asc }) {
+      roomName
+      purpose
+      token
     }
   }
 }

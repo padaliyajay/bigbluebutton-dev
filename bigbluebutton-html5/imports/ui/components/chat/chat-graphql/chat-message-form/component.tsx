@@ -16,11 +16,14 @@ import { ChatFormUiDataPayloads } from 'bigbluebutton-html-plugin-sdk/dist/cjs/u
 import * as PluginSdk from 'bigbluebutton-html-plugin-sdk';
 import { layoutSelect } from '/imports/ui/components/layout/context';
 import { defineMessages, useIntl } from 'react-intl';
+import KEYS from '/imports/utils/keys';
 import {
   useIsEditChatMessageEnabled, useIsEmojiPickerEnabled,
 } from '/imports/ui/services/features';
 import { checkText } from 'smile2emoji';
-import { findDOMNode } from 'react-dom';
+import AddReactionIcon from '@mui/icons-material/AddReaction';
+import SendIcon from '@mui/icons-material/Send';
+import Tooltip from '@mui/material/Tooltip';
 
 import Styled from './styles';
 import deviceInfo from '/imports/utils/deviceInfo';
@@ -41,6 +44,9 @@ import { GraphqlDataHookSubscriptionResponse } from '/imports/ui/Types/hook';
 import { throttle } from '/imports/utils/throttle';
 import logger from '/imports/startup/client/logger';
 import { CHAT_EDIT_MESSAGE_MUTATION } from '../chat-message-list/page/chat-message/mutations';
+import ChatTypingIndicatorContainer from '../chat-typing-indicator/component';
+import { btnPrimaryBg } from '/imports/ui/stylesheets/styled-components/palette';
+
 import {
   LastSentMessageData,
   LastSentMessageResponse,
@@ -114,9 +120,9 @@ const messages = defineMessages({
     id: 'app.chat.titlePublic',
     description: 'Public chat title',
   },
-  titlePrivate: {
-    id: 'app.chat.titlePrivate',
-    description: 'Private chat title',
+  titlePrivateToUser: {
+    id: 'app.chat.titlePrivateToUser',
+    description: 'Private chat title displayed on a conversation with another user',
   },
 });
 
@@ -140,12 +146,14 @@ const ChatMessageForm: React.FC<ChatMessageFormProps> = ({
   const [message, setMessage] = React.useState('');
   const [showEmojiPicker, setShowEmojiPicker] = React.useState(false);
   const emojiPickerRef = useRef<HTMLDivElement>(null);
-  const emojiPickerButtonRef = useRef(null);
+  const emojiPickerButtonRef = useRef<HTMLButtonElement>(null);
+  const emojiPickerPreviousFocusRef = useRef<HTMLElement | null>(null);
   const [isTextAreaFocused, setIsTextAreaFocused] = React.useState(false);
   const [repliedMessageId, setRepliedMessageId] = React.useState<string | null>(null);
   const [emojisToExclude, setEmojisToExclude] = React.useState<string[]>([]);
   const editingMessage = React.useRef<EditingMessage | null>(null);
   const textAreaRef: RefObject<TextareaAutosize> = useRef<TextareaAutosize>(null);
+  const inputWrapperRef = useRef<HTMLDivElement>(null);
   const { isMobile } = deviceInfo;
   const prevChatId = usePreviousValue(chatId);
   const messageRef = useRef<string>('');
@@ -306,6 +314,23 @@ const ChatMessageForm: React.FC<ChatMessageFormProps> = ({
   const customCheckText = (input: string): string => {
     const placeholderMap: Record<string, string> = {};
 
+    // Escaped emoticons: a leading backslash prevents the conversion of an
+    // emoticon. Consume the backslash and keep the literal text, e.g. "\D:"
+    // is sent as "D:" instead of being turned into an emoji. See issue #23344.
+    let escapeIndex = 0;
+    // eslint-disable-next-line no-param-reassign
+    input = input.split(' ').map((word) => {
+      if (!word.startsWith('\\')) return word;
+      const unescaped = word.slice(1);
+      // Only treat the backslash as an escape when it precedes something
+      // smile2emoji would actually convert; otherwise leave the text as-is.
+      if (checkText(unescaped) === unescaped) return word;
+      const placeholder = `__ESCAPED_EMOJI_${escapeIndex}__`;
+      escapeIndex += 1;
+      placeholderMap[placeholder] = unescaped;
+      return placeholder;
+    }).join(' ');
+
     emojisToExclude.forEach((shortcode, index) => {
       const placeholder = `__EXCLUDE_${index}__`;
       const target = `:${shortcode}:`;
@@ -357,6 +382,21 @@ const ChatMessageForm: React.FC<ChatMessageFormProps> = ({
       textAreaRef.current?.dispatchEvent?.('autosize:update');
     }
   }, [message]);
+
+  useEffect(() => {
+    const wrapper = inputWrapperRef.current;
+    if (!wrapper) return undefined;
+    let lastWidth = wrapper.clientWidth;
+    // autosize re-measures on input and on window resize only; dragging the
+    // panel edge changes the textarea's width with neither.
+    const observer = new ResizeObserver(() => {
+      if (wrapper.clientWidth === lastWidth) return;
+      lastWidth = wrapper.clientWidth;
+      textAreaRef.current?.dispatchEvent('autosize:update');
+    });
+    observer.observe(wrapper);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const handleReplyIntention = (e: Event) => {
@@ -470,7 +510,7 @@ const ChatMessageForm: React.FC<ChatMessageFormProps> = ({
           sendCancelEvents();
         });
       }
-      const currentClosedChats = Storage.getItem(CLOSED_CHAT_LIST_KEY);
+      const currentClosedChats = Storage.getItem(CLOSED_CHAT_LIST_KEY) as string[];
 
       // Remove the chat that user send messages from the session.
       if (indexOf(currentClosedChats, chatId) > -1) {
@@ -488,7 +528,7 @@ const ChatMessageForm: React.FC<ChatMessageFormProps> = ({
 
     const handleMessageKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
       // TODO Prevent send message pressing enter on mobile and/or virtual keyboard
-      if (e.keyCode === 13 && !e.shiftKey) {
+      if (e.key === KEYS.ENTER && !e.shiftKey) {
         e.preventDefault();
 
         const event = new Event('submit', {
@@ -497,7 +537,7 @@ const ChatMessageForm: React.FC<ChatMessageFormProps> = ({
         });
         handleSubmit(event);
       }
-      if (e.key === 'ArrowUp' && !editingMessage.current && messageRef.current === '' && CHAT_EDIT_ENABLED) {
+      if (e.key === KEYS.ARROW_UP && !editingMessage.current && messageRef.current === '' && CHAT_EDIT_ENABLED) {
         e.preventDefault();
         getUserLastSentMessage().then((msg) => {
           if (msg) {
@@ -604,8 +644,7 @@ const ChatMessageForm: React.FC<ChatMessageFormProps> = ({
 
     useEffect(() => {
       const handleClickOutside = (event: MouseEvent) => {
-        // eslint-disable-next-line react/no-find-dom-node
-        const button = findDOMNode(emojiPickerButtonRef.current);
+        const button = emojiPickerButtonRef.current;
         if (
           (emojiPickerRef.current && !emojiPickerRef.current.contains(event.target as Node))
           && (button && !button.contains(event.target as Node))
@@ -620,8 +659,19 @@ const ChatMessageForm: React.FC<ChatMessageFormProps> = ({
       };
     }, []);
 
+    useEffect(() => {
+      if (!showEmojiPicker) {
+        const el = emojiPickerPreviousFocusRef.current;
+        if (el && document.body.contains(el)) {
+          el.focus();
+        }
+        emojiPickerPreviousFocusRef.current = null;
+      }
+    }, [showEmojiPicker]);
+
     return (
       <Styled.Form
+        className="bbb-chat-form"
         ref={formRef}
         onSubmit={handleSubmit}
         isRTL={isRTL}
@@ -636,12 +686,22 @@ const ChatMessageForm: React.FC<ChatMessageFormProps> = ({
           </Styled.EmojiPickerWrapper>
         ) : null}
         <Styled.Wrapper>
-          <Styled.InputWrapper>
+          <Styled.InputWrapper
+            className="bbb-chat-form__input"
+            ref={inputWrapperRef}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                textAreaRef.current?.textarea.focus();
+              }
+            }}
+          >
             <Styled.Input
               id="message-input"
+              className="bbb-chat-form__textarea"
               ref={textAreaRef}
               placeholder={intl.formatMessage(messages.inputPlaceholder, { chatName: title })}
               aria-label={intl.formatMessage(messages.inputLabel, { chatName: title })}
+              aria-describedby={repliedMessageId ? 'chat-reply-intention-desc' : undefined}
               aria-invalid={hasErrors ? 'true' : 'false'}
               autoCorrect="off"
               autoComplete="off"
@@ -663,6 +723,7 @@ const ChatMessageForm: React.FC<ChatMessageFormProps> = ({
                   },
                 }));
               }}
+              maxRows={5}
               onChange={handleMessageChange}
               onKeyDown={handleMessageKeyDown}
               onPaste={(e) => { e.stopPropagation(); }}
@@ -671,35 +732,54 @@ const ChatMessageForm: React.FC<ChatMessageFormProps> = ({
               async
             />
             {ENABLE_EMOJI_PICKER ? (
-              <Styled.EmojiButton
-                ref={emojiPickerButtonRef}
-                onClick={() => setShowEmojiPicker(!showEmojiPicker)}
-                icon="happy"
-                color="light"
-                ghost
-                type="button"
-                circle
-                hideLabel
-                label={intl.formatMessage(messages.emojiButtonLabel)}
-                data-test="emojiPickerButton"
-                disabled={disabled || partnerIsLoggedOut || chatSendMessageLoading}
-              />
+              <Tooltip title={<span style={{ fontSize: '0.9rem' }}>{intl.formatMessage(messages.emojiButtonLabel)}</span>} arrow>
+                <Styled.EmojiButton
+                  aria-label={intl.formatMessage(messages.emojiButtonLabel)}
+                  sx={{
+                    alignSelf: 'center',
+                    height: '100%',
+                    minWidth: 'auto',
+                    color: 'action.active',
+                  }}
+                  onClick={() => {
+                    if (!showEmojiPicker) {
+                      emojiPickerPreviousFocusRef.current = document.activeElement as HTMLElement;
+                    }
+                    setShowEmojiPicker(!showEmojiPicker);
+                  }}
+                  type="button"
+                  data-test="emojiPickerButton"
+                  disabled={disabled || partnerIsLoggedOut || chatSendMessageLoading}
+                  ref={emojiPickerButtonRef}
+                >
+                  <AddReactionIcon />
+                </Styled.EmojiButton>
+              </Tooltip>
             ) : null}
+            <div style={{ zIndex: 10 }}>
+              <Tooltip title={<span style={{ fontSize: '0.9rem' }}>{intl.formatMessage(messages.submitLabel)}</span>} arrow>
+                <Styled.SendButton
+                  sx={{
+                    alignSelf: 'center',
+                    fontSize: '0.9rem',
+                    height: '100%',
+                    borderRadius: '0.75rem',
+                    minWidth: 'auto',
+                    padding: '8px',
+                    backgroundColor: btnPrimaryBg,
+                  }}
+                  variant="contained"
+                  disabled={disabled || partnerIsLoggedOut || chatSendMessageLoading}
+                  type="submit"
+                  className="bbb-chat-form__send"
+                  data-test="sendMessageButton"
+                  aria-label={intl.formatMessage(messages.submitLabel)}
+                >
+                  <SendIcon />
+                </Styled.SendButton>
+              </Tooltip>
+            </div>
           </Styled.InputWrapper>
-          <div style={{ zIndex: 10 }}>
-            <Styled.SendButton
-              hideLabel
-              circle
-              aria-label={intl.formatMessage(messages.submitLabel)}
-              type="submit"
-              disabled={disabled || partnerIsLoggedOut || chatSendMessageLoading}
-              label={intl.formatMessage(messages.submitLabel)}
-              color="primary"
-              icon="send"
-              onClick={() => { }}
-              data-test="sendMessageButton"
-            />
-          </div>
         </Styled.Wrapper>
         {
           error && (
@@ -709,6 +789,7 @@ const ChatMessageForm: React.FC<ChatMessageFormProps> = ({
           )
         }
 
+        <ChatTypingIndicatorContainer />
       </Styled.Form>
     );
   };
@@ -725,7 +806,7 @@ const ChatMessageFormContainer: React.FC = () => {
     participant: c?.participant,
     chatId: c?.chatId,
     public: c?.public,
-  }), idChatOpen) as GraphqlDataHookSubscriptionResponse<Partial<Chat>>;
+  }), { chatId: idChatOpen }) as GraphqlDataHookSubscriptionResponse<Partial<Chat>>;
 
   const { data: currentUser } = useCurrentUser((c) => ({
     isModerator: c?.isModerator,
@@ -734,7 +815,7 @@ const ChatMessageFormContainer: React.FC = () => {
   }));
 
   const title = chat?.participant?.name
-    ? intl.formatMessage(messages.titlePrivate, { participantName: chat?.participant?.name })
+    ? intl.formatMessage(messages.titlePrivateToUser, { participantName: chat.participant.name })
     : intl.formatMessage(messages.titlePublic);
 
   const { data: meeting } = useMeeting((m) => ({
@@ -817,4 +898,5 @@ const ChatMessageFormContainer: React.FC = () => {
   );
 };
 
-export default ChatMessageFormContainer;
+// Takes no props: the memo keeps re-renders of the chat panel from reaching it.
+export default React.memo(ChatMessageFormContainer);

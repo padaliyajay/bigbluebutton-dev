@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.security.SecureRandom;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -18,6 +19,10 @@ public final class Util {
 	private static final Pattern PRES_ID_PATTERN = Pattern.compile("^[a-z0-9-]+$");
 	// see https://www.baeldung.com/java-regexp-escape-char#1-escaping-using-backslash
 	private static final Pattern PRES_FILE_ID_PATTERN = Pattern.compile("^[a-z0-9-]+\\.[a-zA-Z]{3,4}$");
+
+	private static final SecureRandom RANDOM = new SecureRandom();
+	private static final String CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+	private static final String DIGITS = "0123456789";
 
 	private Util() {
 		throw new IllegalStateException("Utility class");
@@ -62,7 +67,7 @@ public final class Util {
 	}
 
 	public static String createNewFilename(String presId, String fileExt) {
-		if (!fileExt.isEmpty()) {
+		if (fileExt != null && !fileExt.isEmpty()) {
 			return presId + "." + fileExt;
 		} else {
 			return presId;
@@ -130,7 +135,8 @@ public final class Util {
 
 	public static void deleteAllDownloadableMarksInPresentations(File presFileDir) {
 		// Delete files with .downloadable at the end of its filename
-		File[] presFiles = presFileDir.listFiles();
+		File[] presFiles = presFileDir == null ? null : presFileDir.listFiles();
+		if (presFiles == null) return;
 		for (File presFile : presFiles) {
 			if (presFile.isFile() && presFile.getName().endsWith(".downloadable")) {
 				presFile.delete();
@@ -148,8 +154,25 @@ public final class Util {
 		if (downloadable && downloadMarker != null && ! downloadMarker.exists()) {
 			Util.deleteAllDownloadableMarksInPresentations(presFileDir);
 			downloadMarker.createNewFile();
-		} else if (!downloadable && downloadMarker != null && downloadMarker.exists()) {
-			downloadMarker.delete();
+		} else if (!downloadable) {
+			// A presentation has at most one downloadable file; disabling clears whichever one it is.
+			Util.deleteAllDownloadableMarksInPresentations(presFileDir);
 		}
+	}
+
+	public static String randomAlphanumeric(int count) {
+		return randomString(CHARS, count);
+	}
+
+	public static String randomNumeric(int count) {
+		return randomString(DIGITS, count);
+	}
+
+	private static String randomString(String alphabet, int count) {
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < count; i++) {
+			sb.append(alphabet.charAt(RANDOM.nextInt(alphabet.length())));
+		}
+		return sb.toString();
 	}
 }

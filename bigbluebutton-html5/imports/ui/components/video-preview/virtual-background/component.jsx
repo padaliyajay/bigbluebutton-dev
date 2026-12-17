@@ -33,6 +33,8 @@ const propTypes = {
     type: PropTypes.string.isRequired,
     name: PropTypes.string,
   }),
+  renderSettingsLabel: PropTypes.bool,
+  columns: PropTypes.number,
 };
 
 const SKELETON_COUNT = 5;
@@ -55,6 +57,8 @@ const VirtualBgSelector = ({
   initialVirtualBgState = defaultInitialVirtualBgState,
   readFile,
   isCustomVirtualBackgroundsEnabled,
+  renderSettingsLabel = true,
+  columns,
 }) => {
   const IMAGE_NAMES = getImageNames();
 
@@ -160,32 +164,13 @@ const VirtualBgSelector = ({
 
       setCurrentVirtualBg({ type, name, uniqueId: customParams?.uniqueId });
 
-      if (!index || index < 0) return null;
+      if (index == null || index < 0) return null;
 
-      if (!shouldEnableBackgroundUpload(isCustomVirtualBackgroundsEnabled)) {
-        // eslint-disable-next-line react/no-find-dom-node
-        findDOMNode(inputElementsRef.current[index]).focus();
-      } else {
-        if (customParams) {
-          dispatch({
-            type: ACTIONS.UPDATE,
-            background: {
-              uniqueId: customParams.uniqueId,
-              lastActivityDate: Date.now(),
-            },
-          });
-        } else {
-          dispatch({
-            type: ACTIONS.UPDATE,
-            background: {
-              uniqueId: name,
-              lastActivityDate: Date.now(),
-            },
-          });
-        }
-        // eslint-disable-next-line react/no-find-dom-node
-        findDOMNode(inputElementsRef.current[0]).focus();
-      }
+      // Selecting a background doesn't change the list order (as in the profile
+      // settings), so give focus back to the clicked button, which loses it while
+      // disabled during the switch, without scrolling the list
+      // eslint-disable-next-line react/no-find-dom-node
+      findDOMNode(inputElementsRef.current[index])?.focus({ preventScroll: true });
 
       return null;
     });
@@ -284,16 +269,18 @@ const VirtualBgSelector = ({
           disabled={disabled}
           ref={(ref) => { inputElementsRef.current[index] = ref; }}
           onClick={() => _virtualBgSelected(EFFECT_TYPES.BLUR_TYPE, 'Blur', index)}
+          style={{ '--original-background-image': `url(${getVirtualBackgroundThumbnail(BLUR_FILENAME)})` }}
         />
         <div aria-hidden className="sr-only" id="vr-cam-btn-blur">
-          {intl.formatMessage(intlMessages.camBgAriaDesc, { backgroundName: EFFECT_TYPES.BLUR_TYPE })}
+          {intl.formatMessage(intlMessages.camBgAriaDesc,
+            { backgroundName: EFFECT_TYPES.BLUR_TYPE })}
         </div>
       </Styled.ThumbnailButtonWrapper>
     );
 
     const renderDefaultButton = (imageName, index) => {
       const label = intl.formatMessage(intlMessages[imageName.split('.').shift()], {
-        index: index + 1,
+        index: IMAGE_NAMES.indexOf(imageName) + 1,
         background: intl.formatMessage(intlMessages.background),
       });
 
@@ -315,6 +302,7 @@ const VirtualBgSelector = ({
             disabled={disabled}
             background={getVirtualBackgroundThumbnail(imageName)}
             data-test="selectDefaultBackground"
+            style={{ '--original-background-image': `url(${getVirtualBackgroundThumbnail(imageName)})` }}
           />
           <div aria-hidden className="sr-only" id={`vr-cam-btn-${index + 1}`}>
             {intl.formatMessage(intlMessages.camBgAriaDesc, { backgroundName: label })}
@@ -352,6 +340,7 @@ const VirtualBgSelector = ({
             disabled={disabled}
             background={data}
             data-test="selectCustomBackground"
+            style={{ '--original-background-image': `url(${data})` }}
           />
           <Styled.ButtonWrapper>
             <Styled.ButtonRemove
@@ -425,7 +414,8 @@ const VirtualBgSelector = ({
           data-test="noneBackgroundButton"
         />
         <div aria-hidden className="sr-only" id="vr-cam-btn-none">
-          {intl.formatMessage(intlMessages.camBgAriaDesc, { backgroundName: EFFECT_TYPES.NONE_TYPE })}
+          {intl.formatMessage(intlMessages.camBgAriaDesc,
+            { backgroundName: EFFECT_TYPES.NONE_TYPE })}
         </div>
       </>
     );
@@ -445,53 +435,52 @@ const VirtualBgSelector = ({
     const ENABLE_CAMERA_BRIGHTNESS = window.meetingClientSettings.public.app.enableCameraBrightness;
 
     return (
-      <Styled.VirtualBackgroundRowThumbnail>
-        <Styled.BgWrapper
-          role="group"
-          aria-label={intl.formatMessage(intlMessages.virtualBackgroundSettingsLabel)}
-          brightnessEnabled={ENABLE_CAMERA_BRIGHTNESS}
-          data-test="virtualBackground"
-        >
-          {shouldEnableBackgroundUpload(isCustomVirtualBackgroundsEnabled) && (
-            <>
-              {!ready && renderSkeleton()}
+      <Styled.BgWrapper
+        role="group"
+        aria-label={intl.formatMessage(intlMessages.virtualBackgroundSettingsLabel)}
+        brightnessEnabled={ENABLE_CAMERA_BRIGHTNESS}
+        $columns={columns}
+        data-test="virtualBackground"
+      >
+        {shouldEnableBackgroundUpload(isCustomVirtualBackgroundsEnabled) && (
+          <>
+            {!ready && renderSkeleton()}
 
-              {ready && (
-                <>
-                  {renderNoneButton()}
+            {ready && (
+              <>
+                {renderNoneButton()}
 
-                  {Object.values(backgrounds)
-                    .sort((a, b) => b.lastActivityDate - a.lastActivityDate)
-                    .map((background, index) => {
-                      if (background.custom !== false) {
-                        return renderCustomButton(background, index);
-                      }
-                      const isBlur = background.uniqueId.includes('Blur');
-                      return isBlur
-                        ? renderBlurButton(index)
-                        : renderDefaultButton(background.uniqueId, index);
-                    })}
+                {Object.values(backgrounds)
+                  .sort((a, b) => b.lastActivityDate - a.lastActivityDate)
+                  .map((background, index) => {
+                    if (background.custom !== false) {
+                      return renderCustomButton(background, index);
+                    }
+                    const isBlur = background.uniqueId.includes('Blur');
+                    return isBlur
+                      ? renderBlurButton(index)
+                      : renderDefaultButton(background.uniqueId, index);
+                  })}
 
-                  {renderInputButton()}
-                </>
-              )}
-            </>
-          )}
+                {renderInputButton()}
+              </>
+            )}
+          </>
+        )}
 
-          {!shouldEnableBackgroundUpload(isCustomVirtualBackgroundsEnabled) && (
-            <>
-              {renderNoneButton()}
+        {!shouldEnableBackgroundUpload(isCustomVirtualBackgroundsEnabled) && (
+          <>
+            {renderNoneButton()}
 
-              {renderBlurButton(0)}
+            {renderBlurButton(0)}
 
-              {IMAGE_NAMES.map((imageName, index) => {
-                const actualIndex = index + 1;
-                return renderDefaultButton(imageName, actualIndex);
-              })}
-            </>
-          )}
-        </Styled.BgWrapper>
-      </Styled.VirtualBackgroundRowThumbnail>
+            {IMAGE_NAMES.map((imageName, index) => {
+              const actualIndex = index + 1;
+              return renderDefaultButton(imageName, actualIndex);
+            })}
+          </>
+        )}
+      </Styled.BgWrapper>
     );
   };
 
@@ -502,13 +491,21 @@ const VirtualBgSelector = ({
 
   return (
     <>
-      <Styled.Label>
-        {intl.formatMessage(
-          isVirtualBackgroundSupported()
-            ? intlMessages.virtualBackgroundSettingsLabel
-            : intlMessages.virtualBackgroundSettingsDisabledLabel,
-        )}
-      </Styled.Label>
+      {renderSettingsLabel ? (
+        <Styled.Label>
+          {intl.formatMessage(
+            isVirtualBackgroundSupported()
+              ? intlMessages.virtualBackgroundSettingsLabel
+              : intlMessages.virtualBackgroundSettingsDisabledLabel,
+          )}
+        </Styled.Label>
+      ) : !isVirtualBackgroundSupported() && (
+        <Styled.Label>
+          {intl.formatMessage(
+            intlMessages.virtualBackgroundSettingsDisabledLabel,
+          )}
+        </Styled.Label>
+      )}
 
       {renderSelector()}
     </>

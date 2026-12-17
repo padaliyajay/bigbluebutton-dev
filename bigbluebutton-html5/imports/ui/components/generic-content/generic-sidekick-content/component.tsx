@@ -2,40 +2,35 @@ import React from 'react';
 import Styled from './styles';
 import { GenericSidekickContentProps } from '../types';
 import GenericContentItem from '../generic-content-item/component';
-import { PANELS, ACTIONS } from '/imports/ui/components/layout/enums';
+import { PANELS } from '/imports/ui/components/layout/enums';
+import PanelHeader from '/imports/ui/components/common/panel-header/component';
 
 const GenericSidekickContent: React.FC<GenericSidekickContentProps> = ({
   renderFunction,
-  layoutContextDispatch,
   genericContentId,
   genericContentLabel,
-}) => (
-  <Styled.Container
-    data-test={genericContentId}
-  >
-    <Styled.Header
-      leftButtonProps={{
-        onClick: () => {
-          layoutContextDispatch({
-            type: ACTIONS.SET_SIDEBAR_CONTENT_IS_OPEN,
-            value: false,
-          });
-          layoutContextDispatch({
-            type: ACTIONS.SET_SIDEBAR_CONTENT_PANEL,
-            value: PANELS.NONE,
-          });
-        },
-        'data-test': `hide_${genericContentId}`,
-        'aria-label': genericContentLabel,
-        label: genericContentLabel,
-      }}
-      customRightButton={null}
-    />
-    <GenericContentItem
-      key={genericContentId}
-      renderFunction={renderFunction}
-    />
-  </Styled.Container>
-);
+  dataTest,
+}) => {
+  return (
+    <Styled.PanelContent
+      data-test={genericContentId}
+    >
+      <PanelHeader
+        panelId={PANELS.GENERIC_CONTENT_SIDEKICK + genericContentId}
+        title={genericContentLabel}
+        dataTest={`sidekick_header_${dataTest}`}
+        closeButtonDataTest={`hide_${genericContentId}`}
+      />
+      <Styled.Separator />
+      <Styled.Container>
+        <GenericContentItem
+          dataTest={dataTest}
+          key={genericContentId}
+          renderFunction={renderFunction}
+        />
+      </Styled.Container>
+    </Styled.PanelContent>
+  );
+};
 
 export default GenericSidekickContent;

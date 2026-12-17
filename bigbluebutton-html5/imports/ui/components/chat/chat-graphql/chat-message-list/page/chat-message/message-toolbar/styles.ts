@@ -1,6 +1,6 @@
 import styled, { css } from 'styled-components';
 import {
-  colorGrayLighter,
+  colorBorder,
   colorGrayLightest,
   colorWhite,
 } from '/imports/ui/stylesheets/styled-components/palette';
@@ -9,6 +9,7 @@ import {
 } from '/imports/ui/stylesheets/styled-components/general';
 import EmojiPickerComponent from '/imports/ui/components/emoji-picker/component';
 import BaseEmojiButton from './emoji-button/component';
+import { smallOnly } from '/imports/ui/stylesheets/styled-components/breakpoints';
 
 interface RootProps {
   $reactionPopoverIsOpen: boolean;
@@ -50,7 +51,7 @@ const Container = styled.div`
   display: flex;
   border-radius: 1rem;
   background-color: ${colorWhite};
-  box-shadow: 0 0.125rem 0.125rem 0 ${colorGrayLighter};
+  box-shadow: 0 0.125rem 0.125rem 0 ${colorBorder};
   padding: ${smPadding} ${lgPadding};
   gap: ${smPadding};
 `;
@@ -60,7 +61,7 @@ const EmojiPickerWrapper = styled.div`
   bottom: calc(100% + 0.5rem);
   left: 0;
   right: 0;
-  border: 1px solid ${colorGrayLighter};
+  border: 1px solid ${colorBorder};
   border-radius: ${borderRadius};
   box-shadow: 0 0.125rem 10px rgba(0,0,0,0.1);
   z-index: 1000;
@@ -81,6 +82,11 @@ const EmojiPickerWrapper = styled.div`
     span {
       cursor: pointer !important;
       display: inline-block !important;
+    }
+  }
+  @media ${smallOnly} { 
+    em-emoji-picker {
+      height: 200px !important;
     }
   }
 `;

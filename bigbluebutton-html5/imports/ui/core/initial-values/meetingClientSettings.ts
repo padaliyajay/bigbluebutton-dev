@@ -1,5 +1,15 @@
-import { AudioPresets, LogLevel } from 'livekit-client';
+import { LogLevel, type TrackPublishOptions } from 'livekit-client';
 import { MeetingClientSettings } from '../../Types/meetingClientSettings';
+
+export const LIVEKIT_AUDIO_PUBLISH_OPTIONS: TrackPublishOptions = {
+  audioPreset: {
+    maxBitrate: 48000,
+    priority: 'high',
+  },
+  dtx: false,
+  red: true,
+  forceStereo: false,
+};
 
 export const meetingClientSettingsInitialValues: MeetingClientSettings = {
   public: {
@@ -7,7 +17,6 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       terminateAndRetryConnection: 30000,
       mobileFontSize: '16px',
       desktopFontSize: '14px',
-      audioChatNotification: false,
       autoJoin: true,
       listenOnlyMode: true,
       forceListenOnly: false,
@@ -15,7 +24,6 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       skipCheckOnJoin: false,
       enableDynamicAudioDeviceSelection: true,
       clientTitle: 'BigBlueButton',
-      appName: 'BigBlueButton HTML5 Client',
       bbbServerVersion: 'HTML5_FULL_BBB_VERSION',
       displayBbbServerVersion: true,
       copyright: '©2023 BigBlueButton Inc.',
@@ -35,6 +43,7 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       customStyleUrl: null,
       darkTheme: {
         enabled: true,
+        autoDetectFromSystem: true,
       },
       askForConfirmationOnLeave: false,
       wakeLock: {
@@ -42,10 +51,8 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       },
       allowDefaultLogoutUrl: true,
       skipMeetingEnded: false,
-      dynamicGuestPolicy: true,
       enableGuestLobbyMessage: true,
-      guestPolicyExtraAllowOptions: false,
-      alwaysShowWaitingRoomUI: true,
+      showGuestLobbyWaitingQueuePosition: true,
       enableLimitOfViewersInWebcam: false,
       enableMultipleCameras: true,
       enableCameraAsContent: true,
@@ -54,7 +61,6 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       enableCameraBrightness: true,
       mirrorOwnWebcam: false,
       viewersInWebcam: 8,
-      ipv4FallbackDomain: '',
       allowLogout: true,
       allowFullscreen: true,
       preloadNextSlides: 2,
@@ -64,6 +70,16 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
         enabled: false,
         mobile: false,
         provider: 'webspeech',
+        speechProcessing: 'cloud',
+        showInSidebarNavigation: false,
+        microphoneAlert: {
+          enabled: true,
+          helpLink: '',
+          threshold: -50,
+          speakingThreshold: 5000,
+          duration: 10000,
+          interval: 200,
+        },
         language: {
           available: [
             'en-US',
@@ -82,7 +98,10 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
         threshold: -50,
         duration: 4000,
       },
-      remainingTimeThreshold: 30,
+      appsGallery: {
+        maxPinnedApps: 3,
+      },
+      remainingTimeThresholdInMinutes: 6,
       remainingTimeAlertThresholdArray: [
         1,
         5,
@@ -95,17 +114,20 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
         captureWhiteboardByDefault: false,
         captureSharedNotesByDefault: false,
         sendInvitationToAssignedModeratorsByDefault: false,
+        inheritLockSettingsByDefault: false,
+        breakoutRoomMinimum: 2,
         breakoutRoomLimit: 16,
         allowPresentationManagementInBreakouts: true,
+        lockBreakoutRecordingSetting: false,
       },
       showAllAvailableLocales: true,
       showAudioFilters: true,
+      audioFilterStorage: 'session',
       reactionsButton: {
         enabled: true,
       },
       emojiRain: {
         enabled: false,
-        intervalEmojis: 2000,
         numberOfEmojis: 5,
         emojiSize: 2,
       },
@@ -114,7 +136,6 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       userSettingsStorage: 'session',
       defaultSettings: {
         application: {
-          selectedLayout: 'custom',
           animations: true,
           chatAudioAlerts: false,
           chatPushAlerts: false,
@@ -129,6 +150,8 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
           wakeLock: true,
           paginationEnabled: true,
           whiteboardToolbarAutoHide: false,
+          recordingIndicatorAutoCollapse: false,
+          selfViewDisable: false,
           pushToTalkEnabled: false,
           autoCloseReactionsBar: true,
           darkTheme: false,
@@ -138,6 +161,7 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
         audio: {
           inputDeviceId: 'undefined',
           outputDeviceId: 'undefined',
+          processingMode: 'advanced',
         },
         dataSaving: {
           viewParticipantsWebcams: true,
@@ -148,54 +172,43 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
           minUtteranceLength: 1,
         },
       },
+      showShortcutsInTooltips: true,
       shortcuts: {
         openOptions: {
           accesskey: 'O',
-          descId: 'openOptions',
         },
         toggleUserList: {
           accesskey: 'U',
-          descId: 'toggleUserList',
         },
         openLeaveMenu: {
           accesskey: 'X',
-          descId: 'openLeaveMenu',
         },
         toggleMute: {
           accesskey: 'M',
-          descId: 'toggleMute',
         },
         joinAudio: {
           accesskey: 'J',
-          descId: 'joinAudio',
         },
         leaveAudio: {
           accesskey: 'L',
-          descId: 'leaveAudio',
         },
         togglePublicChat: {
           accesskey: 'P',
-          descId: 'togglePublicChat',
         },
         hidePrivateChat: {
           accesskey: 'H',
-          descId: 'hidePrivateChat',
         },
         closePrivateChat: {
           accesskey: 'G',
-          descId: 'closePrivateChat',
         },
         raiseHand: {
           accesskey: 'R',
-          descId: 'raiseHand',
         },
         openActions: {
           accesskey: 'A',
-          descId: 'openActions',
         },
         openDebugWindow: {
           accesskey: 'K',
-          descId: 'openDebugWindow',
         },
       },
       branding: {
@@ -203,15 +216,18 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       },
       connectionTimeout: 60000,
       showHelpButton: true,
-      effectiveConnection: [
-        'critical',
-        'danger',
-        'warning',
-      ],
       fallbackOnEmptyLocaleString: true,
-      disableWebsocketFallback: true,
       maxMutationPayloadSize: 10485760, // 10MB
       timeoutBeforeRedirectOnMeetingEnd: 20000,
+      showConnectionErrors: [3001, 3002, 3003, 3004, 3005, 3006, 3007],
+    },
+    sharedNotes: {
+      serverHostname: '',
+      maxDocumentChars: 99999,
+      maxLengthForContentUpdate: 512,
+      staticFormattingToolbar: true,
+      importMarkdownEnabled: false,
+      exportMarkdownEnabled: false,
     },
     externalVideoPlayer: {
       enabled: true,
@@ -219,7 +235,7 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
     kurento: {
       wsUrl: 'HOST',
       cameraWsOptions: {
-        wsConnectionTimeout: 4000,
+        connectionTimeout: 4000,
         maxRetries: 7,
         debug: false,
         heartbeat: {
@@ -355,6 +371,9 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       cameraSortingModes: {
         defaultSorting: 'LOCAL_ALPHABETICAL',
         paginationSorting: 'VOICE_ACTIVITY_LOCAL',
+        showAudioOnlyOnFirstPage: true,
+        maxAudioOnlyUsers: 2,
+        partitionPrivilegedStreams: true,
       },
       cameraQualityThresholds: {
         enabled: true,
@@ -390,6 +409,7 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       },
       pagination: {
         paginationToggleEnabled: true,
+        paginationToggleModeratorOnly: false,
         pageChangeDebounceTime: 2500,
         desktopPageSizes: {
           moderator: 0,
@@ -399,6 +419,7 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
           moderator: 2,
           viewer: 2,
         },
+        gridEnabled: true,
         desktopGridSizes: {
           moderator: 48,
           viewer: 48,
@@ -470,10 +491,6 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
         ],
       },
     },
-    syncUsersWithConnectionManager: {
-      enabled: false,
-      syncInterval: 60000,
-    },
     poll: {
       enabled: true,
       allowCustomResponseInput: true,
@@ -487,10 +504,8 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       },
     },
     captions: {
-      enabled: true,
-      id: 'captions',
-      dictation: false,
       background: '#000000',
+      maxTextLength: 8192,
       font: {
         color: '#ffffff',
         family: 'Calibri',
@@ -504,14 +519,12 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       ],
       lines: 2,
       time: 5000,
-      showButton: false,
-      defaultPad: 'en',
       captionLimit: 3,
       lineLimit: 60,
     },
     timer: {
       enabled: true,
-      alarm: true,
+      time: 5,
       music: {
         enabled: false,
         volume: 0.4,
@@ -519,23 +532,18 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
         track2: 'CalmMusic',
         track3: 'aristocratDrums',
       },
-      interval: {
-        clock: 100,
-        offset: 60000,
-      },
-      time: 5,
-      tabIndicator: false,
+      maxHours: 23,
+      presets: [60, 300, 600, 900, 1200, 1800, 3600],
+      quickAddButtons: [30, 60, 300],
+      serverSyncTimeInterval: 300000, // 5 minutes
     },
     chat: {
       enabled: true,
       itemsPerPage: 100,
-      timeBetweenFetchs: 1000,
       enableSaveAndCopyPublicChat: true,
-      bufferChatInsertsMs: 0,
       startClosed: false,
       min_message_length: 1,
       max_message_length: 5000,
-      grouping_messages_window: 10000,
       type_system: 'SYSTEM_MESSAGE',
       type_public: 'PUBLIC_ACCESS',
       type_private: 'PRIVATE_ACCESS',
@@ -565,22 +573,7 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
         enable: false,
       },
       disableEmojis: [],
-      allowedElements: [
-        'a',
-        'code',
-        'em',
-        'h1',
-        'h2',
-        'h3',
-        'h4',
-        'h5',
-        'h6',
-        'li',
-        'ol',
-        'ul',
-        'p',
-        'strong',
-      ],
+      markdownImageAllowed: false,
       toolbar: [],
     },
     userReaction: {
@@ -613,6 +606,9 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
         },
       ],
     },
+    multiFunctionalMode: {
+      enabled: false,
+    },
     notes: {
       enabled: true,
       id: 'notes',
@@ -621,19 +617,33 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
     layout: {
       hidePresentationOnJoin: false,
       showParticipantsOnLogin: true,
-      showPushLayoutButton: true,
-      showPushLayoutToggle: true,
       showScreenshareQuickSwapButton: true,
+      showLeaveSessionLabel: false,
     },
-    pads: {
-      url: 'ETHERPAD_HOST',
+    sidebarNavigation: {
+      appsToLabelAsNew: [],
+      buttons: {
+        top: ['profile', 'user-list', 'chat', 'notes'],
+        center: ['apps-gallery', 'pinned-apps'],
+        bottom: ['audio-captions', 'learning-dashboard', 'settings'],
+      },
     },
     media: {
       audio: {
-        defaultFullAudioBridge: 'fullaudio',
-        defaultListenOnlyBridge: 'fullaudio',
+        defaultFullAudioBridge: 'livekit',
+        defaultListenOnlyBridge: 'livekit',
         retryThroughRelay: false,
         allowAudioJoinCancel: true,
+        audioWasmProcessing: {
+          enabled: false,
+          provider: 'bbba',
+          intensity: 95,
+          constraints: {
+            echoCancellation: true,
+            autoGainControl: true,
+            noiseSuppression: true,
+          },
+        },
       },
       stunTurnServersFetchAddress: '/bigbluebutton/api/stuns',
       cacheStunTurnServers: true,
@@ -641,26 +651,12 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       forceRelay: false,
       forceRelayOnFirefox: true,
       mediaTag: '#remote-media',
-      callTransferTimeout: 5000,
-      callHangupTimeout: 2000,
-      callHangupMaximumRetries: 10,
       echoTestNumber: 'echo',
       listenOnlyCallTimeout: 15000,
       transparentListenOnly: false,
       fullAudioOffering: true,
       listenOnlyOffering: false,
-      iceGatheringTimeout: 5000,
-      audioConnectionTimeout: 5000,
-      audioReconnectionDelay: 5000,
-      audioReconnectionAttempts: 3,
-      sipjsHackViaWs: false,
-      sipjsAllowMdns: false,
-      sip_ws_host: '',
       toggleMuteThrottleTime: 300,
-      websocketKeepAliveInterval: 30,
-      websocketKeepAliveDebounce: 10,
-      traceSip: false,
-      sdpSemantics: 'unified-plan',
       localEchoTest: {
         enabled: true,
         initialHearingState: true,
@@ -679,24 +675,35 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       muteAudioOutputWhenAway: false,
       screenshare: {
         showButtonForNonPresenters: false,
+        enableOnMobile: false,
       },
       livekit: {
         url: `wss://${window.location.hostname}/livekit`,
-        selectiveSubscription: false,
+        selectiveSubscription: {
+          enabled: true,
+          audioSubscriptionPoolSize: 0,
+          muteDebounceMs: 2500,
+          lastN: {
+            enabled: false,
+            audibleSize: 3,
+            standbySize: 12,
+            speechHoldMs: 1500,
+            minAudibleMs: 2000,
+            standbyGraceMs: 5000,
+          },
+        },
         logLevel: LogLevel.warn,
+        reconnectOnFatalFailures: true,
         roomOptions: {
           adaptiveStream: true,
           dynacast: true,
           stopLocalTrackOnUnpublish: false,
         },
         audio: {
-          publishOptions: {
-            audioPreset: AudioPresets.speech,
-            dtx: true,
-            red: false,
-            forceStereo: false,
-          },
+          publishOptions: LIVEKIT_AUDIO_PUBLISH_OPTIONS,
           unpublishOnMute: false,
+          unpublishAfterMuteMs: 5000,
+          useLiveKitAudioState: false,
         },
         camera: {
           publishOptions: {
@@ -713,8 +720,17 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
     stats: {
       enabled: true,
       interval: 10000,
+      probes: 5,
       timeout: 30000,
-      log: true,
+      logMediaStats: {
+        enabled: false,
+        additionalStatsTypes: {
+          common: [],
+          audio: [],
+          video: [],
+          screenshare: [],
+        },
+      },
       notification: {
         warning: false,
         error: true,
@@ -734,13 +750,11 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
         'danger',
         'critical',
       ],
-      help: 'STATS_HELP_URL',
     },
     presentation: {
       allowDownloadOriginal: true,
       allowDownloadWithAnnotations: true,
       allowSnapshotOfCurrentSlide: true,
-      panZoomThrottle: 32,
       restoreOnUpdate: true,
       uploadEndpoint: '/bigbluebutton/presentation/upload',
       fileUploadConstraintsHint: false,
@@ -831,22 +845,33 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
       role_moderator: 'MODERATOR',
       role_viewer: 'VIEWER',
       label: {
+        presenter: false,
         moderator: false,
         mobile: true,
         guest: true,
         sharingWebcam: true,
+        bot: false,
+      },
+    },
+    userList: {
+      searchBar: {
+        enabled: true,
       },
     },
     whiteboard: {
       annotationsQueueProcessInterval: 60,
-      cursorInterval: 150,
+      cursorInterval: 100,
       pointerDiameter: 5,
       maxStickyNoteLength: 1000,
       maxNumberOfAnnotations: 300,
       maxNumberOfActiveUsers: 25,
+      maxHistoryStackSize: 400,
+      slideSwapDecodeTimeoutMs: 250,
+      wheelZoomRequiresCtrl: true,
       lockToolbarTools: false,
       allowInfiniteWhiteboard: false,
       allowInfiniteWhiteboardInBreakouts: false,
+      allowInfiniteWhiteboardPanForViewers: false,
       annotations: {
         status: {
           start: 'DRAW_START',
@@ -954,31 +979,12 @@ export const meetingClientSettingsInitialValues: MeetingClientSettings = {
         'board.jpg',
       ],
     },
-    minBrowserVersions: {
-      safari: '>=14',
-      chrome: '>=87',
-      firefox: '>=80',
-      edge: '>=85',
-      mobile: {
-        safari: '>=14',
-        chrome: '>=87',
-      },
-    },
   },
   private: {
-    analytics: {
-      includeChat: true,
-    },
+    analytics: {},
     app: {
       host: '127.0.0.1',
       localesUrl: '/locale-list',
-      pencilChunkLength: 100,
-      loadSlidesFromHttpAlways: false,
-    },
-    prometheus: {
-      enabled: false,
-      path: '/metrics',
-      collectDefaultMetrics: false,
     },
   },
 };
