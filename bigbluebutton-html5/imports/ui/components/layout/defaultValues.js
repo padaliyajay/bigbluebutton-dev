@@ -14,7 +14,8 @@ const DEFAULT_VALUES = {
   panelType: 'chat',
   fontSize: 16,
 
-  cameraPosition: CAMERADOCK_POSITION.CONTENT_TOP,
+  // TeacherNet: camera dock to the left of the content
+  cameraPosition: CAMERADOCK_POSITION.CONTENT_LEFT,
   cameraDockTabOrder: 4,
   cameraDockMinHeight: 120,
   cameraDockMinWidth: 120,

@@ -23,7 +23,7 @@ const getSettingsTabs = ({
   ...(isDataSavingTabEnabled ? [SETTINGS_TABS.DATA_SAVING] : []),
   ...(isGladiaEnabled ? [SETTINGS_TABS.TRANSCRIPTION] : []),
   SETTINGS_TABS.SHORTCUTS,
-  SETTINGS_TABS.ABOUT,
+  // TeacherNet: no About tab
 ];
 
 export {

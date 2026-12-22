@@ -8,6 +8,7 @@ import AudioCaptionsButtonContainer from '/imports/ui/components/audio/audio-gra
 import LocatedErrorBoundary from '/imports/ui/components/common/error-boundary/located-error-boundary/component';
 import ScreenshareButtonContainer from '/imports/ui/components/actions-bar/screenshare/container';
 import AudioControlsContainer from '../audio/audio-graphql/audio-controls/component';
+import TeacherNetAudioProcessingButton from '/imports/teachernet/audio-processing-button/component';
 import JoinVideoOptionsContainer from '../video-provider/video-button/container';
 import PresentationOptionsContainer from './presentation-options/component';
 import SwapPresentationButton from './swap-presentation/component';
@@ -210,6 +211,8 @@ class ActionsBar extends PureComponent {
 
           </Styled.Left>
           <Styled.Center className="bbb-actions-bar__center">
+            {/* TeacherNet: high-fidelity sound (Original Audio / Standard Filtering) switch */}
+            <TeacherNetAudioProcessingButton />
             <AudioControlsContainer />
             {shouldShowVideoButton && enableVideo
               ? (
